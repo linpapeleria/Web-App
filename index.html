@@ -1,0 +1,442 @@
+<title>App web Todo en Uno</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Caveat:wght@500;700&family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,700&family=Fraunces:opsz,wght@9..144,500;9..144,700&display=swap">
+<style>
+/* Layout: one narrow phone column; home = big entry card + 2x2 grid; each section is its own screen with a back link. */
+:root{
+  --bg:#FAF6F2; --card:#FFFFFF; --ink:#2F2A36; --muted:#77707D; --line:#E6DDE4;
+  --acc:#9A72B5; --deep:#6B4D84; --soft:#F1E9F5; --rosa:#F3D9DF; --salvia:#DCE8DA; --celeste:#D8E7F0; --durazno:#F7E2CC;
+  --display:"Fraunces", Georgia, "Times New Roman", serif;
+  --body:"DM Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --hand:"Caveat", "Segoe Print", "Comic Sans MS", cursive;
+}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){
+  --bg:#1E1A22; --card:#2A2530; --ink:#F1EBF3; --muted:#B3A9B9; --line:#3D3545;
+  --acc:#B999D0; --deep:#D2B9E6; --soft:#352C3D; color-scheme:dark }}
+:root[data-theme="dark"]{
+  --bg:#1E1A22; --card:#2A2530; --ink:#F1EBF3; --muted:#B3A9B9; --line:#3D3545;
+  --acc:#B999D0; --deep:#D2B9E6; --soft:#352C3D; color-scheme:dark }
+[hidden]{display:none!important}
+html,body{min-height:100%}
+body{background:var(--bg);color:var(--ink);font-family:var(--body);font-size:16px;line-height:1.5;
+  padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+.wrap{max-width:460px;margin:0 auto;padding-block:20px 40px;display:flex;flex-direction:column;gap:18px}
+h1,h2{font-family:var(--display);font-weight:600;line-height:1.15;margin:0;text-wrap:balance;color:var(--deep)}
+h1{font-size:1.9rem} h2{font-size:1.55rem}
+p{margin:0}
+.hand{font-family:var(--hand);font-size:1.45rem;line-height:1.1;color:var(--deep)}
+.muted{color:var(--muted);font-size:.92rem}
+button,input{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:3px solid var(--acc);outline-offset:2px;border-radius:12px}
+.top{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.brand{display:flex;align-items:center;gap:8px;font-size:.85rem;color:var(--muted);letter-spacing:.02em}
+.star{width:16px;height:16px;fill:var(--acc)}
+.back{background:none;border:0;padding:6px 0;color:var(--deep);font-weight:500}
+/* home */
+.hero{background:#6B4D84;color:#fff;border-radius:22px;padding:22px;display:flex;flex-direction:column;gap:10px;text-align:left;border:0}
+.hero h2{color:#fff}
+.hero .go{font-weight:700;font-size:.95rem;opacity:.95}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.tile{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:16px 14px;display:flex;flex-direction:column;gap:8px;text-align:left;min-width:0}
+.tile b{font-family:var(--display);font-weight:600;font-size:1.08rem;color:var(--ink);line-height:1.2}
+.tile span{font-size:.85rem;color:var(--muted);line-height:1.35}
+.ico{width:34px;height:34px;border-radius:12px;display:grid;place-items:center}
+.ico svg{width:22px;height:22px;fill:none;stroke:#4A3A57;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.note{background:var(--soft);border-radius:16px;padding:14px 16px;font-size:.92rem;color:var(--ink)}
+/* shared */
+.q{display:flex;flex-direction:column;gap:10px}
+.q h3{margin:0;font-size:1.02rem;font-weight:700}
+.opts{display:flex;flex-direction:column;gap:8px}
+.opts.row{flex-direction:row;flex-wrap:wrap}
+.opt{background:var(--card);border:1.5px solid var(--line);border-radius:14px;padding:12px 14px;text-align:left;font-size:.98rem}
+.opts.row .opt{flex:1 1 0;text-align:center;min-width:0;padding-inline:6px}
+.opt[aria-pressed="true"]{border-color:var(--acc);background:var(--soft);font-weight:700}
+.btn{background:var(--deep);color:var(--bg);border:0;border-radius:999px;padding:13px 20px;font-weight:700;font-size:1rem}
+.btn.ghost{background:transparent;color:var(--deep);border:1.5px solid var(--deep)}
+.btn:disabled{opacity:.45;cursor:default}
+.btns{display:flex;gap:10px;flex-wrap:wrap}
+.result{background:var(--card);border:1px solid var(--line);border-radius:20px;padding:20px;display:flex;flex-direction:column;gap:14px}
+.chip{align-self:flex-start;background:var(--soft);color:var(--deep);border-radius:999px;padding:5px 12px;font-size:.85rem;font-weight:500}
+.small{font-size:.85rem;color:var(--muted)}
+.small a{color:var(--deep)}
+/* energy */
+.battery{display:flex;align-items:center;gap:6px}
+.bat{flex:1;height:54px;border:3px solid var(--ink);border-radius:12px;padding:4px;position:relative}
+.bat i{display:block;height:100%;border-radius:6px;background:var(--acc);transition:width .8s ease}
+.cap{width:8px;height:20px;background:var(--ink);border-radius:0 4px 4px 0}
+.pct{font-family:var(--display);font-size:2.2rem;color:var(--deep);font-variant-numeric:tabular-nums}
+/* timer */
+.dial{width:min(78vw,300px);aspect-ratio:1;max-width:100%;margin:0 auto;position:relative}
+.dial svg{width:100%;height:100%}
+.dial .t{position:absolute;inset:0;display:grid;place-items:center;font-family:var(--display);font-size:2.4rem;font-variant-numeric:tabular-nums;color:var(--ink);pointer-events:none}
+.dial .t span{background:var(--card);border-radius:999px;padding:4px 14px}
+.field{display:flex;flex-direction:column;gap:6px}
+.field label{font-size:.9rem;color:var(--muted)}
+.field input,.list input{background:var(--card);border:1.5px solid var(--line);border-radius:12px;padding:11px 12px;width:100%;box-sizing:border-box}
+.doing{text-align:center}
+/* wheel */
+.tabs{display:flex;background:var(--soft);border-radius:999px;padding:4px;gap:4px}
+.tabs button{flex:1;border:0;background:transparent;border-radius:999px;padding:10px 8px;font-size:.92rem;font-weight:500;color:var(--ink)}
+.tabs button[aria-selected="true"]{background:var(--card);color:var(--deep);font-weight:700;box-shadow:0 1px 3px rgba(0,0,0,.08)}
+.wheelbox{position:relative;width:min(80vw,300px);aspect-ratio:1;max-width:100%;margin:6px auto 0}
+.wheelbox canvas{width:100%;height:100%;border-radius:50%;transition:transform 3.6s cubic-bezier(.17,.67,.2,1)}
+.pointer{position:absolute;left:50%;top:-10px;transform:translateX(-50%);width:0;height:0;border-left:13px solid transparent;border-right:13px solid transparent;border-top:24px solid var(--deep);z-index:2}
+.list{display:flex;flex-direction:column;gap:8px}
+details summary{cursor:pointer;color:var(--deep);font-weight:500}
+/* calma */
+.breath{width:min(70vw,260px);aspect-ratio:1;max-width:100%;margin:10px auto;display:grid;place-items:center;position:relative}
+.breath .ring{position:absolute;inset:0;border-radius:50%;background:radial-gradient(circle,#F3D9DF,#E4D3EE);transform:scale(.45);transition:transform 4s ease-in-out}
+.breath .lbl{position:relative;font-family:var(--hand);font-size:2.1rem;font-weight:700;color:#5A3F70}
+.overlay{position:fixed;inset:0;z-index:30;background:rgba(30,20,40,.5);display:grid;place-items:center;padding:max(16px,env(safe-area-inset-top,0px)) max(16px,env(safe-area-inset-right,0px)) max(16px,env(safe-area-inset-bottom,0px)) max(16px,env(safe-area-inset-left,0px))}
+.modal{background:var(--card);border-radius:22px;padding:22px;width:100%;max-width:380px;box-sizing:border-box;display:flex;flex-direction:column;gap:12px;box-shadow:0 10px 40px rgba(0,0,0,.25)}
+.modal .hand{font-size:1.9rem}
+.check{display:flex;align-items:center;gap:12px;background:var(--card);border:1.5px solid var(--line);border-radius:14px;padding:12px 14px;cursor:pointer}
+.check input{width:22px;height:22px;accent-color:var(--acc);margin:0}
+.check:has(input:checked){border-color:var(--acc);background:var(--soft);font-weight:700}
+.sug{display:flex;flex-direction:column;gap:6px;border-top:1px solid var(--line);padding-top:10px}
+footer{display:flex;flex-direction:column;align-items:center;gap:4px;margin-top:10px;text-align:center}
+.firma{width:76px;height:auto;fill:var(--deep)}
+@media (prefers-reduced-motion: reduce){.wheelbox canvas,.bat i,.breath .ring{transition:none}}
+</style>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="s-star" viewBox="0 0 24 24"><path d="M12 2l2.6 6.6L21 9.3l-5 4.6 1.4 6.9L12 17.3 6.6 20.8 8 13.9l-5-4.6 6.4-.7z"/></symbol>
+</svg>
+
+<div class="wrap">
+
+<!-- INICIO -->
+<section id="v-inicio">
+  <div class="wrap" style="padding:0">
+    <div class="top"><div class="brand"><svg class="star"><use href="#s-star"/></svg><span><b style="color:var(--deep)">App web Todo en Uno</b> · La compañera de tu agenda</span></div></div>
+    <div>
+      <p class="hand">Hola, aquí estoy contigo</p>
+      <h1>¿Qué hacemos ahora?</h1>
+    </div>
+    <button class="hero" data-go="necesito">
+      <h2>¿Qué necesito ahora?</h2>
+      <p>Respondes dos preguntas y te digo un paso chiquito para empezar.</p>
+      <span class="go">Empezar →</span>
+    </button>
+    <div class="grid">
+      <button class="tile" data-go="energia">
+        <div class="ico" style="background:var(--salvia)"><svg viewBox="0 0 24 24"><rect x="3" y="7" width="15" height="10" rx="2"/><path d="M21 10v4"/><path d="M6 10v4M9 10v4"/></svg></div>
+        <b>¿Cuánto puedo hoy?</b><span>Mide tu batería del día</span>
+      </button>
+      <button class="tile" data-go="reloj">
+        <div class="ico" style="background:var(--celeste)"><svg viewBox="0 0 24 24"><circle cx="12" cy="13" r="8"/><path d="M12 13V9M10 2h4"/></svg></div>
+        <b>Reloj visual</b><span>Mira el tiempo, no lo calcules</span>
+      </button>
+      <button class="tile" data-go="ruleta">
+        <div class="ico" style="background:var(--durazno)"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 3v18M3 12h18M5.6 5.6l12.8 12.8M18.4 5.6L5.6 18.4"/></svg></div>
+        <b>Ruleta</b><span>Elige por ti: tarea o dopamina</span>
+      </button>
+      <button class="tile" data-go="calma">
+        <div class="ico" style="background:var(--rosa)"><svg viewBox="0 0 24 24"><path d="M12 19c-2.5-1.8-4-4.6-4-7.5C8 8.6 9.6 6 12 4c2.4 2 4 4.6 4 7.5 0 2.9-1.5 5.7-4 7.5z"/><path d="M12 19c-3.4.2-6.8-1.2-8.5-4.2 1.2-1.9 3-3 5-3.3"/><path d="M12 19c3.4.2 6.8-1.2 8.5-4.2-1.2-1.9-3-3-5-3.3"/></svg></div>
+        <b>Calma</b><span>Un minuto antes de actuar</span>
+      </button>
+    </div>
+    <p class="note">Esta app no guarda nada tuyo. Lo que quieras recordar, anótalo en tu agenda.</p>
+  </div>
+</section>
+
+<!-- 1 NECESITO -->
+<section id="v-necesito" hidden>
+  <div class="wrap" style="padding:0">
+    <button class="back" data-go="inicio">← Inicio</button>
+    <h2>¿Qué necesito ahora?</h2>
+    <div class="q"><h3>¿Qué te pasa ahora?</h3>
+      <div class="opts" id="n-pasa">
+        <button class="opt" data-v="arrancar">No puedo arrancar</button>
+        <button class="opt" data-v="cabeza">Tengo mil cosas en la cabeza</button>
+        <button class="opt" data-v="primero">No sé qué hacer primero</button>
+        <button class="opt" data-v="impulso">Quiero comprar o hacer algo ya</button>
+        <button class="opt" data-v="mal">Me siento mal</button>
+        <button class="opt" data-v="tiempo">Se me pasa el tiempo y no me doy cuenta</button>
+      </div>
+    </div>
+    <div class="q"><h3>¿Cuánta energía tienes?</h3>
+      <div class="opts row" id="n-energia">
+        <button class="opt" data-v="poca">Poca</button>
+        <button class="opt" data-v="media">Media</button>
+        <button class="opt" data-v="mucha">Mucha</button>
+      </div>
+    </div>
+    <div class="result" id="n-res" hidden></div>
+  </div>
+</section>
+
+<!-- 2 ENERGIA -->
+<section id="v-energia" hidden>
+  <div class="wrap" style="padding:0">
+    <button class="back" data-go="inicio">← Inicio</button>
+    <h2>¿Cuánto puedo hoy?</h2>
+    <div class="q"><h3>¿Cómo dormiste?</h3>
+      <div class="opts row" data-q="sueno"><button class="opt" data-v="0">Mal</button><button class="opt" data-v="1">Más o menos</button><button class="opt" data-v="2">Bien</button></div></div>
+    <div class="q"><h3>¿Cómo está tu cuerpo?</h3>
+      <div class="opts row" data-q="cuerpo"><button class="opt" data-v="0">Agotado</button><button class="opt" data-v="1">Normal</button><button class="opt" data-v="2">Con pila</button></div></div>
+    <div class="q"><h3>¿Cómo está tu cabeza?</h3>
+      <div class="opts row" data-q="cabeza"><button class="opt" data-v="0">Ruidosa</button><button class="opt" data-v="1">Tranquila</button><button class="opt" data-v="2">Enfocada</button></div></div>
+    <div class="result" id="e-res" hidden>
+      <div class="battery"><div class="bat"><i id="e-fill" style="width:0"></i></div><div class="cap"></div></div>
+      <div class="pct" id="e-pct">0%</div>
+      <p id="e-plan" style="font-weight:700"></p>
+      <p class="hand" id="e-frase"></p>
+      <span class="chip">En tu agenda: Mi Energía</span>
+      <div class="btns"><button class="btn" data-go="reloj">Empezar con el reloj</button></div>
+    </div>
+  </div>
+</section>
+
+<!-- 3 RELOJ -->
+<section id="v-reloj" hidden>
+  <div class="wrap" style="padding:0">
+    <button class="back" data-go="inicio">← Inicio</button>
+    <h2>Reloj visual</h2>
+    <div class="field"><label for="r-que">¿En qué estás? (opcional)</label><input id="r-que" placeholder="Por ejemplo: lavar los platos" maxlength="60"></div>
+    <div class="opts row" id="r-min" style="display:grid;grid-template-columns:repeat(4,1fr)">
+      <button class="opt" data-v="2" aria-pressed="true">2</button><button class="opt" data-v="5">5</button><button class="opt" data-v="10">10</button><button class="opt" data-v="15">15</button><button class="opt" data-v="25">25</button><button class="opt" data-v="45">45</button><button class="opt" data-v="60">60</button><button class="opt" data-v="90">90</button>
+    </div>
+    <p class="muted" id="r-hint" style="text-align:center">2 minutos: solo empieza. Arrancar ya es un montón.</p>
+    <p class="hand doing" id="r-doing" hidden></p>
+    <div class="dial">
+      <svg viewBox="0 0 200 200" aria-hidden="true">
+        <circle cx="100" cy="100" r="92" fill="var(--card)" stroke="var(--line)" stroke-width="2"/>
+        <path id="r-wedge" fill="var(--acc)" d=""/>
+        <circle cx="100" cy="100" r="5" fill="var(--deep)"/>
+      </svg>
+      <div class="t"><span id="r-time" aria-live="polite">2:00</span></div>
+    </div>
+    <div class="btns" style="justify-content:center">
+      <button class="btn" id="r-start">Empezar</button>
+      <button class="btn ghost" id="r-reset">Reiniciar</button>
+    </div>
+    <p class="small" style="text-align:center">Para que suene, deja la pantalla prendida con la app abierta.</p>
+    <div class="overlay" id="r-end" hidden>
+      <div class="modal" role="dialog" aria-modal="true" aria-labelledby="r-end-t">
+        <p class="hand" id="r-end-t">¡Trabajaste mucho!</p>
+        <p id="r-end-sub">Es hora de soltar un ratito. Ve a desconectar y, cuando vuelvas, marca lo que hiciste:</p>
+        <div class="list" id="r-pausa">
+          <label class="check" for="ck-comer"><input type="checkbox" id="ck-comer"> Comí algo</label>
+          <label class="check" for="ck-agua"><input type="checkbox" id="ck-agua"> Tomé agua</label>
+          <label class="check" for="ck-bano"><input type="checkbox" id="ck-bano"> Fui al baño</label>
+          <div class="btns"><button class="btn" id="r-listo">Listo, ya volví</button></div>
+        </div>
+        <div id="r-pausa-ok" class="list" hidden>
+          <p class="hand" id="r-pausa-msg"></p>
+          <div class="list" id="r-sugs"></div>
+          <p class="muted">Ahora decides si sigues o cierras por hoy.</p>
+        </div>
+        <div class="btns"><button class="btn" id="r-otra" hidden>Seguir otro ratito</button><button class="btn ghost" id="r-cerrar">Cerrar</button></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- 4 RULETA -->
+<section id="v-ruleta" hidden>
+  <div class="wrap" style="padding:0">
+    <button class="back" data-go="inicio">← Inicio</button>
+    <h2>Ruleta</h2>
+    <div class="tabs" role="tablist">
+      <button role="tab" id="t-tarea" aria-selected="true">Elige una tarea</button>
+      <button role="tab" id="t-dopa" aria-selected="false">Algo que me dé dopamina</button>
+    </div>
+    <div id="p-tarea" class="list">
+      <p class="muted">Escribe de 2 a 6 tareas. Las de ejemplo puedes cambiarlas.</p>
+      <input id="tk1" value="Lavar los platos" aria-label="Tarea 1">
+      <input id="tk2" value="Responder ese mensaje" aria-label="Tarea 2">
+      <input id="tk3" value="Ordenar el escritorio" aria-label="Tarea 3">
+      <input id="tk4" placeholder="Tarea 4" aria-label="Tarea 4">
+      <input id="tk5" placeholder="Tarea 5" aria-label="Tarea 5">
+      <input id="tk6" placeholder="Tarea 6" aria-label="Tarea 6">
+    </div>
+    <div id="p-dopa" class="list" hidden>
+      <p class="muted">Gira entre tus journals de Dopamina.</p>
+      <details><summary>Prefiero escribir mis opciones</summary>
+        <div class="list" style="margin-top:8px">
+          <input id="dp1" placeholder="Opción 1" aria-label="Opción 1"><input id="dp2" placeholder="Opción 2" aria-label="Opción 2">
+          <input id="dp3" placeholder="Opción 3" aria-label="Opción 3"><input id="dp4" placeholder="Opción 4" aria-label="Opción 4">
+        </div>
+      </details>
+    </div>
+    <div class="wheelbox"><div class="pointer"></div><canvas id="wheel" width="600" height="600" aria-hidden="true"></canvas></div>
+    <div class="btns" style="justify-content:center"><button class="btn" id="spin">Girar</button></div>
+    <div class="result" id="w-res" hidden aria-live="polite"></div>
+  </div>
+</section>
+
+<!-- 5 CALMA -->
+<section id="v-calma" hidden>
+  <div class="wrap" style="padding:0">
+    <button class="back" data-go="inicio">← Inicio</button>
+    <h2>Calma</h2>
+    <div class="q" id="c-step1"><h3>¿Qué te está pasando?</h3>
+      <div class="opts" id="c-pasa">
+        <button class="opt" data-v="comprar">Quiero comprar algo ya</button>
+        <button class="opt" data-v="responder">Quiero responder enojada</button>
+        <button class="opt" data-v="dejar">Quiero dejarlo todo</button>
+        <button class="opt" data-v="negativos">Tengo pensamientos negativos</button>
+      </div>
+    </div>
+    <div id="c-step2" hidden>
+      <p class="muted" style="text-align:center">Respiramos juntas un minuto. Sigue el círculo.</p>
+      <div class="breath"><div class="ring" id="c-ring"></div><div class="lbl" id="c-lbl">Prepárate</div></div>
+      <p class="muted" style="text-align:center" id="c-count"></p>
+      <div class="btns" style="justify-content:center"><button class="btn ghost" id="c-skip">Ya estoy mejor</button></div>
+    </div>
+    <div id="c-step3" class="result" hidden></div>
+    <p class="small">Si estás muy mal, en <a href="https://aquiestoy.chat" target="_blank" rel="noopener">Aquí estoy</a> te escuchan personas voluntarias. No estás sola.</p>
+  </div>
+</section>
+
+<footer>
+  <svg class="firma" role="img" aria-label="Lin" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 168.8 84.92"><g><g><path d="M145.11,34.88c1.27-2.76,2.45-5.6,4.09-8.17,1.2-1.87,2.78-3.73,5-4.34,4.12-1.13,9.11,1.57,10.85,5.37,2.76,6.01-2.09,12.29-5.54,16.8-3.75,4.9-7.03,10.1-9.65,15.69-2.96,6.34-5.13,13.02-6.41,19.91-.36,1.93,2.16,2.56,2.89.8,2.7-6.52,2.37-14.03-.37-20.48-1.37-3.24-3.36-6.24-5.9-8.69-2.86-2.76-6.38-4.48-9.79-6.44s-6.19-4.17-7.8-7.71c-1.39-3.07-1.72-6.67-.97-9.95,1.53-6.7,8.16-11.79,15.16-10.53,3.54.64,6.38,2.98,7.59,6.38,1.15,3.21.9,6.98-1.52,9.54-1.32,1.4.79,3.53,2.12,2.12,4.92-5.22,3.58-14.17-1.91-18.48-6.16-4.83-15.6-2.83-20.57,2.77s-5.56,14.65-1.72,21.14c2.22,3.75,5.82,6.06,9.55,8.11s7.16,4.09,9.81,7.45c5.27,6.68,6.67,16.1,3.41,23.96l2.89.8c1.26-6.76,3.35-13.36,6.29-19.58,1.45-3.07,3.1-6.04,4.93-8.9s4.06-5.7,6.14-8.52c3.76-5.1,7.11-12.09,3.66-18.25-2.43-4.34-7.84-7.13-12.78-6.43-6.8.96-9.58,8.71-12.06,14.12-.8,1.74,1.78,3.27,2.59,1.51h0Z"/><g><path d="M46.58,29.84c1.93,0,1.93-3,0-3s-1.93,3,0,3h0Z"/><path d="M.95,27.99c6.15,3.66,13.21-.18,17.62-4.78,4.03-4.2,8.41-11.28,6.42-17.36C23.23.47,15.54-1.98,11.21,1.89c-2.03,1.81-3.02,4.62-3.54,7.22-.66,3.31-.73,6.74-.52,10.1.44,6.93,1.87,14.2,5,20.44,1.95,3.89,5.17,6.97,7.12,10.89,1.09,2.18,1.71,4.59,1.43,7.04-.33,2.86-1.77,5.65-3.48,7.93-2.2,2.95-5.71,5.33-9.54,4.8-1.24-.17-2.52-.69-3.42-1.5s-1.33-1.69-1.3-2.68c.09-2.96,4.26-4.96,6.84-5.75s5.47-.81,8.12-.27c4.91,1,9.59,3.84,14.68,3.81,7.02-.04,10.68-6.91,12.97-12.6,1.06-2.64,1.91-5.35,2.69-8.08l-2.74.36c1.69,2.55.49,6.04.32,8.86-.18,3.06.72,5.78,3.56,7.24,1.69.87,3.6,1.25,5.4.5,1.63-.68,2.81-2.06,3.73-3.52,1.95-3.08,2.84-6.78,5-9.73.27-.36.85-.95,1.2-1.17.4-.25.82-.32,1.14-.28,2.11.31,3.23,2.18,3.6,4.11.6,3.15-.11,6.56-.73,9.65-.67,3.37-1.53,6.71-1.95,10.12-.19,1.53,2.11,1.97,2.8.76,2.41-4.24,4.9-8.46,7.76-12.41.87-1.2,1.77-2.36,2.78-3.45.4-.43.81-.86,1.24-1.25.19-.17.38-.34.57-.5.12-.1.24-.19.03-.03.11-.08.21-.16.33-.24.32-.21.64-.41.99-.58,0,0-.23.04.13-.04.15-.04.3-.08.46-.11-.04.01-.33,0,.06.01.44.03-.24-.08.03-.01.12.03.23.06.35.1-.56-.21,0,.05.01.03.01,0,.14.09.16.11.07.05-.3-.27-.12-.09.1.1.2.2.3.3.3.28-.05-.1.04.05.09.13.18.27.26.4.07.13.14.25.21.38.05.09.26.58.16.35s.1.25.13.35c.06.17.12.35.18.53,1.1,3.42,1.35,7.08,1.95,10.6.42,2.46.98,6.76,3.89,7.54,1.63.44,3.14-.56,4.28-1.61,1.97-1.81,3.48-4.19,4.89-6.45.51-.82,1.01-1.66,1.5-2.5.97-1.67-1.62-3.18-2.59-1.51-.91,1.56-1.85,3.1-2.86,4.59-.8,1.17-1.3,1.88-2.22,2.9-.31.34-.64.67-.98.98-.12.11-.57.44-.21.19-.14.1-.27.2-.42.28-.13.08-.26.14-.39.21.05-.02.28-.06-.07,0-.4.08,0,.01,0,.02-.03-.01-.11,0-.15,0-.31,0,.13-.04.16.03,0,0-.26-.08-.27-.07-.05.01.41.09.02-.02-.2-.06.25.27.03.02-.08-.09-.17-.19-.25-.28.37.4-.1-.2-.22-.41-.07-.13-.13-.27-.19-.4.13.28.03.1-.05-.15-.52-1.52-.82-3.08-1.08-4.66-.57-3.49-.82-7.15-2-10.5-.5-1.4-1.2-2.92-2.52-3.73-1.4-.86-3.01-.61-4.4.13-2.04,1.1-3.66,3.03-5.08,4.82-2.7,3.4-5.02,7.09-7.23,10.82-.74,1.25-1.46,2.5-2.18,3.76l2.8.76c.74-6.04,3.07-11.92,2.85-18.08-.09-2.57-.73-5.33-2.76-7.09-1.5-1.3-3.64-2.12-5.6-1.51-3.42,1.06-4.9,5.35-6.22,8.28-.75,1.67-1.51,3.39-2.6,4.87-.31.42-.96,1.1-1.37,1.34-.61.36-.87.44-1.57.4-.63-.03-1.86-.52-2.57-1.07-1.16-.9-1.18-2.59-1.12-3.93.17-3.52,1.39-7.33-.73-10.53-.7-1.06-2.38-.93-2.74.36-1.34,4.73-2.86,9.62-5.57,13.77-1.4,2.15-3.2,3.96-5.52,4.53-1.91.46-3.97.04-6.09-.59-2.45-.73-4.83-1.69-7.29-2.39-6.21-1.75-13.22-1.31-18.26,3.16-2.36,2.09-3.49,5.31-1.93,8.21,1.46,2.72,4.66,4.09,7.61,4.23,4.02.18,7.81-1.96,10.38-4.94,3.49-4.04,5.82-9.5,4.77-14.89-.99-5.1-4.57-8.95-7.4-13.09-1.6-2.34-2.62-5.07-3.45-7.76-2.02-6.57-3.1-13.76-2.39-20.63.26-2.54.81-5.31,2.4-7.33,1.19-1.51,3-2.05,5.12-1.54,2.55.61,4.28,2.11,4.62,4.64s-.72,5.51-1.98,7.86c-2.7,5-8.11,10.91-14.29,10.79-1.29-.02-2.52-.41-3.65-1.08-1.66-.99-3.17,1.6-1.51,2.59h0Z"/></g></g></g></svg>
+  <span class="small">Lin · Papelería Digital</span>
+</footer>
+</div>
+
+<script>
+(function(){
+const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
+const views=["inicio","necesito","energia","reloj","ruleta","calma"];
+function show(){const h=(location.hash||"").slice(1);const v=views.includes(h)?h:"inicio";
+  views.forEach(n=>{$("#v-"+n).hidden=(n!==v)});window.scrollTo(0,0);if(v==="ruleta")drawWheel();}
+window.addEventListener("hashchange",show);
+document.addEventListener("click",e=>{const b=e.target.closest("[data-go]");if(!b)return;const g=b.dataset.go;
+  if(b.dataset.min)setMinutes(+b.dataset.min);location.hash=g==="inicio"?"":g;if(g==="inicio")show();});
+function pick(group,btn){group.querySelectorAll(".opt").forEach(o=>o.setAttribute("aria-pressed",o===btn?"true":"false"));}
+
+/* 1 ¿Qué necesito ahora? */
+const N={
+ arrancar:{acc:{poca:"Solo prepara el lugar: abre el cuaderno o saca lo que necesitas. Nada más.",media:"Elige la parte más chiquita de la tarea, tan chiquita que dé risa, y hazla por 2 minutos.",mucha:"Elige la primera parte de la tarea y dale 10 minutos. Si sigues, genial; si no, ya arrancaste."},
+   go:"reloj",min:{poca:2,media:2,mucha:10},goTxt:"Abrir el Reloj visual",agenda:"Anti-Parálisis"},
+ cabeza:{acc:{poca:"Escribe en una lista todo lo que te da vueltas, sin ordenar. Solo sacarlo de la cabeza ya alivia.",media:"Haz una lista con todo lo que tienes en la cabeza y marca solo una cosa para hoy.",mucha:"Vacía tu cabeza en una lista y después elige 3 cosas. La ruleta te ayuda con el orden."},
+   go:"ruleta",goTxt:"Abrir la Ruleta",agenda:"To do list"},
+ primero:{acc:{poca:"Escribe 2 o 3 opciones y deja que la ruleta elija. Tú solo empiezas.",media:"Escribe tus opciones y que la ruleta decida. Lo que salga, 5 minutos.",mucha:"Escribe tus opciones, gira la ruleta y empieza por la que salga. Después sigues con la próxima."},
+   go:"ruleta",goTxt:"Abrir la Ruleta",agenda:"Desglosar tareas"},
+ impulso:{acc:{poca:"Antes de hacerlo, respira un minuto conmigo. Después decides.",media:"Antes de hacerlo, respira un minuto conmigo. Después decides.",mucha:"Antes de hacerlo, respira un minuto conmigo. La energía alta empuja, pero tú decides."},
+   go:"calma",goTxt:"Abrir Calma",agenda:"Impulsos"},
+ mal:{acc:{poca:"Pon una mano en el pecho y respira. No tienes que resolver nada ahora.",media:"Pon una mano en el pecho y respira. Después, si puedes, escribe qué sientes.",mucha:"Respira un minuto y después escribe qué sientes y qué lo despertó."},
+   go:"calma",goTxt:"Abrir Calma",agenda:"Diario Emocional",help:true},
+ tiempo:{acc:{poca:"Pon el reloj en 5 minutos y míralo de vez en cuando. Cuando termine, levántate y toma agua.",media:"Pon el reloj en 15 minutos para lo que estás haciendo. Cuando termine, miras cómo vas.",mucha:"Pon el reloj en 25 minutos y deja una pausa al final. El círculo te avisa sin asustarte."},
+   go:"reloj",min:{poca:5,media:15,mucha:25},goTxt:"Abrir el Reloj visual",agenda:"Control de Tiempos"}
+};
+const extra={poca:"Con poca energía, hacer la mitad también cuenta.",media:"Un paso a la vez. Vas bien.",mucha:"Aprovecha la energía, pero deja una pausa a mitad de camino."};
+let nPasa=null,nEn=null;
+$("#n-pasa").addEventListener("click",e=>{const b=e.target.closest(".opt");if(!b)return;nPasa=b.dataset.v;pick($("#n-pasa"),b);renderN();});
+$("#n-energia").addEventListener("click",e=>{const b=e.target.closest(".opt");if(!b)return;nEn=b.dataset.v;pick($("#n-energia"),b);renderN();});
+function renderN(){const r=$("#n-res");if(!nPasa||!nEn){r.hidden=true;return;}const d=N[nPasa];
+  const m=d.min?d.min[nEn]:"";
+  r.innerHTML=`<p class="hand">Tu paso chiquito</p><p style="font-size:1.08rem">${d.acc[nEn]}</p><p class="muted">${extra[nEn]}</p>
+  <span class="chip">En tu agenda: ${d.agenda}</span>
+  <div class="btns"><button class="btn" data-go="${d.go}" ${m?`data-min="${m}"`:""}>${d.goTxt}</button></div>
+  ${d.help?`<p class="small">Si estás muy mal, en <a href="https://aquiestoy.chat" target="_blank" rel="noopener">Aquí estoy</a> te escuchan personas voluntarias.</p>`:""}`;
+  r.hidden=false;r.scrollIntoView({behavior:"smooth",block:"nearest"});}
+
+/* 2 ¿Cuánto puedo hoy? */
+const eAns={};
+$$("#v-energia [data-q]").forEach(g=>g.addEventListener("click",e=>{const b=e.target.closest(".opt");if(!b)return;eAns[g.dataset.q]=+b.dataset.v;pick(g,b);renderE();}));
+function renderE(){if(Object.keys(eAns).length<3)return;const s=eAns.sueno+eAns.cuerpo+eAns.cabeza;
+  const pct=Math.min(100,15+s*14);let plan,frase;
+  if(s<=1){plan="Hoy alcanza con 1 tarea chiquita. Lo demás puede esperar.";frase="Un día de batería baja también cuenta.";}
+  else if(s<=4){plan="Hoy alcanza con 1 tarea importante y 2 chiquitas.";frase="No tienes que hacerlo todo, solo lo que hoy se puede.";}
+  else{plan="Hoy puedes con 2 tareas importantes y algunas chiquitas, con pausas.";frase="Aprovecha la pila, y acuérdate de descansar.";}
+  $("#e-res").hidden=false;$("#e-pct").textContent=pct+"%";$("#e-plan").textContent=plan;$("#e-frase").textContent=frase;
+  requestAnimationFrame(()=>{$("#e-fill").style.width=pct+"%";});$("#e-res").scrollIntoView({behavior:"smooth",block:"nearest"});}
+
+/* 3 Reloj visual */
+let total=120,left=120,running=false,endAt=0,tick=null,actx=null,lock=null;
+const hints={2:"2 minutos: solo empieza. Arrancar ya es un montón.",5:"5 minutos: un ratito corto.",10:"10 minutos: un bloque cómodo.",15:"15 minutos: buen tiempo para avanzar.",25:"25 minutos: un bloque largo, con pausa al final.",45:"45 minutos: si te hiperenfocas, el cartelito te avisa para cortar.",60:"1 hora: cuando suene, te propongo una pausa.",90:"1 hora y media: es mucho, la pausa al final es obligatoria."};
+function wedge(f){if(f<=0)return"";if(f>=.9999)return"M100 100 m-88 0 a88 88 0 1 0 176 0 a88 88 0 1 0 -176 0";
+  const a=f*2*Math.PI,x=100+88*Math.sin(a),y=100-88*Math.cos(a);return`M100 100 L100 12 A88 88 0 ${f>.5?1:0} 1 ${x.toFixed(2)} ${y.toFixed(2)} Z`;}
+function paint(){const s=Math.ceil(left);$("#r-time").textContent=Math.floor(s/60)+":"+String(s%60).padStart(2,"0");$("#r-wedge").setAttribute("d",wedge(left/total));}
+function setMinutes(m){stop();total=left=m*60;pick($("#r-min"),$(`#r-min [data-v="${m}"]`));$("#r-hint").textContent=hints[m]||"";$("#r-end").hidden=true;$("#r-start").textContent="Empezar";paint();}
+function stop(){running=false;clearInterval(tick);if(lock){lock.release().catch(()=>{});lock=null;}}
+function chime(){try{if(!actx)return;const t=actx.currentTime;[523.25,659.25,783.99].forEach((f,i)=>{const o=actx.createOscillator(),g=actx.createGain();o.type="sine";o.frequency.value=f;g.gain.setValueAtTime(0,t+i*.35);g.gain.linearRampToValueAtTime(.18,t+i*.35+.05);g.gain.exponentialRampToValueAtTime(.001,t+i*.35+1.6);o.connect(g).connect(actx.destination);o.start(t+i*.35);o.stop(t+i*.35+1.7);});}catch(e){}}
+$("#r-min").addEventListener("click",e=>{const b=e.target.closest(".opt");if(b)setMinutes(+b.dataset.v);});
+$("#r-start").addEventListener("click",async()=>{
+  try{actx=actx||new (window.AudioContext||window.webkitAudioContext)();if(actx.state==="suspended")actx.resume();}catch(e){}
+  if(running){stop();$("#r-start").textContent="Seguir";return;}
+  if(left<=0)left=total;$("#r-end").hidden=true;running=true;endAt=Date.now()+left*1000;$("#r-start").textContent="Pausar";
+  const q=$("#r-que").value.trim();$("#r-doing").hidden=!q;$("#r-doing").textContent=q?"Ahora: "+q:"";
+  try{if(navigator.wakeLock)lock=await navigator.wakeLock.request("screen");}catch(e){}
+  tick=setInterval(()=>{left=Math.max(0,(endAt-Date.now())/1000);paint();if(left<=0){stop();$("#r-start").textContent="Empezar";endTimer();}},200);});
+function endTimer(){const big=total>=900;$("#r-end-t").textContent=big?"¡Trabajaste mucho!":"¡Terminó el tiempo!";
+  $("#r-end-sub").textContent=big?"Es hora de soltar un ratito. Ve a desconectar y, cuando vuelvas, marca lo que hiciste:":"Antes de seguir, desconecta un momento y marca lo que hiciste:";["comer","agua","bano"].forEach(k=>$("#ck-"+k).checked=false);$("#r-end-sub").hidden=false;
+  $("#r-pausa").hidden=false;$("#r-pausa-ok").hidden=true;$("#r-otra").hidden=true;$("#r-end").hidden=false;chime();
+  try{navigator.vibrate&&navigator.vibrate([300,150,300]);}catch(e){}}
+$("#r-listo").addEventListener("click",()=>{const c=$("#ck-comer").checked,a=$("#ck-agua").checked,b=$("#ck-bano").checked;
+  $("#r-pausa").hidden=true;$("#r-end-sub").hidden=true;$("#r-pausa-msg").textContent=(c||a||b)?"¡Bien hecho! Tu cuerpo te lo agradece.":"Está bien. La próxima, aunque sea un vaso de agua.";
+  const q=$("#r-que").value.trim(),mins=total/60,sg=[];
+  if(c)sg.push(["Anota lo que comiste en tu Meal Tracker.","Meal Tracker"]);
+  if(a)sg.push(["Suma ese vaso a tu Water Tracker.","Water Tracker"]);
+  sg.push([q?`Registra lo que hiciste: "${q}", ${mins} minutos.`:`Registra qué hiciste en estos ${mins} minutos.`,"Control de Tiempos"]);
+  const box=$("#r-sugs");box.textContent="";sg.forEach(([t,ag])=>{const d=document.createElement("div");d.className="sug";const p=document.createElement("p");p.textContent=t;const ch=document.createElement("span");ch.className="chip";ch.textContent="En tu agenda: "+ag;d.append(p,ch);box.append(d);});
+  $("#r-pausa-ok").hidden=false;$("#r-otra").hidden=false;});
+$("#r-otra").addEventListener("click",()=>{$("#r-end").hidden=true;setMinutes(total/60);});
+$("#r-cerrar").addEventListener("click",()=>{$("#r-end").hidden=true;setMinutes(total/60);});
+$("#r-reset").addEventListener("click",()=>setMinutes(total/60));
+paint();
+
+/* 4 Ruleta */
+const COLORS=["#E4D3EE","#F3D9DF","#DCE8DA","#D8E7F0","#F7E2CC","#EADFF0"];
+const DOPA=[{n:"Juego",j:"Games Journal"},{n:"Libro",j:"Book Journal"},{n:"Peli o serie",j:"Movie Journal"},{n:"Música",j:"Playlist"},{n:"Hobby",j:"Hobbies"}];
+let mode="tarea",rot=0,spins=0,spinning=false;
+function items(){if(mode==="tarea")return[1,2,3,4,5,6].map(i=>$("#tk"+i).value.trim()).filter(Boolean);
+  const own=[1,2,3,4].map(i=>$("#dp"+i).value.trim()).filter(Boolean);return own.length>=2?own:DOPA.map(d=>d.n);}
+function drawWheel(){const c=$("#wheel"),x=c.getContext("2d"),it=items(),n=Math.max(it.length,1),R=290,seg=2*Math.PI/n;
+  x.clearRect(0,0,600,600);x.save();x.translate(300,300);
+  for(let i=0;i<n;i++){const a0=-Math.PI/2+i*seg;x.beginPath();x.moveTo(0,0);x.arc(0,0,R,a0,a0+seg);x.closePath();x.fillStyle=it.length?COLORS[i%COLORS.length]:"#EEE";x.fill();x.strokeStyle="#FFFFFF";x.lineWidth=4;x.stroke();
+    if(!it.length)continue;x.save();x.rotate(a0+seg/2);x.fillStyle="#3B2F45";x.font="600 30px 'DM Sans', system-ui, sans-serif";x.textAlign="right";x.textBaseline="middle";
+    let t=it[i];while(x.measureText(t).width>R-70&&t.length>3)t=t.slice(0,-2);if(t!==it[i])t=t.trim()+"…";x.fillText(t,R-24,0);x.restore();}
+  x.beginPath();x.arc(0,0,34,0,2*Math.PI);x.fillStyle="#6B4D84";x.fill();x.restore();}
+function resetSpin(){spins=0;$("#spin").disabled=false;$("#spin").textContent="Girar";$("#w-res").hidden=true;drawWheel();}
+function setMode(m){mode=m;$("#t-tarea").setAttribute("aria-selected",m==="tarea");$("#t-dopa").setAttribute("aria-selected",m==="dopa");$("#p-tarea").hidden=m!=="tarea";$("#p-dopa").hidden=m!=="dopa";resetSpin();}
+$("#t-tarea").addEventListener("click",()=>setMode("tarea"));$("#t-dopa").addEventListener("click",()=>setMode("dopa"));
+$$("#p-tarea input,#p-dopa input").forEach(i=>i.addEventListener("input",resetSpin));
+$("#spin").addEventListener("click",()=>{if(spinning)return;const it=items();
+  if(it.length<2){$("#w-res").hidden=false;$("#w-res").innerHTML="<p>Escribe al menos 2 opciones para girar.</p>";return;}
+  spinning=true;$("#w-res").hidden=true;const n=it.length,segD=360/n,i=Math.floor(Math.random()*n);
+  const target=(360-(i+.5)*segD+360)%360,cur=((rot%360)+360)%360;rot+=360*5+((target-cur+360)%360);
+  const c=$("#wheel");const reduce=matchMedia("(prefers-reduced-motion: reduce)").matches;c.style.transform=`rotate(${rot}deg)`;
+  setTimeout(()=>{spinning=false;spins++;showWin(it[i]);},reduce?50:3700);});
+function showWin(w){const r=$("#w-res");let h="";
+  if(mode==="tarea"){h=`<p class="hand">Te toca:</p><p style="font-family:var(--display);font-size:1.5rem;color:var(--deep)">${esc(w)}</p>
+    <div class="btns"><button class="btn" data-go="reloj" data-min="2">Empiezo con 2 minutos</button></div>`;
+    if(spins===1){$("#spin").textContent="Girar una vez más";h+=`<p class="small">¿Te da rechazo? Puedes girar una vez más, sin culpa.</p>`;}
+    else{$("#spin").disabled=true;$("#spin").textContent="Esta es la tuya";h+=`<p class="small">Esta es la tuya. Empieza con 2 minutos y después ves.</p>`;}}
+  else{const d=DOPA.find(x=>x.n===w);h=`<p class="hand">Hoy toca:</p><p style="font-family:var(--display);font-size:1.5rem;color:var(--deep)">${esc(w)}</p>`+
+    (d?`<p>Abre tu <b>${d.j}</b> y elige lo primero de tu lista de pendientes.</p><span class="chip">En tu agenda: ${d.j}</span>`:`<p>Disfrútalo sin culpa. Te lo mereces.</p>`);}
+  r.innerHTML=h;r.hidden=false;r.scrollIntoView({behavior:"smooth",block:"nearest"});}
+function esc(s){return s.replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));}
+
+/* 5 Calma */
+const C={comprar:{si:"Anótalo en tus <b>Impulsos financieros</b> y dale 24 horas. Si mañana lo sigues queriendo, lo piensas con calma.",ag:"Impulsos financieros"},
+ responder:{si:"Escribe la respuesta en <b>Impulsos en caliente</b>, sin mandarla. Mañana decides si la envías.",ag:"Impulsos en caliente"},
+ dejar:{si:"No tienes que decidirlo hoy. Anótalo en <b>Impulsos</b> y lo miras dentro de 24 horas.",ag:"Impulsos"},
+ negativos:{}};
+let cSel=null,bTimer=null;
+$("#c-pasa").addEventListener("click",e=>{const b=e.target.closest(".opt");if(!b)return;cSel=b.dataset.v;pick($("#c-pasa"),b);startBreath();});
+function startBreath(){$("#c-step1").hidden=true;$("#c-step2").hidden=false;$("#c-step3").hidden=true;
+  const ring=$("#c-ring"),lbl=$("#c-lbl"),phases=[["Inhala",4,1],["Sostén",4,1],["Exhala",6,.45]];let cycle=0,p=0,left=56;
+  clearTimeout(bTimer);clearInterval(window._cnt);$("#c-count").textContent="1:00";
+  window._cnt=setInterval(()=>{left--;$("#c-count").textContent=left>0?"0:"+String(left).padStart(2,"0"):"";if(left<=0)clearInterval(window._cnt);},1000);
+  function step(){if(cycle>=4){endBreath();return;}const[t,s,sc]=phases[p];lbl.textContent=t;ring.style.transitionDuration=s+"s";ring.style.transform=`scale(${sc})`;
+    p++;if(p>=phases.length){p=0;cycle++;}bTimer=setTimeout(step,s*1000);}
+  ring.style.transform="scale(.45)";bTimer=setTimeout(step,600);}
+function endBreath(){clearTimeout(bTimer);clearInterval(window._cnt);$("#c-step2").hidden=true;const r=$("#c-step3");r.hidden=false;
+  if(cSel==="negativos"){r.innerHTML=`<p class="hand">Bien, ya respiraste.</p><p>Ahora miremos ese pensamiento con calma. Abre el <b>Modelo ACCRE</b> en tu agenda con el botón "Tengo pensamientos negativos".</p><span class="chip">En tu agenda: Modelo ACCRE</span>${again()}`;return;}
+  r.innerHTML=`<p class="hand">Bien, ya respiraste.</p><p style="font-weight:700">¿Lo sigues queriendo igual de fuerte?</p>
+   <div class="btns"><button class="btn" id="c-si">Sí, igual</button><button class="btn ghost" id="c-no">Ya bajó</button></div>`;
+  $("#c-si").onclick=()=>{r.innerHTML=`<p>${C[cSel].si}</p><span class="chip">En tu agenda: ${C[cSel].ag}</span>${again()}`;};
+  $("#c-no").onclick=()=>{r.innerHTML=`<p class="hand">Bien hecho.</p><p>Escuchaste a tu cuerpo antes que al impulso. Eso es un montón.</p>${again()}`;};}
+function again(){return`<div class="btns"><button class="btn ghost" onclick="document.getElementById('c-step3').hidden=true;document.getElementById('c-step1').hidden=false;">Volver a empezar</button></div>`;}
+$("#c-skip").addEventListener("click",endBreath);
+
+if(document.fonts&&document.fonts.ready)document.fonts.ready.then(drawWheel);
+show();drawWheel();
+})();
+</script>
