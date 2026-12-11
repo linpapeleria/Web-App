@@ -185,3 +185,22 @@ svg:not(.pdfViewer *){width:22px;height:22px;fill:none;stroke:currentColor;strok
 .annotationLayer :is(input,textarea,select):required{outline:none!important}
 .editToolbar{display:none!important}
 .viewer-container.erasing .annotationEditorLayer [id^="pdfjs_internal_editor_"]{cursor:crosshair}
+
+/* cuaderno nuevo: portada */
+.cover-row{display:flex;gap:14px;align-items:center}
+.cover-preview{flex:0 0 84px;aspect-ratio:.707;border-radius:10px;border:1.5px solid var(--line);display:grid;place-items:center;padding:8px;box-sizing:border-box;text-align:center;overflow:hidden;background:#fff;background-size:cover;background-position:center}
+.cover-preview b{font-family:var(--display);font-weight:600;font-size:.82rem;line-height:1.15;word-break:break-word}
+.cover-preview .cp-none{font-size:.7rem;font-weight:700;color:var(--muted);background:rgba(255,255,255,.85);border-radius:6px;padding:2px 4px}
+.covers{display:flex;flex-wrap:wrap;gap:10px}
+.cv{width:38px;height:38px;border-radius:50%;border:1.5px solid var(--line);padding:0;display:grid;place-items:center;background:var(--card)}
+.cv svg{width:20px;height:20px;fill:none;stroke:var(--deep);stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.cv[aria-pressed="true"]{box-shadow:0 0 0 2px var(--bg),0 0 0 4px var(--deep)}
+.small-hint{font-size:.82rem;margin-top:-6px}
+.cover-preview canvas{width:100%;height:100%;display:block}
+.cover-preview{padding:0}
+.cover-opts{display:flex;flex-direction:column;gap:10px;min-width:0}
+.cv-design{background-size:cover;background-position:center;border-radius:8px;width:34px;height:48px}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chip{border:1.5px solid var(--line);background:var(--card);color:var(--ink);border-radius:999px;padding:5px 11px;font-size:.82rem}
+.chip[aria-pressed="true"]{border-color:var(--deep);background:var(--soft);color:var(--deep);font-weight:700}
+.chips.dim{opacity:.45}
