@@ -2,6 +2,7 @@
 // Motor de PDF: PDF.js (Mozilla, Apache-2.0). Operaciones de páginas: pdf-lib (MIT).
 import * as pdfjsLib from "../vendor/pdfjs/pdf.min.mjs";
 import { createBackup, restoreBackup } from "./backup.js";
+import { editPhoto } from "./photo.js";
 import * as store from "./store.js";
 
 globalThis.pdfjsLib = pdfjsLib;
@@ -522,6 +523,8 @@ async function loadPdf(bytes, page = 1) {
     $("#delSelBtn").hidden = !(details.hasSelectedEditor && R.tool !== "type" && R.tool !== "eraser");
     markDirty();
   });
+  bus.on("annotationlayerrendered", ({ source }) => { addPhotoSlots(source).catch(e => console.warn(e)); });
+  bus.on("pagerendered", ({ source }) => { addPhotoSlots(source).catch(e => console.warn(e)); });
   bus.on("pagesinit", () => {
     applyView();
     viewer.currentPageNumber = Math.min(page, viewer.pagesCount);
@@ -834,6 +837,7 @@ async function setTool(t) {
   document.querySelectorAll(".tool").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.tool === t)));
   container.classList.toggle("drawing", t === "pen" || t === "eraser");
   container.classList.toggle("erasing", t === "eraser");
+  container.classList.toggle("slots-on", t === "type");
   $("#delSelBtn").hidden = true;
   await setMode(TOOL_MODE[t]);
   applyToolParams();
@@ -892,14 +896,108 @@ $("#redoBtn").onclick = () => { R.ui?.redo(); markDirty(); };
 // Imagen sobre la página
 $("#imageInput").onchange = async e => {
   const f = e.target.files[0]; e.target.value = "";
-  if (f) await addStamp(f);
+  if (!f) return;
+  const out = await editPhoto(f, PHOTO_UI);
+  if (out) await addStamp(out);
 };
+const PHOTO_UI = { openSheet, closeSheet, el, toast };
+
+/* ---------- campos para fotos en el PDF ----------
+   Un botón de formulario cuyo nombre empieza con "foto" (o un campo de imagen de Acrobat)
+   se vuelve un lugar para fotos. La forma sale del nombre: foto_circulo, foto_corazon,
+   foto_redondeada, foto_arco; si no dice nada, es recta. */
+const SLOT_SHAPES = [["circulo", "circulo"], ["círculo", "circulo"], ["circle", "circulo"], ["corazon", "corazon"], ["corazón", "corazon"], ["heart", "corazon"],
+  ["redondeada", "redondeada"], ["rounded", "redondeada"], ["arco", "arco"], ["arch", "arco"]];
+function slotInfo(a) {
+  if (a.subtype !== "Widget" || a.fieldType !== "Btn" || !a.pushButton || !a.rect) return null;
+  const name = String(a.fieldName || "").toLowerCase();
+  const isNamed = /(^|[._\s-])(foto|imagen|photo|image)/.test(name);
+  const isAcrobatImage = /buttonImportIcon/.test(JSON.stringify(a.actions || {}));
+  if (!isNamed && !isAcrobatImage) return null;
+  return { id: a.id, shape: SLOT_SHAPES.find(([k]) => name.includes(k))?.[1] || "recta", rect: a.rect };
+}
+async function addPhotoSlots(pv) {
+  const host = pv?.div, page = pv?.pdfPage;
+  if (!host || !page || (pv.viewport?.rotation || 0) % 360 !== 0) return;
+  if (host.querySelector(":scope > .photo-slots")) return;
+  const annots = await page.getAnnotations({ intent: "display" });
+  if (host.querySelector(":scope > .photo-slots")) return;
+  const layer = el("div", { class: "photo-slots" });
+  const [vx0, vy0, vx1, vy1] = page.view, W = vx1 - vx0, H = vy1 - vy0;
+  for (const a of annots) {
+    const s = slotInfo(a); if (!s) continue;
+    const x1 = Math.min(s.rect[0], s.rect[2]), x2 = Math.max(s.rect[0], s.rect[2]);
+    const y1 = Math.min(s.rect[1], s.rect[3]), y2 = Math.max(s.rect[1], s.rect[3]);
+    const g = { left: (x1 - vx0) / W, top: (vy1 - y2) / H, w: (x2 - x1) / W, h: (y2 - y1) / H, ptW: x2 - x1, ptH: y2 - y1 };
+    if (layer.querySelector(`[data-slot="${s.id}"]`)) continue;
+    const near = r => Math.abs(Math.min(r[0], r[2]) - x1) < 3 && Math.abs(Math.max(r[1], r[3]) - y2) < 3 && Math.abs(Math.abs(r[2] - r[0]) - (x2 - x1)) < 3;
+    const filled = annots.some(o => o.subtype === "Stamp" && o.rect && near(o.rect));
+    layer.append(el("button", { class: "photo-slot" + (filled ? " filled" : ""), "data-slot": s.id, "aria-label": filled ? "Cambiar esta foto" : "Agregar una foto aquí",
+      style: `left:${g.left * 100}%;top:${g.top * 100}%;width:${g.w * 100}%;height:${g.h * 100}%`,
+      onclick: e => { e.preventDefault(); e.stopPropagation(); fillSlot(pv.id - 1, s, g, e.currentTarget); } },
+      el("span", { class: "ps-badge" }, icon("i-image"), "Foto")));
+  }
+  if (layer.childElementCount) host.append(layer);
+}
+async function waitNewEditor(pageIndex, before) {
+  let ed = null;
+  for (let i = 0; i < 120; i++) {
+    ed = [...R.ui.getEditors(pageIndex)].find(e => !before.has(e.id));
+    if (ed?.width && ed.div && !ed.div.hidden) return ed;
+    await sleep(50);
+  }
+  return ed?.width ? ed : null;
+}
+function placeEditor(ed, x, y, w, h) {
+  Object.assign(ed, { x, y, width: w, height: h });
+  ed.setDims(); ed.fixAndSetPosition(); ed.onScaleChanging?.();
+}
+function pickImageFile() {
+  return new Promise(resolve => {
+    const input = el("input", { type: "file", accept: "image/png,image/jpeg,image/webp,image/gif,image/heic,image/*" });
+    input.addEventListener("change", () => resolve(input.files?.[0] || null), { once: true });
+    input.addEventListener("cancel", () => resolve(null), { once: true });
+    input.click();
+  });
+}
+async function fillSlot(pageIndex, slot, g, btn) {
+  if (!R.viewer) return;
+  const file = await pickImageFile(); if (!file) return;
+  const out = await editPhoto(file, PHOTO_UI, { aspect: g.ptW / g.ptH, shape: slot.shape, outW: Math.min(1600, Math.round(g.ptW * 3)), title: "Foto para este lugar" });
+  if (!out) return;
+  await setTool("image");
+  const layer = R.ui?.getLayer?.(pageIndex);
+  if (!layer) { toast("Toca la página y vuelve a intentar"); return; }
+  // si ya había una foto en este lugar, se reemplaza
+  await sleep(100);
+  const close = (a, b) => Math.abs(a - b) < 0.012;
+  let replaced = false;
+  for (const e of [...R.ui.getEditors(pageIndex)]) {
+    if (e.constructor?._type !== "stamp") continue;
+    if (close(e.x, g.left) && close(e.y, g.top) && close(e.width, g.w) && close(e.height, g.h)) { e.remove(); replaced = true; }
+  }
+  const before = new Set([...R.ui.getEditors(pageIndex)].map(e => e.id));
+  layer.addNewEditor({ bitmapFile: out });
+  const ed = await waitNewEditor(pageIndex, before);
+  if (ed && !ed.parentRotation) placeEditor(ed, g.left, g.top, g.w, g.h);
+  btn?.classList.add("filled"); btn?.setAttribute("aria-label", "Cambiar esta foto");
+  R.ui.unselectAll?.();
+  markDirty();
+  await setTool("type");
+  toast(replaced ? "Foto cambiada" : "Foto lista. Para cambiarla, tócala de nuevo.", 3200);
+}
 async function addStamp(file) {
   if (!R.viewer) return;
   await setTool("image");
   const layer = R.ui?.currentLayer || R.ui?.getLayer?.(R.viewer.currentPageNumber - 1);
   if (!layer) { toast("Toca la página y vuelve a intentar"); return; }
+  const before = new Set([...R.ui.getEditors(layer.pageIndex)].map(e => e.id));
   layer.addNewEditor({ bitmapFile: file });
+  const ed = await waitNewEditor(layer.pageIndex, before);
+  if (ed && !ed.parentRotation && ed.width > 0.5) { // que entre a la mitad del ancho, centrada
+    const k = 0.5 / ed.width, w = ed.width * k, h = ed.height * k;
+    placeEditor(ed, ed.x + (ed.width - w) / 2, ed.y + (ed.height - h) / 2, w, h);
+  }
   markDirty();
   toast("Mueve o agranda la imagen. Toca Tipear para terminar.", 3500);
 }
