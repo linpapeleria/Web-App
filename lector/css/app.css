@@ -94,7 +94,7 @@ svg:not(.pdfViewer *){width:22px;height:22px;fill:none;stroke:currentColor;strok
 /* campos de la agenda: sutiles, en lila */
 .annotationLayer{--annotation-unfocused-field-background:none}
 .annotationLayer .textWidgetAnnotation :is(input,textarea),.annotationLayer .choiceWidgetAnnotation select{background-color:rgba(154,114,181,.08)!important;color:#2F2A36}
-.annotationLayer .textWidgetAnnotation :is(input,textarea):focus{background-color:rgba(154,114,181,.16)!important;outline:1.5px solid #9A72B5}
+.annotationLayer .textWidgetAnnotation :is(input,textarea):focus{background-color:color-mix(in srgb,var(--acc) 16%,transparent)!important;outline:1.5px solid var(--acc)}
 .annotationLayer .buttonWidgetAnnotation.checkBox input{background-color:rgba(154,114,181,.08)!important}
 
 .sidebar{width:min(300px,82vw);background:var(--card);border-right:1px solid var(--line);display:flex;flex-direction:column;z-index:15;flex:none}
@@ -221,7 +221,28 @@ svg:not(.pdfViewer *){width:22px;height:22px;fill:none;stroke:currentColor;strok
 .photo-slots{position:absolute;inset:0;z-index:6;pointer-events:none;display:none}
 .slots-on .photo-slots{display:block}
 .photo-slot{position:absolute;pointer-events:auto;border:0;padding:0;margin:0;background:transparent;cursor:pointer;display:flex;align-items:flex-end;justify-content:flex-end}
-.photo-slot:hover,.photo-slot:focus-visible{outline:2px dashed #9A72B5;outline-offset:-2px}
+.photo-slot:hover,.photo-slot:focus-visible{outline:2px dashed var(--acc);outline-offset:-2px}
 .ps-badge{display:inline-flex;align-items:center;gap:4px;margin:6px;padding:3px 8px 3px 6px;border-radius:999px;background:rgba(255,255,255,.9);color:#6B4D84;font:600 11px/1.2 system-ui,sans-serif;box-shadow:0 1px 4px rgba(0,0,0,.15)}
 .ps-badge svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 .photo-slot.filled .ps-badge{display:none}
+
+/* ---------- agregar hojas ---------- */
+.add-pages{grid-column:1 / -1;justify-content:center;margin-bottom:2px}
+
+/* ---------- color de la interfaz ---------- */
+.cw{display:flex;gap:18px;align-items:flex-start;flex-wrap:wrap;justify-content:center}
+.cw-wrap{position:relative;width:min(220px,70vw);aspect-ratio:1;touch-action:none;cursor:crosshair;flex:none}
+.cw-wheel{width:100%;height:100%;border-radius:50%;display:block;box-shadow:0 2px 10px rgba(0,0,0,.15)}
+.cw-knob{position:absolute;width:26px;height:26px;margin:-13px 0 0 -13px;border-radius:50%;border:3px solid #fff;box-shadow:0 0 0 1px rgba(0,0,0,.35),0 2px 6px rgba(0,0,0,.3);pointer-events:none}
+.cw-side{display:flex;flex-direction:column;gap:12px;flex:1;min-width:200px}
+.cw-bright{-webkit-appearance:none;appearance:none;height:14px;border-radius:999px;padding:0!important;border:1px solid var(--line)!important;background:linear-gradient(90deg,#262626,var(--top,#fff))!important}
+.cw-bright::-webkit-slider-thumb{-webkit-appearance:none;width:24px;height:24px;border-radius:50%;background:#fff;border:2px solid var(--deep);box-shadow:0 1px 4px rgba(0,0,0,.3)}
+.cw-bright::-moz-range-thumb{width:22px;height:22px;border-radius:50%;background:#fff;border:2px solid var(--deep)}
+.cw-hexrow{display:flex;gap:8px;align-items:center}
+.cw-chip{width:42px;height:42px;border-radius:12px;border:1px solid var(--line);flex:none}
+.cw-hex{flex:1;min-width:0;font-family:ui-monospace,Menlo,Consolas,monospace!important;letter-spacing:.06em;text-transform:uppercase}
+.cw-hex.bad{border-color:#B4475A!important;outline:2px solid rgba(180,71,90,.25)}
+.cw-presets{display:flex;flex-wrap:wrap;gap:8px}
+.cw-sw{width:32px;height:32px;border-radius:50%;border:2px solid var(--card);box-shadow:0 0 0 1px var(--line);padding:0}
+.cw-sw[aria-pressed="true"]{box-shadow:0 0 0 2.5px var(--ink)}
+@media (max-width:420px){.paper span{font-size:.68rem}}
