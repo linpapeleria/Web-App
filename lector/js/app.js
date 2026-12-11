@@ -211,12 +211,185 @@ async function createDoc(name, bytes) {
 
 $("#importBtn").onclick = () => $("#importInput").click();
 $("#importInput").onchange = e => { const fs = [...e.target.files]; e.target.value = ""; if (fs.length) importFiles(fs); };
-$("#newNbBtn").onclick = () => paperPicker("Cuaderno nuevo", async (style, count) => {
-  busy(true, "Creando tu cuaderno…");
-  const { bytes } = await pageOp("newNotebook", style, count);
-  const meta = await createDoc("Cuaderno " + ({ lisa: "liso", rayada: "rayado", punteada: "punteado", cuadriculada: "cuadriculado" })[style], bytes);
-  busy(false); await renderLibrary(); openDoc(meta.id);
-}, true);
+$("#newNbBtn").onclick = () => newNotebookSheet();
+
+/* ---------- cuaderno nuevo: nombre, portada y hojas ---------- */
+const COVER_COLORS = [
+  { name: "Violeta", bg: "#6B4D84", ink: "#FAF6F2" }, { name: "Lila", bg: "#9A72B5", ink: "#FAF6F2" },
+  { name: "Rosa", bg: "#F3D9DF", ink: "#6B4D84" }, { name: "Salvia", bg: "#DCE8DA", ink: "#4A3A57" },
+  { name: "Celeste", bg: "#D8E7F0", ink: "#4A3A57" }, { name: "Durazno", bg: "#F7E2CC", ink: "#6B4D84" },
+];
+const COVER_STYLES = ["Liso", "Rayas", "Lunares", "Estrellas", "Marco"];
+const PAPER_NAME = { lisa: "liso", rayada: "rayado", punteada: "punteado", cuadriculada: "cuadriculado" };
+// Diseños propios de Lin: imágenes en la carpeta portadas/ listadas en portadas/portadas.json
+let linCovers = null;
+async function loadLinCovers() {
+  if (linCovers) return linCovers;
+  try {
+    const r = await fetch("portadas/portadas.json", { cache: "no-cache" });
+    const list = r.ok ? await r.json() : [];
+    linCovers = list.filter(x => x && x.archivo).map(x => ({ name: x.nombre || "Diseño", url: "portadas/" + x.archivo }));
+  } catch { linCovers = []; }
+  return linCovers;
+}
+
+async function newNotebookSheet() {
+  let style = "rayada";
+  let cover = { kind: "color", color: COVER_COLORS[0], deco: "Liso" }; // kind: color | own | lin | none
+  let own = null; // { file, url, isPdf }
+  const designs = await loadLinCovers();
+  const name = el("input", { type: "text", maxlength: "60", placeholder: "Por ejemplo: Diario de ideas", autocomplete: "off" });
+  const count = el("input", { type: "number", value: "60", min: "1", max: "500", inputmode: "numeric" });
+  const ownInput = el("input", { type: "file", accept: "image/png,image/jpeg,image/webp,application/pdf,.pdf", hidden: true });
+  const preview = el("div", { class: "cover-preview", "aria-hidden": "true" });
+  const title = () => name.value.trim() || "Cuaderno " + PAPER_NAME[style];
+  const swatch = (k, attrs, ...kids) => el("button", { class: "cv", "data-k": k, ...attrs }, ...kids);
+
+  const colors = el("div", { class: "covers" }, ...COVER_COLORS.map(c => swatch("c:" + c.name, { "aria-label": "Color " + c.name, style: `background:${c.bg}`,
+    onclick: () => { cover = { kind: "color", color: c, deco: cover.kind === "color" ? cover.deco : "Liso" }; paint(); } })));
+  const decos = el("div", { class: "chips" }, ...COVER_STYLES.map(d => el("button", { class: "chip", "data-k": "d:" + d, text: d,
+    onclick: () => { cover = { kind: "color", color: cover.kind === "color" ? cover.color : COVER_COLORS[0], deco: d }; paint(); } })));
+  const others = el("div", { class: "covers" },
+    ...designs.map((d, i) => swatch("l:" + i, { class: "cv cv-design", "aria-label": "Diseño " + d.name, style: `background-image:url("${d.url}")`,
+      onclick: () => { cover = { kind: "lin", design: d, i }; paint(); } })),
+    swatch("own", { class: "cv cv-img", "aria-label": "Subir una imagen o un PDF mío", onclick: () => ownInput.click() }, icon("i-image")),
+    swatch("none", { class: "cv cv-none", "aria-label": "Sin portada", onclick: () => { cover = { kind: "none" }; paint(); } }, icon("i-close")));
+
+  const paint = async () => {
+    const key = cover.kind === "color" ? "c:" + cover.color.name : cover.kind === "lin" ? "l:" + cover.i : cover.kind;
+    for (const b of [...colors.children, ...others.children]) b.setAttribute("aria-pressed", String(b.dataset.k === key));
+    for (const b of decos.children) b.setAttribute("aria-pressed", String(cover.kind === "color" && b.dataset.k === "d:" + cover.deco));
+    decos.classList.toggle("dim", cover.kind !== "color");
+    preview.replaceChildren(); preview.className = "cover-preview"; preview.style.backgroundImage = "";
+    if (cover.kind === "none") { preview.classList.add("paper", style); preview.append(el("span", { class: "cp-none", text: "Sin portada" })); return; }
+    if (cover.kind === "lin") { preview.style.backgroundImage = `url("${cover.design.url}")`; return; }
+    const c = document.createElement("canvas"); c.width = 168; c.height = 238;
+    preview.append(c);
+    if (cover.kind === "own") await drawOwn(c.getContext("2d"), 168, 238, own).catch(() => {});
+    else await drawColorCover(c.getContext("2d"), 168, 238, cover.color, cover.deco, title());
+  };
+  ownInput.onchange = () => {
+    const f = ownInput.files?.[0]; ownInput.value = "";
+    if (!f) return;
+    if (own) URL.revokeObjectURL(own.url);
+    own = { file: f, url: URL.createObjectURL(f), isPdf: /pdf$/i.test(f.type) || /\.pdf$/i.test(f.name) };
+    cover = { kind: "own" }; paint();
+  };
+  let t; name.oninput = () => { clearTimeout(t); t = setTimeout(paint, 150); };
+  const papers = el("div", { class: "papers" }, ...["lisa", "rayada", "punteada", "cuadriculada"].map(s =>
+    el("button", { class: "paper " + s, "aria-pressed": String(s === style), onclick: e => {
+      style = s; papers.querySelectorAll(".paper").forEach(p => p.setAttribute("aria-pressed", String(p === e.currentTarget))); paint();
+    } }, el("span", { text: s[0].toUpperCase() + s.slice(1) }))));
+
+  openSheet("Cuaderno nuevo", [
+    el("label", { class: "field" }, "Nombre", name),
+    el("div", { class: "field" }, "Portada",
+      el("div", { class: "cover-row" }, preview, el("div", { class: "cover-opts" }, colors, decos, others))),
+    el("p", { class: "muted small-hint", text: "Elige un color y un estilo, o sube tu propia imagen o PDF: se ajusta a la hoja." }),
+    el("div", { class: "field" }, "Hojas", papers),
+    el("label", { class: "field" }, "¿Cuántas hojas?", count),
+    ownInput,
+    el("div", { class: "row end" }, el("button", { class: "btn small", onclick: async () => {
+      const label = title();
+      const n = Math.max(1, Math.min(500, parseInt(count.value) || 60));
+      closeSheet();
+      busy(true, "Creando tu cuaderno…");
+      try {
+        let jpg = null;
+        if (cover.kind !== "none") jpg = await coverJpg(cover, own, label);
+        const { bytes } = await pageOp("newNotebook", style, n, jpg, label);
+        const meta = await createDoc(label, bytes);
+        busy(false); await renderLibrary(); openDoc(meta.id);
+      } catch (e) { console.error(e); busy(false); toast("No pude crear el cuaderno: " + e.message, 4000); }
+      finally { if (own) URL.revokeObjectURL(own.url); }
+    } }, "Crear")),
+  ]);
+  paint();
+}
+
+/** Portada de color con nombre y un estilo simple. */
+async function drawColorCover(g, W, H, color, deco, text) {
+  g.fillStyle = color.bg; g.fillRect(0, 0, W, H);
+  const u = W / 1240; // escala respecto de la hoja grande
+  g.save(); g.globalAlpha = 0.16; g.fillStyle = color.ink; g.strokeStyle = color.ink;
+  if (deco === "Rayas") {
+    g.lineWidth = 34 * u;
+    for (let x = -H; x < W + H; x += 110 * u) { g.beginPath(); g.moveTo(x, 0); g.lineTo(x + H, H); g.stroke(); }
+  } else if (deco === "Lunares") {
+    const s = 120 * u;
+    for (let y = s / 2, row = 0; y < H + s; y += s, row++)
+      for (let x = (row % 2 ? s : s / 2); x < W + s; x += s) { g.beginPath(); g.arc(x, y, 16 * u, 0, Math.PI * 2); g.fill(); }
+  } else if (deco === "Estrellas") {
+    let seed = 7; const rnd = () => (seed = (seed * 9301 + 49297) % 233280) / 233280;
+    for (let i = 0; i < 46; i++) star(g, rnd() * W, rnd() * H, (14 + rnd() * 30) * u);
+  } else if (deco === "Marco") {
+    g.globalAlpha = 0.55; g.lineWidth = 6 * u; const m = 70 * u;
+    g.strokeRect(m, m, W - 2 * m, H - 2 * m); g.lineWidth = 2 * u; g.strokeRect(m + 22 * u, m + 22 * u, W - 2 * m - 44 * u, H - 2 * m - 44 * u);
+  }
+  g.restore();
+  await document.fonts.load('600 96px "Fraunces"').catch(() => {});
+  g.fillStyle = color.ink; g.textAlign = "center"; g.textBaseline = "middle";
+  let size = 112 * u; g.font = `600 ${size}px "Fraunces", Georgia, serif`;
+  let lines = wrapText(g, text, W - 260 * u);
+  while (lines.length > 4 && size > 60 * u) { size -= 8 * u; g.font = `600 ${size}px "Fraunces", Georgia, serif`; lines = wrapText(g, text, W - 260 * u); }
+  const lh = size * 1.18, y0 = H * 0.42 - (lines.length - 1) * lh / 2;
+  if (deco !== "Liso") { // fondo suave detrás del nombre para que se lea
+    const tw = Math.max(...lines.map(l => g.measureText(l).width)) + 90 * u, th = lines.length * lh + 50 * u;
+    g.save(); g.globalAlpha = 0.9; g.fillStyle = color.bg; roundRect(g, (W - tw) / 2, y0 - lh / 2 - 25 * u, tw, th, 28 * u); g.fill(); g.restore();
+  }
+  lines.forEach((l, i) => g.fillText(l, W / 2, y0 + i * lh));
+  star(g, W / 2, y0 + lines.length * lh + 70 * u, 46 * u);
+}
+function star(g, cx, cy, r) {
+  g.beginPath();
+  for (let i = 0; i < 8; i++) { const a = -Math.PI / 2 + i * Math.PI / 4, rr = i % 2 ? r * 0.18 : r; g.lineTo(cx + Math.cos(a) * rr, cy + Math.sin(a) * rr); }
+  g.closePath(); g.fill();
+}
+function roundRect(g, x, y, w, h, r) {
+  g.beginPath(); g.moveTo(x + r, y); g.arcTo(x + w, y, x + w, y + h, r); g.arcTo(x + w, y + h, x, y + h, r);
+  g.arcTo(x, y + h, x, y, r); g.arcTo(x, y, x + w, y, r); g.closePath();
+}
+/** Imagen o primera página de un PDF, llenando la hoja (recorta lo que sobra). */
+async function drawOwn(g, W, H, own) {
+  g.fillStyle = "#fff"; g.fillRect(0, 0, W, H);
+  let src, sw, sh, task;
+  if (own.isPdf) {
+    task = pdfjsLib.getDocument({ ...DOC_OPTS, data: new Uint8Array(await own.file.arrayBuffer()) });
+    const pdf = await task.promise, page = await pdf.getPage(1);
+    const vp1 = page.getViewport({ scale: 1 }), vp = page.getViewport({ scale: Math.max(W / vp1.width, H / vp1.height) });
+    src = document.createElement("canvas"); src.width = Math.ceil(vp.width); src.height = Math.ceil(vp.height);
+    const sg = src.getContext("2d"); sg.fillStyle = "#fff"; sg.fillRect(0, 0, src.width, src.height);
+    await page.render({ canvasContext: sg, canvas: src, viewport: vp }).promise;
+    sw = src.width; sh = src.height;
+  } else {
+    src = await createImageBitmap(own.file); sw = src.width; sh = src.height;
+  }
+  const s = Math.max(W / sw, H / sh), w = sw * s, h = sh * s;
+  g.drawImage(src, (W - w) / 2, (H - h) / 2, w, h);
+  src.close?.(); task?.destroy();
+}
+/** Dibuja la portada final (A4, 1240×1754 px) y la devuelve como JPG. */
+async function coverJpg(cover, own, text) {
+  const W = 1240, H = 1754;
+  const c = document.createElement("canvas"); c.width = W; c.height = H;
+  const g = c.getContext("2d");
+  if (cover.kind === "own") await drawOwn(g, W, H, own);
+  else if (cover.kind === "lin") {
+    const blob = await (await fetch(cover.design.url)).blob();
+    await drawOwn(g, W, H, { file: blob, isPdf: /pdf/i.test(blob.type) || /\.pdf$/i.test(cover.design.url) });
+  } else await drawColorCover(g, W, H, cover.color, cover.deco, text);
+  const blob = await new Promise(r => c.toBlob(r, "image/jpeg", 0.9));
+  return new Uint8Array(await blob.arrayBuffer());
+}
+function wrapText(g, text, max) {
+  const out = []; let line = "";
+  for (const w of text.split(/\s+/)) {
+    const t = line ? line + " " + w : w;
+    if (g.measureText(t).width > max && line) { out.push(line); line = w; } else line = t;
+  }
+  if (line) out.push(line);
+  return out;
+}
 $("#libMenuBtn").onclick = () => openSheet("Opciones", [
   group("Apariencia",
     menuItem("i-star", "Tema automático", () => setTheme(null), { on: !document.documentElement.dataset.theme }),

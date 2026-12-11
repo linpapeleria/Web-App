@@ -1,5 +1,5 @@
 // Funciona sin internet: guarda la app en el dispositivo la primera vez que se abre.
-const VERSION = "cuaderno-v2";
+const VERSION = "cuaderno-v3";
 const CORE = [
   "./", "index.html", "css/app.css", "js/app.js", "js/store.js", "js/backup.js", "js/pages.js", "js/pages-worker.js",
   "manifest.webmanifest", "icons/estrella_lin.svg", "icons/icon-192.png", "icons/icon-512.png",

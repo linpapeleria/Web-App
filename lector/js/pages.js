@@ -33,10 +33,14 @@ export function drawPaper(page, style) {
 }
 
 /** Cuaderno nuevo con N hojas del estilo elegido. */
-export async function newNotebook(style, count, size = [595.28, 841.89]) {
+export async function newNotebook(style, count, cover = null, name = "Cuaderno", size = [595.28, 841.89]) {
   const doc = await PDFDocument.create();
-  doc.setTitle("Cuaderno");
+  doc.setTitle(name || "Cuaderno");
   doc.setProducer("Cuaderno Todo en Uno · Lin Papelería Digital");
+  if (cover) { // portada: imagen JPG a página completa
+    const img = await doc.embedJpg(cover);
+    doc.addPage(size).drawImage(img, { x: 0, y: 0, width: size[0], height: size[1] });
+  }
   for (let i = 0; i < count; i++) drawPaper(doc.addPage(size), style);
   return save(doc);
 }
