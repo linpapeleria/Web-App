@@ -535,7 +535,7 @@ document.addEventListener("drop", e => {
 const R = {
   meta: null, pdf: null, viewer: null, bus: null, link: null, find: null, ui: null,
   abort: null, dirty: false, saving: null, saveTimer: null, tool: "type",
-  view: { scroll: 0, spread: 0, scale: "auto", night: false },
+  view: { scroll: 0, spread: 0, scale: "auto", night: false, rot: 0 },
   toolPrefs: {
     pen: { color: "#2F2A36", size: 2 },
     marker: { color: "#FFF176", size: 14 },
@@ -711,7 +711,9 @@ function applyView() {
   const v = R.viewer; if (!v) return;
   v.scrollMode = R.view.scroll;
   v.spreadMode = R.view.spread;
-  v.currentScaleValue = R.view.scale;
+  if (v.pagesRotation !== (R.view.rot || 0)) v.pagesRotation = R.view.rot || 0;
+  // en compu (pantalla más ancha que alta) arranca con la hoja entera a la vista
+  v.currentScaleValue = R.view.scale === "auto" && innerWidth > innerHeight ? "page-fit" : R.view.scale;
   $("#viewer").classList.toggle("noche", !!R.view.night);
 }
 async function setView(patch) {
@@ -1002,7 +1004,7 @@ function slotInfo(a) {
 async function addPhotoSlots(pv) {
   const host = pv?.div, page = pv?.pdfPage;
   if (!host || !page || (pv.viewport?.rotation || 0) % 360 !== 0) return;
-  if (host.querySelector(":scope > .photo-slots")) return;
+  if (host.querySelector(":scope > .photo-slots")) { muteSlotWidgets(host); return; }
   const annots = await page.getAnnotations({ intent: "display" });
   if (host.querySelector(":scope > .photo-slots")) return;
   const layer = el("div", { class: "photo-slots" });
@@ -1020,7 +1022,14 @@ async function addPhotoSlots(pv) {
       onclick: e => { e.preventDefault(); e.stopPropagation(); fillSlot(pv.id - 1, s, g, e.currentTarget); } },
       el("span", { class: "ps-badge" }, icon("i-image"), "Foto")));
   }
-  if (layer.childElementCount) host.append(layer);
+  if (layer.childElementCount) { host.append(layer); muteSlotWidgets(host); }
+}
+// el botón original del PDF queda debajo y se "comía" el toque: lo dejamos pasar al lugar para fotos
+function muteSlotWidgets(host) {
+  for (const b of host.querySelectorAll(":scope > .photo-slots [data-slot]")) {
+    const w = host.querySelector(`.annotationLayer [data-annotation-id="${b.dataset.slot}"]`);
+    if (w) w.style.pointerEvents = "none";
+  }
 }
 async function waitNewEditor(pageIndex, before) {
   let ed = null;
@@ -1161,6 +1170,29 @@ async function placeSignature(dataUrl) {
   const blob = await (await fetch(dataUrl)).blob();
   await addStamp(new File([blob], "firma.png", { type: "image/png" }));
 }
+
+/* ---------- orientación y tamaño ---------- */
+function viewSheet() {
+  const v = R.view, rot = v.rot || 0;
+  const turn = d => setView({ rot: ((rot + d) % 360 + 360) % 360 });
+  openSheet("Orientación y tamaño", [
+    el("p", { class: "muted", text: "Solo cambia cómo lo ves en esta pantalla: el cuaderno no se modifica." }),
+    group("Orientación",
+      el("div", { class: "row", style: "padding:6px 10px;flex-wrap:wrap" },
+        el("button", { class: "btn ghost small", onclick: () => { turn(-90); viewSheet(); } }, "↺ Girar a la izquierda"),
+        el("button", { class: "btn ghost small", onclick: () => { turn(90); viewSheet(); } }, "↻ Girar a la derecha")),
+      menuItem("i-book", "Vertical (normal)", () => setView({ rot: 0 }), { on: rot === 0 }),
+      menuItem("i-book", "Horizontal", () => setView({ rot: 90, scale: "page-width" }), { on: rot === 90 || rot === 270, sub: "La hoja acostada, ocupa todo el ancho de la pantalla" })),
+    group("Tamaño",
+      menuItem("i-book", "Hoja entera", () => setView({ scale: "page-fit" }), { on: v.scale === "page-fit" || (v.scale === "auto" && innerWidth > innerHeight), sub: "Ves toda la página de una vez" }),
+      menuItem("i-book", "Al ancho", () => setView({ scale: "page-width" }), { on: v.scale === "page-width", sub: "La hoja ocupa todo el ancho; deslizas para ver abajo" }),
+      menuItem("i-book", "Doble página", () => setView({ scroll: 0, spread: 1, scale: "page-fit" }), { on: v.spread === 1, sub: "Dos hojas una al lado de la otra, como un cuaderno abierto" }),
+      el("div", { class: "row", style: "padding:6px 10px" },
+        el("button", { class: "btn ghost small", onclick: () => zoomBy(1 / 1.2) }, "− Zoom"),
+        el("button", { class: "btn ghost small", onclick: () => zoomBy(1.2) }, "+ Zoom"))),
+  ]);
+}
+$("#viewBtn").onclick = () => viewSheet();
 
 /* ---------- menú "más" ---------- */
 $("#moreBtn").onclick = () => {
