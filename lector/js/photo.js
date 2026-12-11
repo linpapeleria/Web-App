@@ -1,0 +1,205 @@
+/* Editor de fotos: recortar, dar forma, filtros con la paleta y borde.
+   editPhoto(file, opts) devuelve un File PNG listo, o null si se cancela. */
+
+export const SHAPES = [
+  ["recta", "Recta"], ["redondeada", "Redondeada"], ["circulo", "Círculo"], ["corazon", "Corazón"], ["arco", "Arco"],
+];
+const RATIOS = [["orig", "Original", null], ["1:1", "Cuadrada", 1], ["3:4", "Vertical", 3 / 4], ["4:3", "Horizontal", 4 / 3]];
+const SQUARE_SHAPES = new Set(["circulo", "corazon"]);
+const BORDERS = [["none", "Sin borde", null], ["blanco", "Blanco", "#FFFFFF"], ["violeta", "Violeta", "#6B4D84"], ["rosa", "Rosa", "#E7B9C6"]];
+
+const hex = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
+const duo = (dark, light) => { const d = hex(dark), l = hex(light); return (r, g, b) => { const t = (0.299 * r + 0.587 * g + 0.114 * b) / 255; return [d[0] + (l[0] - d[0]) * t, d[1] + (l[1] - d[1]) * t, d[2] + (l[2] - d[2]) * t]; }; };
+export const FILTERS = [
+  ["original", "Original", null],
+  ["byn", "B y N", (r, g, b) => { let l = 0.299 * r + 0.587 * g + 0.114 * b; l = (l - 128) * 1.08 + 128; return [l, l, l]; }],
+  ["sepia", "Sepia", (r, g, b) => [0.393 * r + 0.769 * g + 0.189 * b, 0.349 * r + 0.686 * g + 0.168 * b, 0.272 * r + 0.534 * g + 0.131 * b]],
+  ["suave", "Suave", (r, g, b) => { const l = 0.299 * r + 0.587 * g + 0.114 * b, s = 0.7; const f = c => (l + (c - l) * s) * 0.82 + 255 * 0.18; return [f(r), f(g), f(b)]; }],
+  ["calido", "Cálido", (r, g, b) => [r * 1.06 + 8, g * 1.0 + 4, b * 0.88]],
+  ["lila", "Lila", duo("#4A3560", "#F4ECF9")],
+  ["rosa", "Rosa", duo("#7A4B5A", "#FDF1F4")],
+  ["salvia", "Salvia", duo("#3F5844", "#F0F6EE")],
+  ["celeste", "Celeste", duo("#3A566B", "#EEF5FA")],
+];
+const FILTER_MAP = Object.fromEntries(FILTERS.map(f => [f[0], f[2]]));
+
+export function shapePath(g, shape, W, H) {
+  g.beginPath();
+  if (shape === "redondeada") {
+    const r = Math.min(W, H) * 0.1;
+    g.moveTo(r, 0); g.arcTo(W, 0, W, H, r); g.arcTo(W, H, 0, H, r); g.arcTo(0, H, 0, 0, r); g.arcTo(0, 0, W, 0, r);
+  } else if (shape === "circulo") {
+    g.ellipse(W / 2, H / 2, W / 2, H / 2, 0, 0, Math.PI * 2);
+  } else if (shape === "corazon") {
+    const p = (x, y) => [x * W, y * H];
+    g.moveTo(...p(0.5, 0.97));
+    g.bezierCurveTo(...p(0.08, 0.68), ...p(-0.02, 0.38), ...p(0.12, 0.17));
+    g.bezierCurveTo(...p(0.25, -0.02), ...p(0.47, 0.04), ...p(0.5, 0.22));
+    g.bezierCurveTo(...p(0.53, 0.04), ...p(0.75, -0.02), ...p(0.88, 0.17));
+    g.bezierCurveTo(...p(1.02, 0.38), ...p(0.92, 0.68), ...p(0.5, 0.97));
+  } else if (shape === "arco") {
+    const r = Math.min(W / 2, H);
+    g.moveTo(0, H); g.lineTo(0, r); g.arc(W / 2, r, W / 2, Math.PI, 0); g.lineTo(W, H);
+  } else {
+    g.rect(0, 0, W, H);
+  }
+  g.closePath();
+}
+
+function applyFilter(g, W, H, name, amount) {
+  const fn = FILTER_MAP[name];
+  if (!fn || amount <= 0) return;
+  const img = g.getImageData(0, 0, W, H), d = img.data;
+  for (let i = 0; i < d.length; i += 4) {
+    if (!d[i + 3]) continue;
+    const r = d[i], gg = d[i + 1], b = d[i + 2], o = fn(r, gg, b);
+    d[i] = r + (o[0] - r) * amount; d[i + 1] = gg + (o[1] - gg) * amount; d[i + 2] = b + (o[2] - b) * amount;
+  }
+  g.putImageData(img, 0, 0);
+}
+
+/** Dibuja el recorte en un canvas de W×H. st = { img, cx, cy, zoom, shape, filter, amount, border } */
+export function drawPhoto(canvas, st, W, H) {
+  canvas.width = W; canvas.height = H;
+  const g = canvas.getContext("2d", { willReadFrequently: true });
+  g.clearRect(0, 0, W, H);
+  const { img } = st, a = W / H;
+  let cw, ch;
+  if (img.width / img.height > a) { ch = img.height; cw = ch * a; } else { cw = img.width; ch = cw / a; }
+  cw /= st.zoom; ch /= st.zoom;
+  st.cx = Math.min(Math.max(st.cx, cw / 2), img.width - cw / 2);
+  st.cy = Math.min(Math.max(st.cy, ch / 2), img.height - ch / 2);
+  g.save();
+  shapePath(g, st.shape, W, H); g.clip();
+  g.imageSmoothingQuality = "high";
+  g.drawImage(img, st.cx - cw / 2, st.cy - ch / 2, cw, ch, 0, 0, W, H);
+  g.restore();
+  applyFilter(g, W, H, st.filter, st.amount);
+  if (st.border) {
+    const lw = Math.max(2, Math.min(W, H) * 0.035);
+    g.save(); shapePath(g, st.shape, W, H); g.clip();
+    g.lineWidth = lw * 2; g.strokeStyle = st.border; shapePath(g, st.shape, W, H); g.stroke();
+    g.restore();
+  }
+  return { cw, ch };
+}
+
+async function loadImage(file) {
+  let bmp;
+  try { bmp = await createImageBitmap(file, { imageOrientation: "from-image" }); }
+  catch {
+    const url = URL.createObjectURL(file);
+    try { bmp = await new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = url; }); }
+    finally { setTimeout(() => URL.revokeObjectURL(url), 2000); }
+  }
+  const max = 2400, w = bmp.width, h = bmp.height, k = Math.min(1, max / Math.max(w, h));
+  if (k === 1) return bmp;
+  const c = document.createElement("canvas"); c.width = Math.round(w * k); c.height = Math.round(h * k);
+  c.getContext("2d").drawImage(bmp, 0, 0, c.width, c.height);
+  return c;
+}
+
+/**
+ * ui: { openSheet, closeSheet, el, toast }
+ * opts: { aspect?: number (fija la proporción), shape?: string (fija la forma), outW?: number, title?: string }
+ */
+export async function editPhoto(file, ui, opts = {}) {
+  const { openSheet, closeSheet, el } = ui;
+  let img;
+  try { img = await loadImage(file); } catch { ui.toast?.("No pude abrir esa imagen"); return null; }
+  const locked = opts.aspect != null;
+  const st = {
+    img, cx: img.width / 2, cy: img.height / 2, zoom: 1,
+    shape: opts.shape || "recta", filter: "original", amount: 1, border: null,
+    ratio: locked ? null : "orig",
+  };
+  const aspect = () => {
+    if (locked) return opts.aspect;
+    if (SQUARE_SHAPES.has(st.shape)) return 1;
+    const r = RATIOS.find(x => x[0] === st.ratio)?.[2];
+    return r || img.width / img.height;
+  };
+
+  return new Promise(resolve => {
+    let done = false;
+    const finish = v => { if (done) return; done = true; resolve(v); };
+    const view = el("canvas", { class: "pe-canvas", "aria-label": "Vista previa. Arrastra para mover la foto." });
+    const stage = el("div", { class: "pe-stage" }, view);
+    const zoom = el("input", { type: "range", min: "1", max: "4", step: "0.01", value: "1", "aria-label": "Acercar" });
+    const amount = el("input", { type: "range", min: "0", max: "1", step: "0.05", value: "1", "aria-label": "Intensidad del filtro" });
+
+    let raf = 0;
+    const paint = () => { cancelAnimationFrame(raf); raf = requestAnimationFrame(() => {
+      const a = aspect(), box = Math.min(320, (stage.clientWidth || 320) - 16), dpr = Math.min(2, window.devicePixelRatio || 1);
+      let w = box, h = box / a; if (h > 300) { h = 300; w = h * a; }
+      drawPhoto(view, st, Math.round(w * dpr), Math.round(h * dpr));
+      view.style.width = w + "px"; view.style.height = h + "px";
+    }); };
+
+    const mark = (row, key) => row.querySelectorAll("[data-k]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.k === key)));
+    const shapes = el("div", { class: "chips" }, ...SHAPES.map(([k, label]) => el("button", { class: "chip", "data-k": k, text: label,
+      onclick: () => { st.shape = k; mark(shapes, k); ratios.classList.toggle("dim", SQUARE_SHAPES.has(k)); paint(); } })));
+    const ratios = el("div", { class: "chips" }, ...RATIOS.map(([k, label]) => el("button", { class: "chip", "data-k": k, text: label,
+      onclick: () => { st.ratio = k; if (SQUARE_SHAPES.has(st.shape)) { st.shape = "recta"; mark(shapes, "recta"); ratios.classList.remove("dim"); } mark(ratios, k); paint(); } })));
+    const borders = el("div", { class: "chips" }, ...BORDERS.map(([k, label, c]) => el("button", { class: "chip", "data-k": k,
+      onclick: () => { st.border = c; mark(borders, k); paint(); } }, c ? el("i", { class: "pe-dot", style: `background:${c}` }) : null, label)));
+
+    // miniaturas de filtros
+    const thumbSt = { ...st, zoom: 1, cx: img.width / 2, cy: img.height / 2, shape: "redondeada", border: null };
+    const filters = el("div", { class: "pe-filters" }, ...FILTERS.map(([k, label]) => {
+      const c = el("canvas"); drawPhoto(c, { ...thumbSt, filter: k, amount: 1 }, 112, 112);
+      return el("button", { class: "pe-filter", "data-k": k, onclick: () => { st.filter = k; mark(filters, k); amountRow.hidden = k === "original"; paint(); } }, c, el("span", { text: label }));
+    }));
+    const amountRow = el("label", { class: "size-row pe-amount", hidden: true }, "Intensidad", amount);
+
+    zoom.oninput = () => { st.zoom = +zoom.value; paint(); };
+    amount.oninput = () => { st.amount = +amount.value; paint(); };
+
+    // arrastrar para mover, pellizcar o rueda para acercar
+    const pts = new Map(); let pinch0 = null;
+    const scaleImgPerPx = () => { const a = aspect(); let cw = img.width / img.height > a ? img.height * a : img.width; cw /= st.zoom; return cw / view.clientWidth; };
+    view.addEventListener("pointerdown", e => { view.setPointerCapture(e.pointerId); pts.set(e.pointerId, [e.clientX, e.clientY]); if (pts.size === 2) { const [p, q] = [...pts.values()]; pinch0 = { d: Math.hypot(p[0] - q[0], p[1] - q[1]), z: st.zoom }; } });
+    view.addEventListener("pointermove", e => {
+      if (!pts.has(e.pointerId)) return;
+      const prev = pts.get(e.pointerId); pts.set(e.pointerId, [e.clientX, e.clientY]);
+      if (pts.size === 2 && pinch0) {
+        const [p, q] = [...pts.values()];
+        st.zoom = Math.min(4, Math.max(1, pinch0.z * Math.hypot(p[0] - q[0], p[1] - q[1]) / (pinch0.d || 1))); zoom.value = st.zoom;
+      } else if (pts.size === 1) {
+        const k = scaleImgPerPx(); st.cx -= (e.clientX - prev[0]) * k; st.cy -= (e.clientY - prev[1]) * k;
+      }
+      paint();
+    });
+    const up = e => { pts.delete(e.pointerId); if (pts.size < 2) pinch0 = null; };
+    view.addEventListener("pointerup", up); view.addEventListener("pointercancel", up);
+    view.addEventListener("wheel", e => { e.preventDefault(); st.zoom = Math.min(4, Math.max(1, st.zoom * (e.deltaY < 0 ? 1.08 : 1 / 1.08))); zoom.value = st.zoom; paint(); }, { passive: false });
+
+    const ok = async () => {
+      const a = aspect(), L = opts.outW ? Math.max(opts.outW, opts.outW / a) : 1400;
+      let W = a >= 1 ? L : Math.round(L * a), H = a >= 1 ? Math.round(L / a) : L;
+      if (opts.outW) { W = Math.round(opts.outW); H = Math.round(opts.outW / a); }
+      const c = document.createElement("canvas");
+      drawPhoto(c, { ...st }, W, H);
+      const blob = await new Promise(r => c.toBlob(r, "image/png"));
+      finish(blob ? new File([blob], "foto.png", { type: "image/png" }) : null);
+      closeSheet();
+    };
+
+    const body = [
+      stage,
+      el("label", { class: "size-row" }, "Acercar", zoom),
+      locked ? null : el("div", { class: "field" }, "Forma", shapes),
+      locked ? null : el("div", { class: "field" }, "Proporción", ratios),
+      el("div", { class: "field" }, "Filtro", filters, amountRow),
+      el("div", { class: "field" }, "Borde", borders),
+      el("p", { class: "muted small-hint", text: "Arrastra la foto para elegir qué parte se ve. Con dos dedos la acercas." }),
+      el("div", { class: "row end" },
+        el("button", { class: "btn ghost small", onclick: () => { finish(null); closeSheet(); } }, "Cancelar"),
+        el("button", { class: "btn small pe-ok", onclick: ok }, "Listo")),
+    ].filter(Boolean);
+    openSheet(opts.title || "Tu foto", body, () => finish(null));
+    mark(shapes, st.shape); mark(ratios, st.ratio); mark(filters, "original"); mark(borders, "none");
+    ratios.classList.toggle("dim", SQUARE_SHAPES.has(st.shape));
+    requestAnimationFrame(paint);
+  });
+}
