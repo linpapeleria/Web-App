@@ -112,15 +112,15 @@ export async function duplicateBlank(bytes, index) {
   return save(doc);
 }
 
-/** Hoja nueva (lisa, rayada, punteada o cuadriculada) después de `index`. */
-export async function insertBlank(bytes, index, style) {
+/** `count` hojas nuevas (lisas, rayadas, punteadas o cuadriculadas) después de `index` (-1 = al principio). */
+export async function insertBlank(bytes, index, style, count = 1) {
   const doc = await load(bytes);
-  const ref = doc.getPage(Math.min(index, doc.getPageCount() - 1));
+  const ref = doc.getPage(Math.max(0, Math.min(index, doc.getPageCount() - 1)));
   const { width, height } = ref.getSize();
   const rot = ref.getRotation().angle % 180 !== 0;
-  const page = doc.insertPage(index + 1, rot ? [height, width] : [width, height]);
-  drawPaper(page, style);
-  return save(doc);
+  const n = Math.max(1, Math.min(200, count | 0 || 1));
+  for (let i = 0; i < n; i++) drawPaper(doc.insertPage(index + 1 + i, rot ? [height, width] : [width, height]), style);
+  return { bytes: await save(doc), count: n };
 }
 
 /** Inserta todas las páginas de otro PDF después de `index`, con sus campos y links internos. */

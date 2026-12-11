@@ -3,6 +3,7 @@
 import * as pdfjsLib from "../vendor/pdfjs/pdf.min.mjs";
 import { createBackup, restoreBackup } from "./backup.js";
 import { editPhoto } from "./photo.js";
+import { applyAccent, colorDialog } from "./theme.js";
 import * as store from "./store.js";
 
 globalThis.pdfjsLib = pdfjsLib;
@@ -148,6 +149,7 @@ function fmtDate(t) {
 function docMenu(d) {
   openSheet(d.name, [
     menuItem("i-book", "Abrir", () => openDoc(d.id)),
+    menuItem("i-addpage", "Agregar hojas", async () => { await openDoc(d.id); if (R.viewer) addPagesSheet("end"); }, { sub: "Lisas, rayadas, punteadas, cuadriculadas, de otro PDF o una imagen" }),
     menuItem("i-note", "Cambiar nombre", async () => {
       const n = await ask("Cambiar nombre", { label: "Nombre del cuaderno", value: d.name });
       if (n && n.trim()) { d.name = n.trim(); await store.putDoc(d); renderLibrary(); }
@@ -395,7 +397,8 @@ $("#libMenuBtn").onclick = () => openSheet("Opciones", [
   group("Apariencia",
     menuItem("i-star", "Tema automático", () => setTheme(null), { on: !document.documentElement.dataset.theme }),
     menuItem("i-star", "Tema claro", () => setTheme("light"), { on: document.documentElement.dataset.theme === "light" }),
-    menuItem("i-star", "Tema oscuro", () => setTheme("dark"), { on: document.documentElement.dataset.theme === "dark" })),
+    menuItem("i-star", "Tema oscuro", () => setTheme("dark"), { on: document.documentElement.dataset.theme === "dark" }),
+    menuItem("i-palette", "Color de la interfaz", () => openColorDialog(), { sub: "Rueda de color o código hexadecimal" })),
   group("Copia de seguridad",
     menuItem("i-down", "Hacer una copia", () => makeBackup(), { sub: "Todos tus cuadernos en un archivo, para guardarlo en Drive" }),
     menuItem("i-up", "Recuperar una copia", () => { closeSheet(); $("#backupInput").click(); }, { sub: "Suma los cuadernos de un archivo de copia" })),
@@ -425,6 +428,9 @@ $("#backupInput").onchange = async e => {
     toast(added ? `Listo: ${added === 1 ? "se sumó 1 cuaderno" : `se sumaron ${added} cuadernos`}${skipped ? ` (${skipped} ya estaban)` : ""}.` : "Esos cuadernos ya estaban en este dispositivo.", 4000);
   } catch (err) { busy(false); toast("No pude recuperar la copia: " + err.message, 4500); }
 };
+async function openColorDialog() {
+  colorDialog({ openSheet, closeSheet, el, toast }, await store.getPref("accent", null), c => store.setPref("accent", c));
+}
 async function setTheme(t) {
   if (t) document.documentElement.dataset.theme = t; else delete document.documentElement.dataset.theme;
   await store.setPref("theme", t);
@@ -435,24 +441,6 @@ document.addEventListener("drop", e => {
   if ($("#library").hidden) return;
   e.preventDefault(); const fs = [...(e.dataTransfer?.files || [])]; if (fs.length) importFiles(fs);
 });
-
-function paperPicker(title, onPick, withCount = false) {
-  let style = "rayada";
-  const papers = el("div", { class: "papers" }, ...["lisa", "rayada", "punteada", "cuadriculada"].map(s =>
-    el("button", { class: "paper " + s, "aria-pressed": String(s === style), onclick: e => {
-      style = s; papers.querySelectorAll(".paper").forEach(p => p.setAttribute("aria-pressed", String(p === e.currentTarget)));
-    } }, el("span", { text: s[0].toUpperCase() + s.slice(1) }))));
-  const count = el("input", { type: "number", value: "60", min: "1", max: "500", inputmode: "numeric" });
-  openSheet(title, [
-    papers,
-    withCount ? el("label", { class: "field" }, "¿Cuántas hojas?", count) : null,
-    el("div", { class: "row end" }, el("button", { class: "btn small", onclick: async () => {
-      closeSheet();
-      try { await onPick(style, Math.max(1, Math.min(500, parseInt(count.value) || 60))); }
-      catch (e) { console.error(e); busy(false); toast("Algo falló: " + e.message, 4000); }
-    } }, "Crear")),
-  ].filter(Boolean));
-}
 
 /* =========================================================
    LECTOR
@@ -745,7 +733,8 @@ function goTo(n) { if (R.viewer) { R.viewer.currentPageNumber = n; closeSidebarI
 async function buildSidebar() {
   const pdf = R.pdf;
   // miniaturas (perezosas)
-  const box = $("#tab-thumbs"); box.replaceChildren();
+  const box = $("#tab-thumbs");
+  box.replaceChildren(el("button", { class: "btn ghost small add-pages", onclick: () => { closeSidebarIfOverlay(); addPagesSheet(); } }, icon("i-addpage"), "Agregar hojas"));
   thumbObserver?.disconnect(); thumbQueue = [];
   thumbObserver = new IntersectionObserver(entries => {
     for (const en of entries) if (en.isIntersecting) { thumbObserver.unobserve(en.target); thumbQueue.push(en.target); }
@@ -1094,9 +1083,7 @@ $("#moreBtn").onclick = () => {
         el("button", { class: "btn ghost small", onclick: () => setView({ scale: "page-fit" }) }, "Hoja entera")),
       menuItem("i-star", v.night ? "Páginas normales" : "Páginas en modo noche", () => setView({ night: !v.night }))),
     group("Insertar",
-      menuItem("i-plus", "Hoja nueva después de esta", () => paperPicker("Hoja nueva", async style => runPageOp("insertBlank", [style], n + 1, `Hoja agregada en la página ${n + 1}`))),
-      menuItem("i-file", "Páginas de otro PDF", () => $("#insertPdfInput").click(), { sub: "Se agregan después de esta página" }),
-      menuItem("i-image", "Imagen como hoja nueva", () => $("#imagePageInput").click()),
+      menuItem("i-addpage", "Agregar hojas", () => addPagesSheet(), { sub: "Lisas, rayadas, punteadas, cuadriculadas, de otro PDF o una imagen" }),
       menuItem("i-image", "Imagen sobre esta página", () => $("#imageInput").click())),
     group(`Página ${n}`,
       menuItem("i-file", "Duplicar en blanco", () => runPageOp("duplicateBlank", [], n + 1, "Copia en blanco lista"), { sub: "Una copia vacía para seguir escribiendo" }),
@@ -1116,23 +1103,62 @@ $("#moreBtn").onclick = () => {
         const nm = await ask("Cambiar nombre", { label: "Nombre del cuaderno", value: R.meta.name });
         if (nm && nm.trim()) { R.meta.name = nm.trim(); $("#docTitle").textContent = R.meta.name; await store.putDoc(R.meta); }
       })),
+    group("Apariencia",
+      menuItem("i-palette", "Color de la interfaz", () => openColorDialog(), { sub: "Rueda de color o código hexadecimal" })),
   ]);
 };
+
+/* ---------- agregar hojas ---------- */
+let insertAfter = null; // índice (0 = después de la página 1, -1 = al principio) para PDF e imagen
+function insertIndex(where) {
+  const n = R.viewer.currentPageNumber, total = R.viewer.pagesCount;
+  return where === "before" ? n - 2 : where === "end" ? total - 1 : n - 1;
+}
+function addPagesSheet(where = "after") {
+  if (!R.viewer) return;
+  const n = R.viewer.currentPageNumber;
+  let style = "rayada";
+  const papers = el("div", { class: "papers" }, ...["lisa", "rayada", "punteada", "cuadriculada"].map(s =>
+    el("button", { class: "paper " + s, "aria-pressed": String(s === style), onclick: e => {
+      style = s; papers.querySelectorAll(".paper").forEach(p => p.setAttribute("aria-pressed", String(p === e.currentTarget)));
+    } }, el("span", { text: s[0].toUpperCase() + s.slice(1) }))));
+  const count = el("input", { type: "number", value: "1", min: "1", max: "200", inputmode: "numeric" });
+  const places = [["after", `Después de la página ${n}`], ["before", `Antes de la página ${n}`], ["end", "Al final"]];
+  const chips = el("div", { class: "chips" }, ...places.map(([k, t]) => el("button", { class: "chip", "data-k": k, "aria-pressed": String(k === where), text: t,
+    onclick: () => { where = k; chips.querySelectorAll(".chip").forEach(c => c.setAttribute("aria-pressed", String(c.dataset.k === k))); } })));
+  const other = (ic, label, sub, fn) => menuItem(ic, label, () => { insertAfter = insertIndex(where); fn(); }, { sub });
+  openSheet("Agregar hojas", [
+    el("div", { class: "field" }, "¿Dónde?", chips),
+    el("div", { class: "field" }, "Hoja", papers),
+    el("label", { class: "field" }, "¿Cuántas?", count),
+    el("div", { class: "row end" }, el("button", { class: "btn small", onclick: () => {
+      const k = Math.max(1, Math.min(200, parseInt(count.value) || 1));
+      const at = insertIndex(where);
+      closeSheet();
+      runPageOp("insertBlank", [style, k], at + 2, k === 1 ? `Hoja agregada en la página ${at + 2}` : `${k} hojas agregadas desde la página ${at + 2}`, at);
+    } }, "Agregar")),
+    group("También puedes agregar",
+      other("i-file", "Páginas de otro PDF", "Por ejemplo hojas extra de tu agenda", () => $("#insertPdfInput").click()),
+      other("i-image", "Una imagen como hoja", "Una foto, un dibujo o una lámina", () => $("#imagePageInput").click()),
+      menuItem("i-book", `Copia en blanco de la página ${n}`, () => runPageOp("duplicateBlank", [], n + 1, "Copia en blanco lista"), { sub: "Para seguir escribiendo en la misma plantilla" })),
+  ]);
+}
+$("#addPagesBtn").onclick = () => addPagesSheet();
 
 async function currentBytes() {
   await saveNow();
   const blob = await store.getFile(R.meta.id);
   return new Uint8Array(await blob.arrayBuffer());
 }
-async function runPageOp(op, extra, gotoPage, okMsg) {
+async function runPageOp(op, extra, gotoPage, okMsg, at = null) {
   if (!R.viewer) return;
-  const index = R.viewer.currentPageNumber - 1;
+  const index = at ?? R.viewer.currentPageNumber - 1;
   busy(true, "Acomodando las páginas…");
   try {
     R.dirty = true;
     const bytes = await currentBytes();
     const args = op === "insertPdf" ? [bytes, extra[0], index]
-      : op === "insertBlank" ? [bytes, index, extra[0]]
+      : op === "insertBlank" ? [bytes, index, extra[0], extra[1] || 1]
       : op === "rotatePage" ? [bytes, index, extra[0]]
       : op === "movePage" ? [bytes, index, extra[0]]
       : [bytes, index];
@@ -1149,8 +1175,8 @@ async function runPageOp(op, extra, gotoPage, okMsg) {
 $("#insertPdfInput").onchange = async e => {
   const f = e.target.files[0]; e.target.value = ""; if (!f || !R.viewer) return;
   const other = new Uint8Array(await f.arrayBuffer());
-  const n = R.viewer.currentPageNumber;
-  runPageOp("insertPdf", [other], n + 1, res => `${res.count} página${res.count === 1 ? "" : "s"} insertada${res.count === 1 ? "" : "s"}`);
+  const at = insertAfter ?? R.viewer.currentPageNumber - 1; insertAfter = null;
+  runPageOp("insertPdf", [other], at + 2, res => `${res.count} página${res.count === 1 ? "" : "s"} insertada${res.count === 1 ? "" : "s"}`, at);
 };
 $("#imagePageInput").onchange = async e => {
   const f = e.target.files[0]; e.target.value = ""; if (!f || !R.viewer) return;
@@ -1158,7 +1184,8 @@ $("#imagePageInput").onchange = async e => {
   try {
     const { bytes } = await pageOp("imageToPdf", f);
     busy(false);
-    runPageOp("insertPdf", [bytes], R.viewer.currentPageNumber + 1, "Imagen agregada como hoja");
+    const at = insertAfter ?? R.viewer.currentPageNumber - 1; insertAfter = null;
+    runPageOp("insertPdf", [bytes], at + 2, "Imagen agregada como hoja", at);
   } catch (err) { busy(false); toast("No pude usar esa imagen: " + err.message, 4000); }
 };
 
@@ -1227,6 +1254,7 @@ async function doPrint(a, b) {
 (async () => {
   const theme = await store.getPref("theme", null);
   if (theme) document.documentElement.dataset.theme = theme;
+  applyAccent(await store.getPref("accent", null));
   await renderLibrary();
   if ("serviceWorker" in navigator && location.protocol === "https:") {
     navigator.serviceWorker.register("sw.js").catch(() => {});
