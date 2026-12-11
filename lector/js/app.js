@@ -1,6 +1,7 @@
 // Cuaderno Todo en Uno · lector y editor de PDF de Lin Papelería Digital.
 // Motor de PDF: PDF.js (Mozilla, Apache-2.0). Operaciones de páginas: pdf-lib (MIT).
 import * as pdfjsLib from "../vendor/pdfjs/pdf.min.mjs";
+import { createBackup, restoreBackup } from "./backup.js";
 import * as store from "./store.js";
 
 globalThis.pdfjsLib = pdfjsLib;
@@ -133,8 +134,8 @@ async function renderLibrary() {
   }
   const est = await store.storageEstimate();
   $("#storageInfo").textContent = est
-    ? `Tus cuadernos se guardan solo en este dispositivo (${(est.usage / 1048576).toFixed(0)} MB usados). Descarga una copia de vez en cuando.`
-    : "Tus cuadernos se guardan solo en este dispositivo. Descarga una copia de vez en cuando.";
+    ? `Tus cuadernos se guardan solo en este dispositivo (${(est.usage / 1048576).toFixed(0)} MB usados). Haz una copia de vez en cuando desde ⋯ arriba a la derecha.`
+    : "Tus cuadernos se guardan solo en este dispositivo. Haz una copia de vez en cuando desde ⋯ arriba a la derecha.";
 }
 function fmtDate(t) {
   if (!t) return "";
@@ -221,9 +222,35 @@ $("#libMenuBtn").onclick = () => openSheet("Opciones", [
     menuItem("i-star", "Tema automático", () => setTheme(null), { on: !document.documentElement.dataset.theme }),
     menuItem("i-star", "Tema claro", () => setTheme("light"), { on: document.documentElement.dataset.theme === "light" }),
     menuItem("i-star", "Tema oscuro", () => setTheme("dark"), { on: document.documentElement.dataset.theme === "dark" })),
+  group("Copia de seguridad",
+    menuItem("i-down", "Hacer una copia", () => makeBackup(), { sub: "Todos tus cuadernos en un archivo, para guardarlo en Drive" }),
+    menuItem("i-up", "Recuperar una copia", () => { closeSheet(); $("#backupInput").click(); }, { sub: "Suma los cuadernos de un archivo de copia" })),
   group("Sobre la app",
     el("p", { class: "muted", text: "Cuaderno Todo en Uno es gratis, hecho por Lin · Papelería Digital. Funciona sin internet y guarda todo en tu dispositivo. Usa PDF.js (Mozilla) y pdf-lib, de código abierto." })),
 ]);
+async function makeBackup() {
+  closeSheet();
+  busy(true, "Armando tu copia…");
+  try {
+    const { blob, count } = await createBackup((i, n) => { $("#busyText").textContent = `Copiando cuaderno ${i} de ${n}…`; });
+    busy(false);
+    if (!count) { toast("Todavía no hay cuadernos para copiar"); return; }
+    const d = new Date(), day = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+    downloadBlob(blob, `Copia Cuaderno Todo en Uno ${day}.zip`);
+    await store.setPref("lastBackup", Date.now());
+    toast(count === 1 ? "Copia lista con 1 cuaderno. Guárdala en tu Drive." : `Copia lista con ${count} cuadernos. Guárdala en tu Drive.`, 4000);
+  } catch (e) { busy(false); toast("No se pudo hacer la copia: " + e.message, 4000); }
+}
+$("#backupInput").onchange = async e => {
+  const f = e.target.files?.[0]; e.target.value = "";
+  if (!f) return;
+  busy(true, "Recuperando tu copia…");
+  try {
+    const { added, skipped } = await restoreBackup(f, (i, n) => { $("#busyText").textContent = `Recuperando cuaderno ${i} de ${n}…`; });
+    busy(false); await renderLibrary();
+    toast(added ? `Listo: ${added === 1 ? "se sumó 1 cuaderno" : `se sumaron ${added} cuadernos`}${skipped ? ` (${skipped} ya estaban)` : ""}.` : "Esos cuadernos ya estaban en este dispositivo.", 4000);
+  } catch (err) { busy(false); toast("No pude recuperar la copia: " + err.message, 4500); }
+};
 async function setTheme(t) {
   if (t) document.documentElement.dataset.theme = t; else delete document.documentElement.dataset.theme;
   await store.setPref("theme", t);
