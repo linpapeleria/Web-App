@@ -53,6 +53,17 @@ svg:not(.pdfViewer *){width:22px;height:22px;fill:none;stroke:currentColor;strok
 .lib-top{display:flex;justify-content:space-between;align-items:center}
 .brand{display:flex;align-items:center;gap:8px;font-size:.88rem;color:var(--muted);letter-spacing:.02em}
 .brand-star{width:20px;height:20px}
+.lib-top-r{display:flex;align-items:center;gap:6px}
+.sync-pill{display:inline-flex;align-items:center;gap:6px;max-width:min(58vw,320px);border:1px solid var(--line);background:var(--card);color:var(--muted);border-radius:999px;padding:6px 12px;font-size:.82rem}
+.sync-pill svg{width:18px;height:18px;flex:none;fill:none;stroke:currentColor;stroke-width:1.8}
+.sync-pill span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sync-pill.syncing svg{animation:pulse 1.2s ease-in-out infinite}
+.sync-pill.ok{color:var(--deep)}
+.sync-pill.warn{color:#B4475A;border-color:#B4475A}
+@keyframes pulse{50%{opacity:.35}}
+.conflict p{margin:0 0 10px}
+.conflict .opts{display:flex;flex-direction:column;gap:8px;margin-top:14px}
+.conflict .opts .btn{justify-content:center}
 .lib-hero{background:var(--card);border:1px solid var(--line);border-radius:24px;padding:24px;margin:10px 0 22px;display:flex;flex-direction:column;gap:6px}
 .lib-hero h1{font-size:clamp(1.7rem,4vw,2.3rem)}
 .lib-actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:12px}

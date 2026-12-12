@@ -5,6 +5,7 @@ import { createBackup, restoreBackup } from "./backup.js";
 import { editPhoto } from "./photo.js";
 import { applyAccent, colorDialog } from "./theme.js";
 import * as store from "./store.js";
+import * as sync from "./sync.js";
 
 globalThis.pdfjsLib = pdfjsLib;
 const V = await import("../vendor/pdfjs/pdf_viewer.mjs");
@@ -130,11 +131,15 @@ async function renderLibrary() {
       el("button", { class: "nb-cover", "aria-label": "Abrir " + d.name, onclick: () => openDoc(d.id) },
         d.thumb ? el("img", { src: d.thumb, alt: "" }) : null),
       el("b", { text: d.name }),
-      el("small", { text: `${d.pages || "?"} páginas · ${fmtDate(d.updated)}` }),
+      el("small", { text: `${d.pages === 1 ? "1 página" : `${d.pages || "?"} páginas`} · ${fmtDate(d.updated)}` }),
       el("button", { class: "nb-menu", "aria-label": "Opciones de " + d.name, onclick: () => docMenu(d) }, icon("i-dots")));
     shelf.append(card);
   }
   const est = await store.storageEstimate();
+  if (sync.connected()) {
+    $("#storageInfo").textContent = `Tus cuadernos se guardan en este dispositivo y en tu Google Drive${sync.status.email ? ` (${sync.status.email})` : ""}, en la carpeta "Cuaderno Todo en Uno".`;
+    return;
+  }
   $("#storageInfo").textContent = est
     ? `Tus cuadernos se guardan solo en este dispositivo (${(est.usage / 1048576).toFixed(0)} MB usados). Haz una copia de vez en cuando desde ⋯ arriba a la derecha.`
     : "Tus cuadernos se guardan solo en este dispositivo. Haz una copia de vez en cuando desde ⋯ arriba a la derecha.";
@@ -166,8 +171,11 @@ function docMenu(d) {
       downloadBlob(blob, safeName(d.name));
     }),
     menuItem("i-trash", "Eliminar", async () => {
-      if (await confirmBox("¿Eliminar este cuaderno?", `Se borrará "${d.name}" de este dispositivo, con todo lo que escribiste. No se puede deshacer.`, "Eliminar", true)) {
-        await store.deleteDoc(d.id); renderLibrary(); toast("Cuaderno eliminado");
+      const where = sync.connected() && d.sync
+        ? `Se borrará "${d.name}" de este dispositivo y de tus otros dispositivos. En tu Google Drive queda 30 días en la papelera, por si te arrepientes.`
+        : `Se borrará "${d.name}" de este dispositivo, con todo lo que escribiste. No se puede deshacer.`;
+      if (await confirmBox("¿Eliminar este cuaderno?", where, "Eliminar", true)) {
+        await store.deleteDoc(d.id); await sync.forget(d); renderLibrary(); toast("Cuaderno eliminado");
       }
     }, { danger: true }),
   ]);
@@ -399,12 +407,91 @@ $("#libMenuBtn").onclick = () => openSheet("Opciones", [
     menuItem("i-star", "Tema claro", () => setTheme("light"), { on: document.documentElement.dataset.theme === "light" }),
     menuItem("i-star", "Tema oscuro", () => setTheme("dark"), { on: document.documentElement.dataset.theme === "dark" }),
     menuItem("i-palette", "Color de la interfaz", () => openColorDialog(), { sub: "Rueda de color o código hexadecimal" })),
+  syncMenu(),
   group("Copia de seguridad",
     menuItem("i-down", "Hacer una copia", () => makeBackup(), { sub: "Todos tus cuadernos en un archivo, para guardarlo en Drive" }),
     menuItem("i-up", "Recuperar una copia", () => { closeSheet(); $("#backupInput").click(); }, { sub: "Suma los cuadernos de un archivo de copia" })),
   group("Sobre la app",
-    el("p", { class: "muted", text: "Cuaderno Todo en Uno es gratis, hecho por Lin · Papelería Digital. Funciona sin internet y guarda todo en tu dispositivo. Usa PDF.js (Mozilla) y pdf-lib, de código abierto." })),
+    el("p", { class: "muted", text: "Cuaderno Todo en Uno es gratis, hecho por Lin · Papelería Digital. Funciona sin internet y guarda todo en tu dispositivo (y en tu Google Drive, si lo conectas). Usa PDF.js (Mozilla) y pdf-lib, de código abierto." })),
 ]);
+/* ---------- Google Drive ---------- */
+function syncMenu() {
+  if (!sync.available()) return group("Google Drive",
+    el("p", { class: "muted", text: "Muy pronto vas a poder guardar tus cuadernos en tu Google Drive y abrirlos en el celular, la tablet y la compu." }));
+  if (!sync.connected()) return group("Google Drive",
+    menuItem("i-cloud", "Usar en todos mis dispositivos", () => syncIntro(), { sub: "Guarda tus cuadernos en tu Google Drive" }));
+  const last = sync.status.last ? ` · última vez ${fmtDate(sync.status.last)}` : "";
+  return group("Google Drive",
+    menuItem("i-cloud", "Sincronizar ahora", () => syncNow(), { sub: (sync.status.email || "Conectada") + last }),
+    menuItem("i-close", "Dejar de sincronizar", async () => {
+      if (await confirmBox("¿Dejar de sincronizar?", "Tus cuadernos siguen en este dispositivo y en tu Google Drive. Solo dejan de actualizarse entre dispositivos.", "Dejar de sincronizar")) {
+        await sync.disconnect(); renderLibrary(); toast("Listo, ya no se sincroniza");
+      }
+    }, { sub: "Tus cuadernos no se borran" }));
+}
+function syncIntro() {
+  openSheet("Tu agenda en todos tus dispositivos", [
+    el("p", { text: "Entra con tu cuenta de Google y tus cuadernos se guardan en TU Google Drive, en una carpeta llamada \"Cuaderno Todo en Uno\". Después entras con la misma cuenta en el celular, la tablet o la compu y los encuentras ahí." }),
+    el("p", { class: "muted", text: "Lin no ve lo que escribes: va directo de tu dispositivo a tu Drive. La app solo puede ver los archivos que ella misma crea, nada más de tu Drive." }),
+    el("p", { class: "muted", text: "Si escribes en dos dispositivos sin internet, al volver la conexión te pregunto cuál versión quieres conservar." }),
+    el("div", { class: "row end", style: "margin-top:14px" }, el("button", { class: "btn", onclick: () => { closeSheet(); syncConnect(); } }, icon("i-cloud"), "Entrar con Google")),
+  ]);
+}
+async function syncConnect() {
+  try {
+    await sync.connect();
+    renderLibrary();
+    if (sync.status.state === "idle") toast("¡Listo! Tus cuadernos ya están en tu Google Drive ✓", 3500);
+  } catch (e) { console.error(e); toast("No se pudo conectar: " + e.message, 4500); }
+}
+function syncNow() {
+  const st = sync.status.state;
+  if (st === "auth") return syncConnect();
+  if (st === "error") toast("La última vez falló: " + sync.status.text, 4000);
+  sync.syncAll();
+}
+const SYNC_LABEL = { idle: "Al día", syncing: "Sincronizando…", auth: "Toca para sincronizar", offline: "Sin internet", error: "No se pudo sincronizar" };
+function showSyncState(st) {
+  const pill = $("#syncPill");
+  pill.hidden = st.state === "off";
+  pill.className = "sync-pill " + ({ idle: "ok", syncing: "syncing", auth: "warn", error: "warn" }[st.state] || "");
+  $("#syncText").textContent = st.state === "syncing" && st.text ? st.text : SYNC_LABEL[st.state] || "";
+  pill.title = st.state === "idle" && st.last ? "Última sincronización: " + fmtDate(st.last) : (st.text || "");
+  if (!$("#busy").hidden && st.state === "syncing" && st.text) $("#busyText").textContent = st.text;
+}
+$("#syncPill").onclick = () => syncNow();
+function askConflict(d, remote) {
+  const f = t => new Date(t).toLocaleString("es", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+  const wasBusy = !$("#busy").hidden; busy(false);
+  return new Promise(resolve => {
+    let done = false;
+    const pick = v => { if (done) return; done = true; closeSheet(); if (wasBusy) busy(true); resolve(v); };
+    openSheet("Este cuaderno cambió en dos lugares", el("div", { class: "conflict" },
+      el("p", { text: `"${d.name}" tiene cambios en este dispositivo (${f(d.updated)}) y también en otro dispositivo, guardados en tu Drive (${f(remote.updated)}).` }),
+      el("p", { class: "muted", text: "Elige qué hago. Si no estás segura, guarda las dos: no se pierde nada." }),
+      el("div", { class: "opts" },
+        el("button", { class: "btn", onclick: () => pick("both") }, "Guardar las dos"),
+        el("button", { class: "btn ghost", onclick: () => pick("local") }, "Quedarme con la de este dispositivo"),
+        el("button", { class: "btn ghost", onclick: () => pick("drive") }, "Quedarme con la de Drive"))),
+      () => pick("later"));
+  });
+}
+sync.init({
+  onState: showSyncState,
+  onChange: () => { if (!$("#library").hidden) renderLibrary(); },
+  openId: () => R.meta?.id || null,
+  onSyncInfo: (id, s, patch = {}) => {
+    if (R.meta?.id !== id) return;
+    Object.assign(R.meta, patch);
+    if (s) R.meta.sync = s; else delete R.meta.sync;
+  },
+  askConflict,
+});
+window.addEventListener("online", () => sync.syncAll());
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && !$("#library").hidden) sync.syncAll(); });
+// mientras escribe: cada 5 minutos sube lo guardado del cuaderno abierto
+setInterval(() => { if (R.meta && sync.connected() && !R.dirty) sync.syncAll(R.meta.id); }, 5 * 60 * 1000);
+
 async function makeBackup() {
   closeSheet();
   busy(true, "Armando tu copia…");
@@ -448,7 +535,7 @@ document.addEventListener("drop", e => {
 const R = {
   meta: null, pdf: null, viewer: null, bus: null, link: null, find: null, ui: null,
   abort: null, dirty: false, saving: null, saveTimer: null, tool: "type",
-  view: { scroll: 0, spread: 0, scale: "auto", night: false },
+  view: { scroll: 0, spread: 0, scale: "auto", night: false, rot: 0 },
   toolPrefs: {
     pen: { color: "#2F2A36", size: 2 },
     marker: { color: "#FFF176", size: 14 },
@@ -462,6 +549,12 @@ const MARK_COLORS = ["#FFF176", "#E3D0F0", "#F8C8D4", "#CDEBC5", "#C6E2F5", "#F7
 async function openDoc(id) {
   busy(true, "Abriendo tu cuaderno…");
   try {
+    // antes de abrir, trae la versión más nueva de Drive (si hay internet)
+    if (sync.connected() && navigator.onLine) {
+      $("#busyText").textContent = "Buscando cambios en tu Drive…";
+      await sync.syncAll(id);
+      $("#busyText").textContent = "Abriendo tu cuaderno…";
+    }
     const meta = await store.getDoc(id);
     const blob = await store.getFile(id);
     if (!meta || !blob) throw new Error("No encontré el archivo");
@@ -598,6 +691,7 @@ async function closeReader() {
   } catch {}
   teardownViewer();
   showLibrary();
+  sync.syncAll();
 }
 function showLibrary() {
   closeSearch();
@@ -617,7 +711,9 @@ function applyView() {
   const v = R.viewer; if (!v) return;
   v.scrollMode = R.view.scroll;
   v.spreadMode = R.view.spread;
-  v.currentScaleValue = R.view.scale;
+  if (v.pagesRotation !== (R.view.rot || 0)) v.pagesRotation = R.view.rot || 0;
+  // en compu (pantalla más ancha que alta) arranca con la hoja entera a la vista
+  v.currentScaleValue = R.view.scale === "auto" && innerWidth > innerHeight ? "page-fit" : R.view.scale;
   $("#viewer").classList.toggle("noche", !!R.view.night);
 }
 async function setView(patch) {
@@ -908,7 +1004,7 @@ function slotInfo(a) {
 async function addPhotoSlots(pv) {
   const host = pv?.div, page = pv?.pdfPage;
   if (!host || !page || (pv.viewport?.rotation || 0) % 360 !== 0) return;
-  if (host.querySelector(":scope > .photo-slots")) return;
+  if (host.querySelector(":scope > .photo-slots")) { muteSlotWidgets(host); return; }
   const annots = await page.getAnnotations({ intent: "display" });
   if (host.querySelector(":scope > .photo-slots")) return;
   const layer = el("div", { class: "photo-slots" });
@@ -926,7 +1022,14 @@ async function addPhotoSlots(pv) {
       onclick: e => { e.preventDefault(); e.stopPropagation(); fillSlot(pv.id - 1, s, g, e.currentTarget); } },
       el("span", { class: "ps-badge" }, icon("i-image"), "Foto")));
   }
-  if (layer.childElementCount) host.append(layer);
+  if (layer.childElementCount) { host.append(layer); muteSlotWidgets(host); }
+}
+// el botón original del PDF queda debajo y se "comía" el toque: lo dejamos pasar al lugar para fotos
+function muteSlotWidgets(host) {
+  for (const b of host.querySelectorAll(":scope > .photo-slots [data-slot]")) {
+    const w = host.querySelector(`.annotationLayer [data-annotation-id="${b.dataset.slot}"]`);
+    if (w) w.style.pointerEvents = "none";
+  }
 }
 async function waitNewEditor(pageIndex, before) {
   let ed = null;
@@ -1067,6 +1170,29 @@ async function placeSignature(dataUrl) {
   const blob = await (await fetch(dataUrl)).blob();
   await addStamp(new File([blob], "firma.png", { type: "image/png" }));
 }
+
+/* ---------- orientación y tamaño ---------- */
+function viewSheet() {
+  const v = R.view, rot = v.rot || 0;
+  const turn = d => setView({ rot: ((rot + d) % 360 + 360) % 360 });
+  openSheet("Orientación y tamaño", [
+    el("p", { class: "muted", text: "Solo cambia cómo lo ves en esta pantalla: el cuaderno no se modifica." }),
+    group("Orientación",
+      el("div", { class: "row", style: "padding:6px 10px;flex-wrap:wrap" },
+        el("button", { class: "btn ghost small", onclick: () => { turn(-90); viewSheet(); } }, "↺ Girar a la izquierda"),
+        el("button", { class: "btn ghost small", onclick: () => { turn(90); viewSheet(); } }, "↻ Girar a la derecha")),
+      menuItem("i-book", "Vertical (normal)", () => setView({ rot: 0 }), { on: rot === 0 }),
+      menuItem("i-book", "Horizontal", () => setView({ rot: 90, scale: "page-width" }), { on: rot === 90 || rot === 270, sub: "La hoja acostada, ocupa todo el ancho de la pantalla" })),
+    group("Tamaño",
+      menuItem("i-book", "Hoja entera", () => setView({ scale: "page-fit" }), { on: v.scale === "page-fit" || (v.scale === "auto" && innerWidth > innerHeight), sub: "Ves toda la página de una vez" }),
+      menuItem("i-book", "Al ancho", () => setView({ scale: "page-width" }), { on: v.scale === "page-width", sub: "La hoja ocupa todo el ancho; deslizas para ver abajo" }),
+      menuItem("i-book", "Doble página", () => setView({ scroll: 0, spread: 1, scale: "page-fit" }), { on: v.spread === 1, sub: "Dos hojas una al lado de la otra, como un cuaderno abierto" }),
+      el("div", { class: "row", style: "padding:6px 10px" },
+        el("button", { class: "btn ghost small", onclick: () => zoomBy(1 / 1.2) }, "− Zoom"),
+        el("button", { class: "btn ghost small", onclick: () => zoomBy(1.2) }, "+ Zoom"))),
+  ]);
+}
+$("#viewBtn").onclick = () => viewSheet();
 
 /* ---------- menú "más" ---------- */
 $("#moreBtn").onclick = () => {
