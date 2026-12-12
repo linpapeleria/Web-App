@@ -535,7 +535,7 @@ document.addEventListener("drop", e => {
 const R = {
   meta: null, pdf: null, viewer: null, bus: null, link: null, find: null, ui: null,
   abort: null, dirty: false, saving: null, saveTimer: null, tool: "type",
-  view: { scroll: 0, spread: 0, scale: "auto", night: false, rot: 0 },
+  view: { scroll: 0, spread: 0, scale: "auto", night: false, rot: 0, showFields: false },
   toolPrefs: {
     pen: { color: "#2F2A36", size: 2 },
     marker: { color: "#FFF176", size: 14 },
@@ -580,6 +580,7 @@ async function loadPdf(bytes, page = 1) {
   const container = $("#viewerContainer");
   const viewerDiv = $("#viewer");
   viewerDiv.replaceChildren();
+  histReset();
   const bus = new V.EventBus();
   const link = new V.PDFLinkService({ eventBus: bus, externalLinkTarget: V.LinkTarget.BLANK });
   const find = new V.PDFFindController({ eventBus: bus, linkService: link });
@@ -597,10 +598,13 @@ async function loadPdf(bytes, page = 1) {
   link.setViewer(viewer);
   Object.assign(R, { bus, link, find, viewer, ui: null, dirty: false });
 
-  bus.on("annotationeditoruimanager", ({ uiManager }) => { R.ui = uiManager; });
+  bus.on("annotationeditoruimanager", ({ uiManager }) => {
+    R.ui = uiManager;
+    // cada acción de lápiz, nota, imagen, firma o resaltado entra al historial común
+    const add = uiManager.addCommands.bind(uiManager);
+    uiManager.addCommands = params => { add(params); if (!H.busy) pushHist({ k: "ed" }); };
+  });
   bus.on("editingstateschanged", ({ details }) => {
-    $("#undoBtn").disabled = !details.hasSomethingToUndo;
-    $("#redoBtn").disabled = !details.hasSomethingToRedo;
     $("#delSelBtn").hidden = !(details.hasSelectedEditor && R.tool !== "type" && R.tool !== "eraser");
     markDirty();
   });
@@ -715,6 +719,7 @@ function applyView() {
   // en compu (pantalla más ancha que alta) arranca con la hoja entera a la vista
   v.currentScaleValue = R.view.scale === "auto" && innerWidth > innerHeight ? "page-fit" : R.view.scale;
   $("#viewer").classList.toggle("noche", !!R.view.night);
+  $("#viewer").classList.toggle("campos-ocultos", !R.view.showFields);
 }
 async function setView(patch) {
   const page = R.viewer?.currentPageNumber;
@@ -975,8 +980,8 @@ container.addEventListener("pointerdown", e => {
   if (ed) { R.ui.setSelected(ed); R.ui.delete(); toast("Borrado · puedes deshacerlo"); markDirty(); }
 }, true);
 $("#delSelBtn").onclick = () => { R.ui?.delete(); $("#delSelBtn").hidden = true; markDirty(); };
-$("#undoBtn").onclick = () => { R.ui?.undo(); markDirty(); };
-$("#redoBtn").onclick = () => { R.ui?.redo(); markDirty(); };
+$("#undoBtn").onclick = () => histStep(true);
+$("#redoBtn").onclick = () => histStep(false);
 
 // Imagen sobre la página
 $("#imageInput").onchange = async e => {
@@ -1199,6 +1204,7 @@ $("#moreBtn").onclick = () => {
   const v = R.view, n = R.viewer?.currentPageNumber || 1;
   openSheet("Opciones", [
     group("Vista",
+      matchMedia("(max-width:520px)").matches ? menuItem("i-rotate", "Orientación y tamaño", () => viewSheet()) : null,
       menuItem("i-book", "Continua (deslizar hacia abajo)", () => setView({ scroll: 0, spread: 0 }), { on: v.scroll === 0 && v.spread === 0 }),
       menuItem("i-book", "Página por página", () => setView({ scroll: 3, spread: 0, scale: "page-fit" }), { on: v.scroll === 3, sub: "Desliza a los costados para pasar de hoja" }),
       menuItem("i-book", "Doble página", () => setView({ scroll: 0, spread: 1, scale: "page-fit" }), { on: v.spread === 1 }),
@@ -1207,7 +1213,9 @@ $("#moreBtn").onclick = () => {
         el("button", { class: "btn ghost small", onclick: () => zoomBy(1.2) }, "+ Zoom"),
         el("button", { class: "btn ghost small", onclick: () => setView({ scale: "page-width" }) }, "Al ancho"),
         el("button", { class: "btn ghost small", onclick: () => setView({ scale: "page-fit" }) }, "Hoja entera")),
-      menuItem("i-star", v.night ? "Páginas normales" : "Páginas en modo noche", () => setView({ night: !v.night }))),
+      menuItem("i-star", v.night ? "Páginas normales" : "Páginas en modo noche", () => setView({ night: !v.night })),
+      menuItem("i-type", v.showFields ? "Ocultar las casillas para tipear" : "Mostrar las casillas para tipear", () => setView({ showFields: !v.showFields }),
+        { sub: v.showFields ? "La agenda se ve más limpia" : "Marca en lila dónde puedes escribir" })),
     group("Insertar",
       menuItem("i-addpage", "Agregar hojas", () => addPagesSheet(), { sub: "Lisas, rayadas, punteadas, cuadriculadas, de otro PDF o una imagen" }),
       menuItem("i-image", "Imagen sobre esta página", () => $("#imageInput").click())),
@@ -1392,3 +1400,56 @@ async function doPrint(a, b) {
 
 // para pruebas y depuración
 window.__cuaderno = { R, store, importFiles, openDoc, closeReader, saveNow, runPageOp, setTool, pageOp };
+
+
+/* ---------- deshacer y rehacer (campos, casillas, lápiz, notas, imágenes) ---------- */
+const H = { undo: [], redo: [], busy: false };
+function histReset() { H.undo = []; H.redo = []; updHist(); }
+function updHist() { $("#undoBtn").disabled = !H.undo.length; $("#redoBtn").disabled = !H.redo.length; }
+function pushHist(e) { H.undo.push(e); if (H.undo.length > 300) H.undo.shift(); H.redo = []; updHist(); }
+const FIELD_SEL = ".annotationLayer :is(input,textarea,select)[data-element-id]";
+container.addEventListener("focusin", e => {
+  const t = e.target;
+  if (t.matches?.(FIELD_SEL) && t.type !== "checkbox" && t.type !== "radio") t._antes = t.value;
+}, true);
+function commitText(t) {
+  if (H.busy || t._antes === undefined || t.value === t._antes) return;
+  pushHist({ k: "f", id: t.dataset.elementId, page: R.viewer?.currentPageNumber, before: t._antes, after: t.value });
+  t._antes = t.value;
+}
+container.addEventListener("focusout", e => { if (e.target.matches?.(FIELD_SEL)) commitText(e.target); }, true);
+container.addEventListener("change", e => {
+  const t = e.target;
+  if (!t.matches?.(FIELD_SEL) || H.busy) return;
+  if (t.type === "checkbox") pushHist({ k: "f", id: t.dataset.elementId, page: R.viewer?.currentPageNumber, before: !t.checked, after: t.checked, check: true });
+  else commitText(t);
+}, true);
+function setField(entry, v) {
+  R.pdf?.annotationStorage.setValue(entry.id, { value: v });
+  const el = container.querySelector(`[data-element-id="${entry.id}"]`);
+  if (el) {
+    if (entry.check) { el.checked = v; el.dispatchEvent(new Event("change", { bubbles: true })); }
+    else { el.value = v; el._antes = v; el.dispatchEvent(new Event("input", { bubbles: true })); }
+  } else if (entry.page && R.viewer) R.viewer.currentPageNumber = entry.page;
+}
+function histStep(isUndo) {
+  const a = document.activeElement;
+  if (a?.matches?.(FIELD_SEL)) commitText(a);
+  const from = isUndo ? H.undo : H.redo, to = isUndo ? H.redo : H.undo;
+  const e = from.pop(); if (!e) return;
+  H.busy = true;
+  try {
+    if (e.k === "ed") isUndo ? R.ui?.undo() : R.ui?.redo();
+    else setField(e, isUndo ? e.before : e.after);
+  } finally { H.busy = false; }
+  to.push(e); updHist(); markDirty();
+}
+window.addEventListener("keydown", e => {
+  if ($("#reader").hidden || !(e.ctrlKey || e.metaKey) || e.altKey) return;
+  const k = e.key.toLowerCase();
+  if (k !== "z" && k !== "y") return;
+  if (e.target.matches?.(FIELD_SEL)) commitText(e.target);
+  else if (e.target.closest?.("input,textarea,[contenteditable]")) return;
+  e.preventDefault(); e.stopPropagation();
+  histStep(k === "z" && !e.shiftKey);
+}, true);
