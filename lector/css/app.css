@@ -88,7 +88,6 @@ svg:not(.pdfViewer *){width:22px;height:22px;fill:none;stroke:currentColor;strok
 .pager{border:1px solid var(--line);background:var(--bg);border-radius:999px;padding:6px 12px;font-size:.88rem;font-variant-numeric:tabular-nums;white-space:nowrap;color:var(--ink)}
 #bookmarkBtn.on svg{fill:var(--acc);stroke:var(--deep)}
 @media (max-width:640px){
-  #undoBtn,#redoBtn{display:none}
   .rd-title{display:none}
   .rd-top{justify-content:space-between}
 }
@@ -257,3 +256,17 @@ svg:not(.pdfViewer *){width:22px;height:22px;fill:none;stroke:currentColor;strok
 .cw-sw{width:32px;height:32px;border-radius:50%;border:2px solid var(--card);box-shadow:0 0 0 1px var(--line);padding:0}
 .cw-sw[aria-pressed="true"]{box-shadow:0 0 0 2.5px var(--ink)}
 @media (max-width:420px){.paper span{font-size:.68rem}}
+
+/* casillas para tipear: ocultas (agenda limpia) o marcadas en lila */
+.annotationLayer{--annotation-unfocused-field-filter:url("data:image/svg+xml;charset=UTF-8,<svg xmlns='http://www.w3.org/2000/svg'><filter id='f' x='0%' y='0%' width='100%' height='100%' color-interpolation-filters='sRGB'><feFlood flood-color='rgb(154,114,181)' flood-opacity='0.10' result='a'/><feComposite in='a' in2='SourceGraphic' operator='over'/></filter></svg>#f")}
+.annotationLayer .buttonWidgetAnnotation:is(.checkBox,.radioButton) input{background-color:transparent!important}
+.pdfViewer.campos-ocultos .annotationLayer .textWidgetAnnotation :is(input,textarea),
+.pdfViewer.campos-ocultos .annotationLayer .choiceWidgetAnnotation select,
+.pdfViewer.campos-ocultos .annotationLayer .buttonWidgetAnnotation:is(.checkBox,.radioButton) input{background:transparent!important;background-image:none!important;border-color:transparent!important}
+.pdfViewer.campos-ocultos .annotationLayer .buttonWidgetAnnotation [data-canvas-name]{filter:none!important}
+.pdfViewer.campos-ocultos .annotationLayer .textWidgetAnnotation :is(input,textarea):focus{background:color-mix(in srgb,var(--acc) 10%,transparent)!important;outline:1.5px solid var(--acc)}
+@media (max-width:520px){
+  .rd-top .icon-btn{width:36px}
+  #viewBtn,#addPagesBtn{display:none}
+  .pager{padding:6px 9px}
+}
