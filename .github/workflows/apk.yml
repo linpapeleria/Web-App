@@ -33,7 +33,6 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
-      - uses: android-actions/setup-android@v3
       - name: Preparar la app
         run: node apps-android/preparar.mjs ${{ matrix.app }}
       - name: Copiar la app al proyecto de Android
