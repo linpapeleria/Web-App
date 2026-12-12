@@ -1,6 +1,6 @@
 // Operaciones de páginas con pdf-lib: hojas nuevas, insertar otro PDF, duplicar, borrar, girar.
 import {
-  PDFDocument, PDFName, PDFArray, PDFDict, PDFRef, PDFString, PDFPage, degrees, rgb
+  PDFDocument, PDFName, PDFArray, PDFDict, PDFRef, PDFString, PDFPage, PDFRawStream, decodePDFRawStream, degrees, rgb
 } from "../vendor/pdf-lib.esm.min.js";
 
 const LINE = rgb(0.86, 0.83, 0.87);
@@ -219,4 +219,79 @@ export async function imageToPdf(file) {
   const s = Math.min(523 / img.width, 770 / img.height, 1);
   page.drawImage(img, { x: (595.28 - img.width * s) / 2, y: (841.89 - img.height * s) / 2, width: img.width * s, height: img.height * s });
   return save(doc);
+}
+
+
+/* Casillas de la Agenda Todo en Uno: si otra app les cambió el dibujo (tilde negro con recuadro),
+   se les devuelve su forma original rellena (tilde, círculo, estrella o rombo) en ciruela. */
+const AGENDA_SHAPES = {"4": {"s": 8.5, "p": "5.150313 6.370265 m 6.013336 7.42507 l 6.396901 7.851253 7.259923 8.064345 7.835272 8.064345 c 7.909854 7.893872 l 6.918976 6.721866 l 4.70282 3.791852 l 3.168558 1.415877 l 2.795648 .776602 l 2.742375 .670056 2.678447 .542201 2.571901 .478273 c 2.433391 .414345 2.113753 .414345 1.964589 .414345 c 1.623642 .414345 1.54906 .414345 1.474478 .467618 c 1.367932 .542201 1.314659 .691365 1.240077 .840529 c 1.005675 1.330641 .590146 2.3961 .590146 2.92883 c .590146 3.109958 .696692 3.195195 .835202 3.291086 c 1.058948 3.450905 1.378586 3.632033 1.655606 3.632033 c 1.868698 3.632033 1.890007 3.450905 1.953935 3.280432 c 2.167026 2.779666 l 2.19899 2.694429 2.294882 2.3961 2.412082 2.3961 c 2.518628 2.3961 2.646483 2.641156 2.689102 2.715738 c 5.150313 6.370265 l h f"}, "l": {"s": 12.0, "p": ".6 6.007479 m .6 8.999169 3.038227 11.37756 6.014958 11.37756 c 8.976731 11.37756 11.4 8.969252 11.4 6.007479 c 11.4 3.045706 8.976731 .622438 6.014958 .622438 c 3.038227 .622438 .6 3.015789 .6 6.007479 c h f"}, "N": {"s": 14.0, "p": "7.008434 13.06386 m 8.442169 8.526506 l 13.3 8.526506 l 9.386747 5.591566 l 10.90482 .936145 l 7.008434 3.803614 l 3.112048 .936145 l 4.646988 5.591566 l .7 8.526506 l 5.540964 8.526506 l 7.008434 13.06386 l h f"}, "u": {"s": 10.0, "p": "8.292072 5.006259 m 7.390821 3.917246 l 5 .5 l 3.785814 2.340056 l 2.534075 4.004868 l 1.707928 5.006259 l 2.659249 6.182893 l 5 9.5 l 5.951321 7.910292 7.077886 6.420723 8.292072 5.006259 c h f"}};
+// Formas propias de la agenda: el relleno copia el dibujo que hay debajo de la casilla.
+const PLUM = ".410667 .304 .482667";
+const f5 = n => (+n.toFixed(4)).toString();
+function curvePath(cx, cy, s, pts) {
+  // pts: [x0,y0, then grupos de 6] en múltiplos de s, relativos al centro
+  const P = (i) => `${f5(cx + pts[i] * s)} ${f5(cy + pts[i + 1] * s)}`;
+  let out = `${P(0)} m\n`;
+  for (let i = 2; i < pts.length; i += 6) out += `${P(i)} ${P(i + 2)} ${P(i + 4)} c\n`;
+  return out + "h";
+}
+const HEART = [0, -.38, -.12, -.28, -.46, -.05, -.46, .14, -.46, .34, -.3, .42, -.2, .42, -.1, .42, -.02, .36, 0, .26,
+  .02, .36, .1, .42, .2, .42, .3, .42, .46, .34, .46, .14, .46, -.05, .12, -.28, 0, -.38];
+const DROP = [0, .46, .08, .3, .34, .05, .34, -.14, .34, -.34, .18, -.46, 0, -.46, -.18, -.46, -.34, -.34, -.34, -.14,
+  -.34, .05, -.08, .3, 0, .46];
+function shapeFor(tu, ca, w, h, hasZaDb) {
+  if (/^Motivaci/i.test(tu)) return `q ${PLUM} rg\n${curvePath(w / 2, h / 2, w * 13 / 12, HEART)} f\nQ`;
+  if (/^Vaso \d/i.test(tu)) return `q ${PLUM} rg\n${curvePath(w / 2, h / 2, w * 13 / 12, DROP)} f\nQ`;
+  if (/^Me sent/i.test(tu)) {
+    const r = w / 2 - 0.9, k = 0.5523 * r, c = w / 2;
+    return `q ${PLUM} RG 1.8 w\n${f5(c + r)} ${f5(c)} m ${f5(c + r)} ${f5(c + k)} ${f5(c + k)} ${f5(c + r)} ${f5(c)} ${f5(c + r)} c ` +
+      `${f5(c - k)} ${f5(c + r)} ${f5(c - r)} ${f5(c + k)} ${f5(c - r)} ${f5(c)} c ${f5(c - r)} ${f5(c - k)} ${f5(c - k)} ${f5(c - r)} ${f5(c)} ${f5(c - r)} c ` +
+      `${f5(c + k)} ${f5(c - r)} ${f5(c + r)} ${f5(c - k)} ${f5(c + r)} ${f5(c)} c S\nQ`;
+  }
+  const shape = AGENDA_SHAPES[ca];
+  if (hasZaDb && shape) return `q ${PLUM} rg ${f5(w / shape.s)} 0 0 ${f5(h / shape.s)} 0 0 cm\n${shape.p}\nQ`;
+  return null;
+}
+const streamText = (st) => {
+  try {
+    const bytes = st instanceof PDFRawStream ? decodePDFRawStream(st).decode() : st.getContents ? st.getContents() : new Uint8Array();
+    return new TextDecoder("latin1").decode(bytes);
+  } catch { return ""; }
+};
+
+export async function repairAgendaChecks(bytes) {
+  const doc = await load(bytes);
+  if (!/Agenda Todo en Uno/i.test(doc.getTitle() || "")) return { bytes, count: 0 };
+  const ctx = doc.context;
+  let count = 0;
+  for (const page of doc.getPages()) {
+    for (const ref of annotRefs(page.node)) {
+      const a = ctx.lookup(ref);
+      if (!(a instanceof PDFDict) || decodeName(a, "FT") !== "/Btn") continue;
+      const mk = a.lookup(PDFName.of("MK"));
+      const caObj = mk instanceof PDFDict ? mk.lookup(PDFName.of("CA")) : null;
+      const ca = caObj ? caObj.decodeText() : "";
+      const tuObj = a.lookup(PDFName.of("TU"));
+      const tu = tuObj && tuObj.decodeText ? tuObj.decodeText() : "";
+      const ap = a.lookup(PDFName.of("AP"));
+      const n = ap instanceof PDFDict ? ap.lookup(PDFName.of("N")) : null;
+      if (!(n instanceof PDFDict)) continue;
+      const keys = n.keys().map(k => k.decodeText());
+      const onKey = keys.find(k => k !== "Off") || "Yes";
+      const raw = keys.map(k => streamText(n.lookup(PDFName.of(k)))).join(" ");
+      if (raw.includes("%cuaderno")) continue; // ya arreglada
+      const r = a.lookup(PDFName.of("Rect")).asArray().map(x => x.asNumber());
+      const w = Math.abs(r[2] - r[0]), h = Math.abs(r[3] - r[1]);
+      const body = shapeFor(tu, ca, w, h, /ZaDb/.test(raw));
+      if (!body) continue;
+      const on = ctx.stream(`%cuaderno\n${body}`, { Type: "XObject", Subtype: "Form", BBox: [0, 0, w, h] });
+      const off = ctx.stream("%cuaderno\nq\nQ", { Type: "XObject", Subtype: "Form", BBox: [0, 0, w, h] });
+      const nd = ctx.obj({}); nd.set(PDFName.of(onKey), ctx.register(on)); nd.set(PDFName.of("Off"), ctx.register(off));
+      a.set(PDFName.of("AP"), ctx.obj({ N: nd }));
+      a.delete(PDFName.of("BS")); // otra app le había puesto un borde negro
+      count++;
+    }
+  }
+  if (!count) return { bytes, count: 0 };
+  return { bytes: await save(doc), count };
 }
