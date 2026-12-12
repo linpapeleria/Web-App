@@ -1,0 +1,48 @@
+// Arma la carpeta www de cada app de Android a partir de lo que se publica en la web.
+// Uso: node apps-android/preparar.mjs cuaderno | agenda
+import { cpSync, rmSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join, dirname } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const app = process.argv[2];
+const here = dirname(fileURLToPath(import.meta.url));
+const repo = join(here, "..");
+const www = join(here, app, "www");
+if (!["cuaderno", "agenda"].includes(app)) { console.error("Uso: node preparar.mjs cuaderno|agenda"); process.exit(1); }
+
+rmSync(www, { recursive: true, force: true });
+mkdirSync(www, { recursive: true });
+let lector;
+if (app === "cuaderno") {
+  cpSync(join(repo, "lector"), www, { recursive: true });
+  lector = www;
+} else {
+  cpSync(join(repo, "index.html"), join(www, "index.html"));
+  cpSync(join(repo, "icons"), join(www, "icons"), { recursive: true });
+  cpSync(join(repo, "lector"), join(www, "lector"), { recursive: true });
+  lector = join(www, "lector");
+}
+
+// Ajustes del Cuaderno para Android: guardar con "Compartir", sin Imprimir y sin service worker.
+const f = join(lector, "js", "app.js");
+let s = readFileSync(f, "utf8");
+const swap = (from, to, what) => {
+  if (!s.includes(from)) { console.error("No encontré en lector/js/app.js: " + what); process.exit(1); }
+  s = s.replace(from, to);
+};
+swap("function downloadBlob(blob, name) {\n", `// En la app de Android (Capacitor) no se pueden descargar blobs: se guarda y se abre "Compartir".
+const NATIVE = !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
+async function nativeSave(blob, name) {
+  const { Filesystem, Share } = window.Capacitor.Plugins;
+  const data = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(",")[1]); r.onerror = () => rej(r.error); r.readAsDataURL(blob); });
+  const saved = await Filesystem.writeFile({ path: name, data, directory: "CACHE" });
+  try { await Share.share({ title: name, files: [saved.uri], dialogTitle: "Guardar o enviar tu archivo" }); }
+  catch (e) { if (!/cancel/i.test(String(e && e.message))) throw e; }
+}
+function downloadBlob(blob, name) {
+  if (NATIVE) { nativeSave(blob, name).catch(e => toast("No se pudo guardar: " + e.message, 4000)); return; }
+`, "la función downloadBlob");
+swap('menuItem("i-file", "Imprimir", () => printDialog()),', 'NATIVE ? null : menuItem("i-file", "Imprimir", () => printDialog()),', "el botón Imprimir");
+swap('if ("serviceWorker" in navigator && location.protocol === "https:") {', 'if (!NATIVE && "serviceWorker" in navigator && location.protocol === "https:") {', "el registro del service worker");
+writeFileSync(f, s);
+console.log(`www de ${app} lista`);
