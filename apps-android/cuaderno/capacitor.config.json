@@ -1,0 +1,6 @@
+{
+  "appId": "com.linpapeleria.cuaderno",
+  "appName": "Cuaderno Todo en Uno",
+  "webDir": "www",
+  "android": { "backgroundColor": "#FAF6F2" }
+}

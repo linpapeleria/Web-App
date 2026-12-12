@@ -1,0 +1,50 @@
+# Arma los dos .apk de prueba (Cuaderno Todo en Uno y App web Todo en Uno) cada vez
+# que cambian las apps. Se bajan desde la pestaña Actions > la última ejecución > Artifacts.
+name: Armar los .apk
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "lector/**"
+      - "index.html"
+      - "icons/**"
+      - "apps-android/**"
+      - ".github/workflows/apk.yml"
+permissions:
+  contents: read
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - app: cuaderno
+            nombre: Cuaderno-Todo-en-Uno
+          - app: agenda
+            nombre: App-web-Todo-en-Uno
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: android-actions/setup-android@v3
+      - name: Preparar la app
+        run: node apps-android/preparar.mjs ${{ matrix.app }}
+      - name: Copiar la app al proyecto de Android
+        working-directory: apps-android/${{ matrix.app }}
+        run: npm ci && npx cap sync android
+      - name: Compilar
+        working-directory: apps-android/${{ matrix.app }}/android
+        run: chmod +x gradlew && ./gradlew assembleDebug --no-daemon
+      - name: Ponerle nombre
+        run: cp apps-android/${{ matrix.app }}/android/app/build/outputs/apk/debug/app-debug.apk ${{ matrix.nombre }}.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.nombre }}
+          path: ${{ matrix.nombre }}.apk

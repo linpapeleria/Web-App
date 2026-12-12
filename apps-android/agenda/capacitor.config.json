@@ -1,0 +1,6 @@
+{
+  "appId": "com.linpapeleria.agenda",
+  "appName": "App web Todo en Uno",
+  "webDir": "www",
+  "android": { "backgroundColor": "#FAF6F2" }
+}
