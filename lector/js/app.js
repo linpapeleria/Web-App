@@ -6,6 +6,7 @@ import { editPhoto } from "./photo.js";
 import { applyAccent, colorDialog } from "./theme.js";
 import * as store from "./store.js";
 import * as sync from "./sync.js";
+import { outlineTitles, hasSection, findSectionPage } from "./secciones.js";
 
 globalThis.pdfjsLib = pdfjsLib;
 const V = await import("../vendor/pdfjs/pdf_viewer.mjs");
@@ -213,6 +214,7 @@ async function createDoc(name, bytes) {
   const first = await pdf.getPage(1);
   const thumb = await renderThumb(first, 300);
   const meta = { id: store.newId(), name, pages: pdf.numPages, thumb, created: Date.now(), updated: Date.now(), opened: Date.now(), lastPage: 1, bookmarks: [] };
+  meta.secciones = await outlineTitles(pdf);
   await task.destroy();
   await store.putFile(meta.id, bytes);
   await store.putDoc(meta);
@@ -580,6 +582,8 @@ async function openDoc(id) {
       meta.checksFixed = CHECKS_FIX; await store.putDoc(meta);
     }
     await loadPdf(bytes, meta.lastPage || 1);
+    if (!meta.secciones) { meta.secciones = await outlineTitles(R.pdf); saveMetaSoon(); }
+    if (R.pendingSeccion) await jumpToSection(R.pendingSeccion);
   } catch (e) {
     console.error(e); toast("No pude abrir el cuaderno: " + e.message, 4000);
     showLibrary();
@@ -624,7 +628,8 @@ async function loadPdf(bytes, page = 1) {
   bus.on("pagerendered", ({ source }) => { addPhotoSlots(source).catch(e => console.warn(e)); });
   bus.on("pagesinit", () => {
     applyView();
-    viewer.currentPageNumber = Math.min(page, viewer.pagesCount);
+    viewer.currentPageNumber = Math.min(R.jumpPage || page, viewer.pagesCount);
+    R.jumpPage = null;
   });
   bus.on("pagechanging", ({ pageNumber }) => {
     $("#pageNum").textContent = pageNumber;
@@ -1533,10 +1538,55 @@ async function doPrint(a, b) {
   if ("serviceWorker" in navigator && location.protocol === "https:") {
     navigator.serviceWorker.register("sw.js").catch(() => {});
   }
+  const params = new URLSearchParams(location.search);
+  const seccion = params.get("seccion");
+  if (seccion) {
+    // se usa una sola vez: si recarga la página no vuelve a saltar
+    params.delete("seccion");
+    history.replaceState(history.state, "", location.pathname + (params.toString() ? "?" + params : "") + location.hash);
+    return goToSection(seccion);
+  }
   // Pruebas: ?abrir=<id>
-  const q = new URLSearchParams(location.search).get("abrir");
+  const q = params.get("abrir");
   if (q) openDoc(q);
 })();
+
+/* =========================================================
+   IR A UNA SECCIÓN (enlace desde la app web: ?seccion=Mi Energía)
+   ========================================================= */
+async function goToSection(name) {
+  R.pendingSeccion = name;
+  const docs = await store.listDocs();
+  if (!docs.length) {
+    openSheet("Primero carga tu agenda", [
+      el("p", { text: `La app quiere abrirte «${name}», pero todavía no cargaste tu agenda en el Cuaderno.` }),
+      el("p", { class: "muted", text: "Elige el PDF de tu agenda (el que te llegó por Drive) y te llevo directo a esa sección." }),
+      el("div", { class: "row end" },
+        el("button", { class: "btn ghost small", onclick: () => { R.pendingSeccion = null; closeSheet(); } }, "Ahora no"),
+        el("button", { class: "btn small", onclick: () => { closeSheet(); $("#importInput").click(); } }, "Cargar mi agenda")),
+    ], () => {});
+    return;
+  }
+  // el cuaderno abierto más recientemente que tenga esa sección
+  const match = docs.find(d => hasSection(d.secciones, name));
+  if (match) return openDoc(match.id);
+  const unknown = docs.filter(d => !d.secciones);
+  if (docs.length === 1 && unknown.length === 1) return openDoc(docs[0].id);
+  let chosen = false;
+  openSheet("¿Dónde está tu agenda?", [
+    el("p", { text: `Elige el cuaderno donde quieres abrir «${name}».` }),
+    ...docs.map(d => menuItem("i-book", d.name, () => { chosen = true; openDoc(d.id); }, { sub: `${d.pages || "?"} páginas` })),
+    menuItem("i-addpage", "Cargar mi agenda", () => { chosen = true; $("#importInput").click(); }, { sub: "Si todavía no está en el Cuaderno" }),
+  ], () => { if (!chosen) R.pendingSeccion = null; });
+}
+
+async function jumpToSection(name) {
+  R.pendingSeccion = null;
+  const n = await findSectionPage(R.pdf, name);
+  if (!n) { toast(`Este cuaderno no tiene «${name}». Puede que esa sección venga en otra versión de la agenda.`, 5000); return; }
+  if (R.viewer?.pagesCount) R.viewer.currentPageNumber = n; else R.jumpPage = n;
+  toast(`Abrí «${name}» en tu agenda`);
+}
 
 // para pruebas y depuración
 window.__cuaderno = { R, store, importFiles, openDoc, closeReader, saveNow, runPageOp, setTool, pageOp };

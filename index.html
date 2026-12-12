@@ -1,4 +1,8 @@
+<meta charset="utf-8">
 <title>App web Todo en Uno</title>
+<link rel="icon" href="icons/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="icons/favicon-32.png" type="image/png" sizes="32x32">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Caveat:wght@500;700&family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,700&family=Fraunces:opsz,wght@9..144,500;9..144,700&display=swap">
@@ -59,6 +63,10 @@ button{cursor:pointer}
 .btns{display:flex;gap:10px;flex-wrap:wrap}
 .result{background:var(--card);border:1px solid var(--line);border-radius:20px;padding:20px;display:flex;flex-direction:column;gap:14px}
 .chip{align-self:flex-start;background:var(--soft);color:var(--deep);border-radius:999px;padding:5px 12px;font-size:.85rem;font-weight:500}
+.ag{align-self:flex-start;display:inline-flex;align-items:center;gap:8px;background:var(--soft);color:var(--deep);border:1.5px solid var(--acc);border-radius:999px;padding:8px 14px;font-size:.92rem;font-weight:700;text-decoration:none}
+.ag svg{width:18px;height:18px;flex:none;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.ag small{font-weight:500;font-size:.85rem}
+.ag:active{transform:scale(.97)}
 .small{font-size:.85rem;color:var(--muted)}
 .small a{color:var(--deep)}
 /* energy */
@@ -184,7 +192,7 @@ footer{display:flex;flex-direction:column;align-items:center;gap:4px;margin-top:
       <div class="pct" id="e-pct">0%</div>
       <p id="e-plan" style="font-weight:700"></p>
       <p class="hand" id="e-frase"></p>
-      <span class="chip">En tu agenda: Mi Energía</span>
+      <a class="ag" data-sec="Mi Energía"></a>
       <div class="btns"><button class="btn" data-go="reloj">Empezar con el reloj</button></div>
     </div>
   </div>
@@ -299,6 +307,12 @@ footer{display:flex;flex-direction:column;align-items:center;gap:4px;margin-top:
 </div>
 
 <script>
+/* Botón "Ir a la agenda": abre el Cuaderno Todo en Uno (lector) en esa sección */
+const AG_ICON='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3z"/><path d="M5 17a3 3 0 0 1 3-3h11"/></svg>';
+function agBtn(sec){const e=String(sec).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+  return `<a class="ag" href="lector/?seccion=${encodeURIComponent(sec)}" target="_blank" rel="noopener">${AG_ICON}<span>Ir a la agenda <small>· ${e}</small></span></a>`;}
+const ag=agBtn;
+document.querySelectorAll("a.ag[data-sec]").forEach(a=>{a.outerHTML=agBtn(a.dataset.sec);});
 (function(){
 const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
 const views=["inicio","necesito","energia","reloj","ruleta","calma"];
@@ -331,7 +345,7 @@ $("#n-energia").addEventListener("click",e=>{const b=e.target.closest(".opt");if
 function renderN(){const r=$("#n-res");if(!nPasa||!nEn){r.hidden=true;return;}const d=N[nPasa];
   const m=d.min?d.min[nEn]:"";
   r.innerHTML=`<p class="hand">Tu paso chiquito</p><p style="font-size:1.08rem">${d.acc[nEn]}</p><p class="muted">${extra[nEn]}</p>
-  <span class="chip">En tu agenda: ${d.agenda}</span>
+  ${ag(d.agenda)}
   <div class="btns"><button class="btn" data-go="${d.go}" ${m?`data-min="${m}"`:""}>${d.goTxt}</button></div>
   ${d.help?`<p class="small">Si estás muy mal, en <a href="https://aquiestoy.chat" target="_blank" rel="noopener">Aquí estoy</a> te escuchan personas voluntarias.</p>`:""}`;
   r.hidden=false;r.scrollIntoView({behavior:"smooth",block:"nearest"});}
@@ -374,7 +388,7 @@ $("#r-listo").addEventListener("click",()=>{const c=$("#ck-comer").checked,a=$("
   if(c)sg.push(["Anota lo que comiste en tu Meal Tracker.","Meal Tracker"]);
   if(a)sg.push(["Suma ese vaso a tu Water Tracker.","Water Tracker"]);
   sg.push([q?`Registra lo que hiciste: "${q}", ${mins} minutos.`:`Registra qué hiciste en estos ${mins} minutos.`,"Control de Tiempos"]);
-  const box=$("#r-sugs");box.textContent="";sg.forEach(([t,ag])=>{const d=document.createElement("div");d.className="sug";const p=document.createElement("p");p.textContent=t;const ch=document.createElement("span");ch.className="chip";ch.textContent="En tu agenda: "+ag;d.append(p,ch);box.append(d);});
+  const box=$("#r-sugs");box.textContent="";sg.forEach(([t,ag])=>{const d=document.createElement("div");d.className="sug";const p=document.createElement("p");p.textContent=t;const tp=document.createElement("template");tp.innerHTML=agBtn(ag);d.append(p,tp.content);box.append(d);});
   $("#r-pausa-ok").hidden=false;$("#r-otra").hidden=false;});
 $("#r-otra").addEventListener("click",()=>{$("#r-end").hidden=true;setMinutes(total/60);});
 $("#r-cerrar").addEventListener("click",()=>{$("#r-end").hidden=true;setMinutes(total/60);});
@@ -409,7 +423,7 @@ function showWin(w){const r=$("#w-res");let h="";
     if(spins===1){$("#spin").textContent="Girar una vez más";h+=`<p class="small">¿Te da rechazo? Puedes girar una vez más, sin culpa.</p>`;}
     else{$("#spin").disabled=true;$("#spin").textContent="Esta es la tuya";h+=`<p class="small">Esta es la tuya. Empieza con 2 minutos y después ves.</p>`;}}
   else{const d=DOPA.find(x=>x.n===w);h=`<p class="hand">Hoy toca:</p><p style="font-family:var(--display);font-size:1.5rem;color:var(--deep)">${esc(w)}</p>`+
-    (d?`<p>Abre tu <b>${d.j}</b> y elige lo primero de tu lista de pendientes.</p><span class="chip">En tu agenda: ${d.j}</span>`:`<p>Disfrútalo sin culpa. Te lo mereces.</p>`);}
+    (d?`<p>Abre tu <b>${d.j}</b> y elige lo primero de tu lista de pendientes.</p>${ag(d.j)}`:`<p>Disfrútalo sin culpa. Te lo mereces.</p>`);}
   r.innerHTML=h;r.hidden=false;r.scrollIntoView({behavior:"smooth",block:"nearest"});}
 function esc(s){return s.replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));}
 
@@ -428,10 +442,10 @@ function startBreath(){$("#c-step1").hidden=true;$("#c-step2").hidden=false;$("#
     p++;if(p>=phases.length){p=0;cycle++;}bTimer=setTimeout(step,s*1000);}
   ring.style.transform="scale(.45)";bTimer=setTimeout(step,600);}
 function endBreath(){clearTimeout(bTimer);clearInterval(window._cnt);$("#c-step2").hidden=true;const r=$("#c-step3");r.hidden=false;
-  if(cSel==="negativos"){r.innerHTML=`<p class="hand">Bien, ya respiraste.</p><p>Ahora miremos ese pensamiento con calma. Abre el <b>Modelo ACCRE</b> en tu agenda con el botón "Tengo pensamientos negativos".</p><span class="chip">En tu agenda: Modelo ACCRE</span>${again()}`;return;}
+  if(cSel==="negativos"){r.innerHTML=`<p class="hand">Bien, ya respiraste.</p><p>Ahora miremos ese pensamiento con calma. Abre el <b>Modelo ACCRE</b> en tu agenda con el botón "Tengo pensamientos negativos".</p>${ag("Modelo ACCRE")}${again()}`;return;}
   r.innerHTML=`<p class="hand">Bien, ya respiraste.</p><p style="font-weight:700">¿Lo sigues queriendo igual de fuerte?</p>
    <div class="btns"><button class="btn" id="c-si">Sí, igual</button><button class="btn ghost" id="c-no">Ya bajó</button></div>`;
-  $("#c-si").onclick=()=>{r.innerHTML=`<p>${C[cSel].si}</p><span class="chip">En tu agenda: ${C[cSel].ag}</span>${again()}`;};
+  $("#c-si").onclick=()=>{r.innerHTML=`<p>${C[cSel].si}</p>${ag(C[cSel].ag)}${again()}`;};
   $("#c-no").onclick=()=>{r.innerHTML=`<p class="hand">Bien hecho.</p><p>Escuchaste a tu cuerpo antes que al impulso. Eso es un montón.</p>${again()}`;};}
 function again(){return`<div class="btns"><button class="btn ghost" onclick="document.getElementById('c-step3').hidden=true;document.getElementById('c-step1').hidden=false;">Volver a empezar</button></div>`;}
 $("#c-skip").addEventListener("click",endBreath);
