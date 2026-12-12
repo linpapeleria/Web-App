@@ -546,6 +546,7 @@ const R = {
 const PEN_COLORS = ["#2F2A36", "#6B4D84", "#9A72B5", "#D9768F", "#C0504D", "#E39A57", "#6E9E6A", "#4F8DBF"];
 const MARK_COLORS = ["#FFF176", "#E3D0F0", "#F8C8D4", "#CDEBC5", "#C6E2F5", "#F7D9B5"];
 
+const CHECKS_FIX = 2;
 async function openDoc(id) {
   busy(true, "Abriendo tu cuaderno…");
   try {
@@ -567,7 +568,18 @@ async function openDoc(id) {
     $("#docTitle").textContent = meta.name;
     document.title = meta.name + " · Cuaderno Todo en Uno";
     if (history.state?.reader !== id) history.pushState({ reader: id }, "");
-    await loadPdf(new Uint8Array(await blob.arrayBuffer()), meta.lastPage || 1);
+    let bytes = new Uint8Array(await blob.arrayBuffer());
+    if ((meta.checksFixed || 0) < CHECKS_FIX) {
+      // una sola vez por cuaderno: las casillas de la agenda toman la forma de su dibujo
+      $("#busyText").textContent = "Ajustando las casillas de tu agenda…";
+      try {
+        const res = await pageOp("repairAgendaChecks", bytes);
+        bytes = res.bytes;
+        if (res.count) { await store.putFile(id, bytes); meta.updated = Date.now(); }
+      } catch (e) { console.warn(e); bytes = new Uint8Array(await blob.arrayBuffer()); }
+      meta.checksFixed = CHECKS_FIX; await store.putDoc(meta);
+    }
+    await loadPdf(bytes, meta.lastPage || 1);
   } catch (e) {
     console.error(e); toast("No pude abrir el cuaderno: " + e.message, 4000);
     showLibrary();
@@ -1024,8 +1036,7 @@ async function addPhotoSlots(pv) {
     const filled = annots.some(o => o.subtype === "Stamp" && o.rect && near(o.rect));
     layer.append(el("button", { class: "photo-slot" + (filled ? " filled" : ""), "data-slot": s.id, "aria-label": filled ? "Cambiar esta foto" : "Agregar una foto aquí",
       style: `left:${g.left * 100}%;top:${g.top * 100}%;width:${g.w * 100}%;height:${g.h * 100}%`,
-      onclick: e => { e.preventDefault(); e.stopPropagation(); fillSlot(pv.id - 1, s, g, e.currentTarget); } },
-      el("span", { class: "ps-badge" }, icon("i-image"), "Foto")));
+      onclick: e => { e.preventDefault(); e.stopPropagation(); fillSlot(pv.id - 1, s, g, e.currentTarget); } }));
   }
   if (layer.childElementCount) { host.append(layer); muteSlotWidgets(host); }
 }
@@ -1096,7 +1107,136 @@ async function addStamp(file) {
     placeEditor(ed, ed.x + (ed.width - w) / 2, ed.y + (ed.height - h) / 2, w, h);
   }
   markDirty();
-  toast("Mueve o agranda la imagen. Toca Tipear para terminar.", 3500);
+  toast("Mueve o agranda la imagen. Toca Tipear para terminar. Después: mantenla apretada para moverla y tócala dos veces para editarla.", 5000);
+}
+
+/* ---------- mover y editar imágenes ----------
+   Mantener apretado (dedo o clic) sobre una imagen y arrastrar: se mueve.
+   Dos toques (o doble clic): se abre el editor de fotos para esa imagen. */
+const IMG = { press: null, drag: null, lastTap: null };
+function imageHit(x, y) {
+  if (R.tool !== "type" || !R.viewer) return null;
+  const pages = document.querySelectorAll("#viewer .page");
+  for (const pg of pages) {
+    const pr = pg.getBoundingClientRect();
+    if (y < pr.top || y > pr.bottom || x < pr.left || x > pr.right) continue;
+    const els = pg.querySelectorAll(".annotationLayer section.stampAnnotation, .annotationEditorLayer .stampEditor");
+    for (const n of [...els].reverse()) {
+      if (n.hidden || n.closest("[hidden]")) continue;
+      const r = n.getBoundingClientRect();
+      if (r.width && x >= r.left && x <= r.right && y >= r.top && y <= r.bottom)
+        return { page: +pg.dataset.pageNumber - 1, pageEl: pg, annotId: n.dataset.annotationId || null, edId: n.id?.startsWith("pdfjs_internal_editor_") ? n.id : null };
+    }
+  }
+  return null;
+}
+async function editorForHit(hit) {
+  await setMode(ED.STAMP);
+  for (let i = 0; i < 40; i++) {
+    const eds = [...(R.ui?.getEditors(hit.page) || [])].filter(e => e.constructor?._type === "stamp");
+    const ed = eds.find(e => (hit.edId && e.id === hit.edId) || (hit.annotId && e.annotationElementId === hit.annotId));
+    if (ed?.div) return ed;
+    await sleep(25);
+  }
+  return null;
+}
+async function backToType() { await setTool("type"); }
+container.addEventListener("pointerdown", e => {
+  if (e.button > 0 || IMG.drag) return;
+  if (e.target.closest?.(".photo-slot, input, textarea, select, a")) return;
+  const hit = imageHit(e.clientX, e.clientY);
+  if (!hit) return;
+  const now = Date.now(), lt = IMG.lastTap;
+  if (lt && now - lt.t < 350 && Math.hypot(e.clientX - lt.x, e.clientY - lt.y) < 30) {
+    IMG.lastTap = null; clearTimeout(IMG.press?.timer); IMG.press = null;
+    e.preventDefault(); editImage(hit);
+    return;
+  }
+  IMG.lastTap = { t: now, x: e.clientX, y: e.clientY };
+  const press = { hit, x: e.clientX, y: e.clientY, lx: e.clientX, ly: e.clientY, id: e.pointerId };
+  press.timer = setTimeout(() => startImageDrag(press), 450);
+  IMG.press = press;
+}, true);
+container.addEventListener("pointermove", e => {
+  const pr = IMG.press;
+  if (pr && pr.id === e.pointerId) {
+    pr.lx = e.clientX; pr.ly = e.clientY;
+    if (!IMG.drag && Math.hypot(e.clientX - pr.x, e.clientY - pr.y) > 8) { clearTimeout(pr.timer); IMG.press = null; }
+  }
+  const d = IMG.drag;
+  if (d?.ed && d.id === e.pointerId) { e.preventDefault(); moveDrag(e.clientX, e.clientY); }
+}, true);
+container.addEventListener("touchmove", e => { if (IMG.drag) e.preventDefault(); }, { passive: false, capture: true });
+container.addEventListener("contextmenu", e => { if (IMG.drag || imageHit(e.clientX, e.clientY)) e.preventDefault(); }, true);
+const endPress = e => {
+  const pr = IMG.press; if (pr && pr.id === e.pointerId) { clearTimeout(pr.timer); IMG.press = null; }
+  const d = IMG.drag; if (d && d.id === e.pointerId) finishDrag();
+};
+container.addEventListener("pointerup", endPress, true);
+container.addEventListener("pointercancel", endPress, true);
+async function startImageDrag(pr) {
+  if (IMG.press !== pr) return;
+  IMG.lastTap = null;
+  const d = IMG.drag = { id: pr.id, x: pr.x, y: pr.y, ed: null, done: false };
+  navigator.vibrate?.(15);
+  try { container.setPointerCapture(pr.id); } catch { }
+  container.classList.add("img-dragging");
+  const ed = await editorForHit(pr.hit);
+  if (!ed || ed.parentRotation) { IMG.drag = null; container.classList.remove("img-dragging"); await backToType(); return; }
+  const r = pr.hit.pageEl.getBoundingClientRect();
+  Object.assign(d, { ed, x0: ed.x, y0: ed.y, pw: r.width, ph: r.height });
+  try { ed.drag(0, 0); } catch { } // PDF.js anota la posición inicial: así sabe que la imagen se movió
+  ed.div.classList.add("img-moving");
+  if (d.done) { moveDrag(pr.lx, pr.ly); finishDrag(); } else moveDrag(pr.lx, pr.ly);
+}
+function moveDrag(cx, cy) {
+  const d = IMG.drag; if (!d?.ed) return;
+  const nx = Math.min(1 - d.ed.width, Math.max(0, d.x0 + (cx - d.x) / d.pw));
+  const ny = Math.min(1 - d.ed.height, Math.max(0, d.y0 + (cy - d.y) / d.ph));
+  placeEditor(d.ed, nx, ny, d.ed.width, d.ed.height);
+}
+async function finishDrag() {
+  const d = IMG.drag; if (!d) return;
+  if (!d.ed) { d.done = true; return; } // todavía se está preparando
+  IMG.drag = null;
+  container.classList.remove("img-dragging");
+  const { ed, x0, y0 } = d, x1 = ed.x, y1 = ed.y, w = ed.width, h = ed.height;
+  ed.div?.classList.remove("img-moving");
+  if (Math.abs(x1 - x0) + Math.abs(y1 - y0) > 0.001) {
+    R.ui.addCommands({ cmd: () => placeEditor(ed, x1, y1, w, h), undo: () => placeEditor(ed, x0, y0, w, h), mustExec: false });
+    markDirty();
+  }
+  R.ui.unselectAll?.();
+  await backToType();
+}
+async function editImage(hit) {
+  const ed = await editorForHit(hit);
+  if (!ed) { await backToType(); return; }
+  let file;
+  try {
+    const url = ed.serialize(true)?.bitmapUrl;
+    file = new File([await (await fetch(url)).blob()], "imagen.png", { type: "image/png" });
+  } catch (e) { console.warn(e); }
+  if (!file) { toast("No pude abrir esta imagen para editarla"); await backToType(); return; }
+  const { x, y, width: w } = ed, page = hit.page;
+  const out = await editPhoto(file, PHOTO_UI, { title: "Editar imagen" });
+  if (!out) { await backToType(); return; }
+  await setMode(ED.STAMP);
+  const layer = R.ui?.getLayer?.(page);
+  if (!layer) { await backToType(); return; }
+  try { R.ui.setSelected(ed); } catch (e) { console.warn(e); }
+  R.ui.delete();
+  const before = new Set([...R.ui.getEditors(page)].map(e => e.id));
+  layer.addNewEditor({ bitmapFile: out });
+  const ned = await waitNewEditor(page, before);
+  if (ned && !ned.parentRotation && ned.width > 0) {
+    const k = w / ned.width;
+    placeEditor(ned, x, y, w, ned.height * k);
+  }
+  R.ui.unselectAll?.();
+  markDirty();
+  await backToType();
+  toast("Imagen editada");
 }
 
 /* ---------- firma ---------- */

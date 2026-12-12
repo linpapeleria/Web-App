@@ -270,3 +270,10 @@ svg:not(.pdfViewer *){width:22px;height:22px;fill:none;stroke:currentColor;strok
   #viewBtn,#addPagesBtn{display:none}
   .pager{padding:6px 9px}
 }
+/* mover imágenes: mantener apretado */
+.viewer-container.img-dragging{touch-action:none;user-select:none;-webkit-user-select:none;cursor:grabbing}
+.stampEditor.img-moving{outline:2px dashed var(--acc);outline-offset:2px;cursor:grabbing}
+.annotationLayer section.stampAnnotation{-webkit-touch-callout:none;user-select:none}
+.want-agenda{background:var(--card,#fff);border:1.5px solid var(--acc);border-radius:18px;padding:16px 18px;display:flex;flex-direction:column;gap:12px;align-items:center;margin-top:4px}
+.want-agenda p{margin:0;line-height:1.45}
+.want-agenda .btn{text-decoration:none;text-align:center;justify-content:center}
