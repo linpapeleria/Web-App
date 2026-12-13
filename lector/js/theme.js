@@ -62,44 +62,40 @@ export function applyAccent(hex) {
 }
 function setThemeColor(c) { document.querySelector('meta[name="theme-color"]')?.setAttribute("content", c); }
 
-/* ---------- diálogo con rueda ---------- */
+/* ---------- rueda de color reutilizable ---------- */
 /**
- * Abre la hoja "Color de la interfaz". ui = { openSheet, closeSheet, el, toast }.
- * current = color guardado; onSave(hex) guarda la elección.
+ * Rueda de color + brillo + código hexadecimal + colores rápidos, para poner dentro de cualquier hoja.
+ * opts = { value, presets: [[nombre, hex]...], onChange(hex), minBright (0 a 1) }
+ * Devuelve { node, get(), set(hex) }.
  */
-export function colorDialog(ui, current, onSave) {
-  const { openSheet, closeSheet, el } = ui;
-  const start = normHex(current) || DEFAULT_ACCENT;
+export function colorWheel(el, { value, presets = [], onChange, minBright = 0 } = {}) {
+  const start = normHex(value) || DEFAULT_ACCENT;
   let [hh, ss, vv] = rgbToHsv(...hexToRgb(start));
-  let saved = false;
-
   const SIZE = 220;
   const wheel = el("canvas", { class: "cw-wheel", width: SIZE * 2, height: SIZE * 2, "aria-label": "Rueda de color" });
   const knob = el("div", { class: "cw-knob" });
   const wrap = el("div", { class: "cw-wrap" }, wheel, knob);
-  const bright = el("input", { type: "range", min: "15", max: "100", class: "cw-bright", "aria-label": "Brillo" });
+  const bright = el("input", { type: "range", min: String(Math.round(minBright * 100)), max: "100", class: "cw-bright", "aria-label": "Brillo" });
   const hexIn = el("input", { type: "text", class: "cw-hex", maxlength: "7", spellcheck: "false", autocomplete: "off", autocapitalize: "characters", "aria-label": "Código hexadecimal" });
   const chip = el("span", { class: "cw-chip" });
-  const presets = el("div", { class: "cw-presets" }, ...ACCENT_PRESETS.map(([n, c]) =>
-    el("button", { class: "cw-sw", "data-hex": c, style: `background:${c}`, title: n, "aria-label": n, onclick: () => setHex(c) })));
+  const presetRow = el("div", { class: "cw-presets" }, ...presets.map(([n, c]) =>
+    el("button", { class: "cw-sw", "data-hex": c, style: `background:${c}`, title: n, "aria-label": n, onclick: () => set(c) })));
 
-  // dibujar la rueda (tono alrededor, saturación hacia afuera)
   const drawWheel = () => {
     const g = wheel.getContext("2d"), N = SIZE * 2, R = N / 2;
     const img = g.createImageData(N, N), d = img.data;
     for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
       const dx = x - R + .5, dy = y - R + .5, r = Math.hypot(dx, dy);
       if (r > R) continue;
-      const [cr, cg, cb] = hsvToRgb((Math.atan2(dy, dx) * 180 / Math.PI + 360) % 360, r / R, vv);
+      const [cr, cg, cb] = hsvToRgb((Math.atan2(dy, dx) * 180 / Math.PI + 360) % 360, r / R, Math.max(vv, .08));
       const i = (y * N + x) * 4;
       d[i] = cr; d[i + 1] = cg; d[i + 2] = cb; d[i + 3] = r > R - 1 ? (R - r) * 255 : 255;
     }
     g.putImageData(img, 0, 0);
   };
-  const hex = () => rgbToHex(...hsvToRgb(hh, ss, vv));
+  const get = () => rgbToHex(...hsvToRgb(hh, ss, vv));
   const paint = (fromHex = false) => {
-    const c = hex();
-    const a = hh * Math.PI / 180;
+    const c = get(), a = hh * Math.PI / 180;
     knob.style.left = 50 + Math.cos(a) * ss * 50 + "%";
     knob.style.top = 50 + Math.sin(a) * ss * 50 + "%";
     knob.style.background = c;
@@ -108,16 +104,15 @@ export function colorDialog(ui, current, onSave) {
     chip.style.background = c;
     if (!fromHex) hexIn.value = c;
     hexIn.classList.remove("bad");
-    for (const b of presets.children) b.setAttribute("aria-pressed", String(b.dataset.hex === c));
-    applyAccent(c); // vista previa en vivo
+    for (const b of presetRow.children) b.setAttribute("aria-pressed", String(b.dataset.hex === c));
+    onChange?.(c);
   };
-  function setHex(c, fromHex = false) {
+  function set(c, fromHex = false) {
     const n = normHex(c); if (!n) return false;
     [hh, ss, vv] = rgbToHsv(...hexToRgb(n));
-    if (vv < .15) vv = .15;
+    if (vv < minBright) vv = minBright;
     drawWheel(); paint(fromHex); return true;
   }
-
   const pick = e => {
     const r = wheel.getBoundingClientRect();
     const dx = e.clientX - (r.left + r.width / 2), dy = e.clientY - (r.top + r.height / 2);
@@ -128,20 +123,57 @@ export function colorDialog(ui, current, onSave) {
   wrap.addEventListener("pointerdown", e => { wrap.setPointerCapture(e.pointerId); pick(e); e.preventDefault(); });
   wrap.addEventListener("pointermove", e => { if (wrap.hasPointerCapture(e.pointerId)) pick(e); });
   bright.oninput = () => { vv = bright.value / 100; drawWheel(); paint(); };
-  hexIn.oninput = () => { if (!setHex(hexIn.value, true)) hexIn.classList.toggle("bad", hexIn.value.replace("#", "").length >= 6); };
-  hexIn.onblur = () => { hexIn.value = hex(); hexIn.classList.remove("bad"); };
+  hexIn.oninput = () => { if (!set(hexIn.value, true)) hexIn.classList.toggle("bad", hexIn.value.replace("#", "").length >= 6); };
+  hexIn.onblur = () => { hexIn.value = get(); hexIn.classList.remove("bad"); };
 
+  const node = el("div", { class: "cw" },
+    wrap,
+    el("div", { class: "cw-side" },
+      el("label", { class: "field" }, "Brillo", bright),
+      el("label", { class: "field" }, "Código hexadecimal", el("div", { class: "cw-hexrow" }, chip, hexIn)),
+      presets.length ? el("div", { class: "field" }, "Colores rápidos", presetRow) : null));
+  drawWheel(); paint();
+  return { node, get, set };
+}
+
+/** Botón redondo con los colores del arcoíris, para abrir la rueda desde una fila de colores. */
+export function wheelButton(el, { label = "Más colores", pressed = false, color = null, onclick }) {
+  return el("button", { class: "sw sw-wheel", "aria-label": label, title: label, "aria-pressed": String(pressed),
+    style: color ? `--picked:${color}` : null, onclick });
+}
+
+/** Hoja con la rueda para elegir cualquier color. Devuelve el color elegido, o null si se cierra. */
+export function pickColor(ui, { title = "Elegir color", current, presets = [], hint } = {}) {
+  const { openSheet, closeSheet, el } = ui;
+  return new Promise(resolve => {
+    let done = false;
+    const finish = v => { if (done) return; done = true; resolve(v); };
+    const cw = colorWheel(el, { value: current, presets });
+    openSheet(title, [
+      cw.node,
+      hint ? el("p", { class: "muted small-hint", text: hint }) : null,
+      el("div", { class: "row end" },
+        el("button", { class: "btn ghost small", onclick: () => { finish(null); closeSheet(); } }, "Cancelar"),
+        el("button", { class: "btn small", onclick: () => { finish(cw.get()); closeSheet(); } }, "Usar este color")),
+    ].filter(Boolean), () => finish(null));
+  });
+}
+
+/* ---------- diálogo con rueda ---------- */
+/**
+ * Abre la hoja "Color de la interfaz". ui = { openSheet, closeSheet, el, toast }.
+ * current = color guardado; onSave(hex) guarda la elección.
+ */
+export function colorDialog(ui, current, onSave) {
+  const { openSheet, closeSheet, el } = ui;
+  const start = normHex(current) || DEFAULT_ACCENT;
+  let saved = false;
+  const cw = colorWheel(el, { value: start, presets: ACCENT_PRESETS, minBright: .15, onChange: c => applyAccent(c) });
   openSheet("Color de la interfaz", [
-    el("div", { class: "cw" },
-      wrap,
-      el("div", { class: "cw-side" },
-        el("label", { class: "field" }, "Brillo", bright),
-        el("label", { class: "field" }, "Código hexadecimal", el("div", { class: "cw-hexrow" }, chip, hexIn)),
-        el("div", { class: "field" }, "Colores rápidos", presets))),
+    cw.node,
     el("p", { class: "muted small-hint", text: "Toca o arrastra en la rueda. El color se ve en vivo y se usa también en modo oscuro." }),
     el("div", { class: "row end" },
-      el("button", { class: "btn ghost small", onclick: () => setHex(DEFAULT_ACCENT) }, "Volver al lila"),
-      el("button", { class: "btn small", onclick: async () => { saved = true; closeSheet(); await onSave(hex()); ui.toast("Color guardado"); } }, "Guardar")),
+      el("button", { class: "btn ghost small", onclick: () => cw.set(DEFAULT_ACCENT) }, "Volver al lila"),
+      el("button", { class: "btn small", onclick: async () => { saved = true; closeSheet(); await onSave(cw.get()); ui.toast("Color guardado"); } }, "Guardar")),
   ], () => { if (!saved) applyAccent(start); });
-  drawWheel(); paint();
 }

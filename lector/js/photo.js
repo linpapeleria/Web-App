@@ -1,3 +1,5 @@
+import { colorWheel } from "./theme.js";
+
 /* Editor de fotos: recortar, dar forma, filtros con la paleta y borde.
    editPhoto(file, opts) devuelve un File PNG listo, o null si se cancela. */
 
@@ -141,8 +143,19 @@ export async function editPhoto(file, ui, opts = {}) {
       onclick: () => { st.shape = k; mark(shapes, k); ratios.classList.toggle("dim", SQUARE_SHAPES.has(k)); paint(); } })));
     const ratios = el("div", { class: "chips" }, ...RATIOS.map(([k, label]) => el("button", { class: "chip", "data-k": k, text: label,
       onclick: () => { st.ratio = k; if (SQUARE_SHAPES.has(st.shape)) { st.shape = "recta"; mark(shapes, "recta"); ratios.classList.remove("dim"); } mark(ratios, k); paint(); } })));
+    let borderWheel = null;
+    const borderPanel = el("div", { class: "cw-inline", hidden: true });
+    const otherDot = el("i", { class: "pe-dot pe-dot-wheel" });
     const borders = el("div", { class: "chips" }, ...BORDERS.map(([k, label, c]) => el("button", { class: "chip", "data-k": k,
-      onclick: () => { st.border = c; mark(borders, k); paint(); } }, c ? el("i", { class: "pe-dot", style: `background:${c}` }) : null, label)));
+      onclick: () => { borderPanel.hidden = true; st.border = c; mark(borders, k); paint(); } }, c ? el("i", { class: "pe-dot", style: `background:${c}` }) : null, label)),
+      el("button", { class: "chip", "data-k": "otro", onclick: () => {
+        borderPanel.hidden = !borderPanel.hidden; mark(borders, "otro");
+        if (!borderWheel) {
+          borderWheel = colorWheel(el, { value: st.border || "#9A72B5", presets: BORDERS.filter(b => b[2]).map(b => [b[1], b[2]]),
+            onChange: hex => { st.border = hex; otherDot.style.background = hex; mark(borders, "otro"); paint(); } });
+          borderPanel.append(borderWheel.node);
+        } else { st.border = borderWheel.get(); paint(); }
+      } }, otherDot, "Otro color"));
 
     // miniaturas de filtros
     const thumbSt = { ...st, zoom: 1, cx: img.width / 2, cy: img.height / 2, shape: "redondeada", border: null };
@@ -191,7 +204,7 @@ export async function editPhoto(file, ui, opts = {}) {
       locked ? null : el("div", { class: "field" }, "Forma", shapes),
       locked ? null : el("div", { class: "field" }, "Proporción", ratios),
       el("div", { class: "field" }, "Filtro", filters, amountRow),
-      el("div", { class: "field" }, "Borde", borders),
+      el("div", { class: "field" }, "Borde", borders, borderPanel),
       el("p", { class: "muted small-hint", text: "Arrastra la foto para elegir qué parte se ve. Con dos dedos la acercas." }),
       el("div", { class: "row end" },
         el("button", { class: "btn ghost small", onclick: () => { finish(null); closeSheet(); } }, "Cancelar"),

@@ -16,11 +16,12 @@ async function save(doc) {
   return doc.save({ useObjectStreams: true, addDefaultPage: false, updateFieldAppearances: false });
 }
 
-export function drawPaper(page, style) {
+export function drawPaper(page, style, doc = null) {
   const { width: w, height: h } = page.getSize();
   const m = 36;
-  if (style === "rayada") {
+  if (style === "rayada" || style === "tipeable") {
     for (let y = h - 72; y > m; y -= 24) page.drawLine({ start: { x: m, y }, end: { x: w - m, y }, thickness: 0.6, color: LINE });
+    if (style === "tipeable" && doc) typingLines(doc, page, w, h, m);
   } else if (style === "cuadriculada") {
     const s = 18;
     for (let x = m; x <= w - m + 0.1; x += s) page.drawLine({ start: { x, y: m }, end: { x, y: h - m }, thickness: 0.4, color: LINE });
@@ -29,6 +30,17 @@ export function drawPaper(page, style) {
     const s = 18;
     for (let x = m; x <= w - m + 0.1; x += s)
       for (let y = m; y <= h - m + 0.1; y += s) page.drawCircle({ x, y, size: 0.9, color: DOT });
+  }
+}
+
+/** Hoja rayada para tipear: una casilla de texto sobre cada renglón, sin fondo ni borde. */
+function typingLines(doc, page, w, h, m) {
+  const form = doc.getForm(), id = tag();
+  let n = 0;
+  for (let y = h - 72; y > m; y -= 24) {
+    const f = form.createTextField(`linea_${id}_${String(++n).padStart(2, "0")}`);
+    f.addToPage(page, { x: m, y: y + 1, width: w - 2 * m, height: 19, borderWidth: 0, backgroundColor: undefined, borderColor: undefined, textColor: rgb(0.18, 0.16, 0.21) });
+    f.setFontSize(12);
   }
 }
 
@@ -41,7 +53,7 @@ export async function newNotebook(style, count, cover = null, name = "Cuaderno",
     const img = await doc.embedJpg(cover);
     doc.addPage(size).drawImage(img, { x: 0, y: 0, width: size[0], height: size[1] });
   }
-  for (let i = 0; i < count; i++) drawPaper(doc.addPage(size), style);
+  for (let i = 0; i < count; i++) drawPaper(doc.addPage(size), style, doc);
   return save(doc);
 }
 
@@ -119,7 +131,7 @@ export async function insertBlank(bytes, index, style, count = 1) {
   const { width, height } = ref.getSize();
   const rot = ref.getRotation().angle % 180 !== 0;
   const n = Math.max(1, Math.min(200, count | 0 || 1));
-  for (let i = 0; i < n; i++) drawPaper(doc.insertPage(index + 1 + i, rot ? [height, width] : [width, height]), style);
+  for (let i = 0; i < n; i++) drawPaper(doc.insertPage(index + 1 + i, rot ? [height, width] : [width, height]), style, doc);
   return { bytes: await save(doc), count: n };
 }
 

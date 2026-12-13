@@ -3,7 +3,7 @@
 import * as pdfjsLib from "../vendor/pdfjs/pdf.min.mjs";
 import { createBackup, restoreBackup } from "./backup.js";
 import { editPhoto } from "./photo.js";
-import { applyAccent, colorDialog } from "./theme.js";
+import { applyAccent, colorDialog, colorWheel, wheelButton, pickColor, normHex } from "./theme.js";
 import * as store from "./store.js";
 import * as sync from "./sync.js";
 import { outlineTitles, hasSection, findSectionPage } from "./secciones.js";
@@ -155,7 +155,7 @@ function fmtDate(t) {
 function docMenu(d) {
   openSheet(d.name, [
     menuItem("i-book", "Abrir", () => openDoc(d.id)),
-    menuItem("i-addpage", "Agregar hojas", async () => { await openDoc(d.id); if (R.viewer) addPagesSheet("end"); }, { sub: "Lisas, rayadas, punteadas, cuadriculadas, de otro PDF o una imagen" }),
+    menuItem("i-addpage", "Agregar hojas", async () => { await openDoc(d.id); if (R.viewer) addPagesSheet("end"); }, { sub: "Lisas, rayadas, para tipear, punteadas, cuadriculadas, de otro PDF o una imagen" }),
     menuItem("i-note", "Cambiar nombre", async () => {
       const n = await ask("Cambiar nombre", { label: "Nombre del cuaderno", value: d.name });
       if (n && n.trim()) { d.name = n.trim(); await store.putDoc(d); renderLibrary(); }
@@ -232,8 +232,15 @@ const COVER_COLORS = [
   { name: "Rosa", bg: "#F3D9DF", ink: "#6B4D84" }, { name: "Salvia", bg: "#DCE8DA", ink: "#4A3A57" },
   { name: "Celeste", bg: "#D8E7F0", ink: "#4A3A57" }, { name: "Durazno", bg: "#F7E2CC", ink: "#6B4D84" },
 ];
+/** Color del texto que se lee bien sobre un fondo. */
+function inkFor(hex) {
+  const n = parseInt(hex.slice(1), 16), r = n >> 16 & 255, g = n >> 8 & 255, b = n & 255;
+  return (0.299 * r + 0.587 * g + 0.114 * b) < 150 ? "#FAF6F2" : "#4A3A57";
+}
 const COVER_STYLES = ["Liso", "Rayas", "Lunares", "Estrellas", "Marco"];
-const PAPER_NAME = { lisa: "liso", rayada: "rayado", punteada: "punteado", cuadriculada: "cuadriculado" };
+const PAPER_NAME = { lisa: "liso", rayada: "rayado", punteada: "punteado", cuadriculada: "cuadriculado", tipeable: "para tipear" };
+const PAPERS = ["lisa", "rayada", "tipeable", "punteada", "cuadriculada"];
+const PAPER_LABEL = { lisa: "Lisa", rayada: "Rayada", tipeable: "Para tipear", punteada: "Punteada", cuadriculada: "Cuadrícula" };
 // Diseños propios de Lin: imágenes en la carpeta portadas/ listadas en portadas/portadas.json
 let linCovers = null;
 async function loadLinCovers() {
@@ -258,8 +265,19 @@ async function newNotebookSheet() {
   const title = () => name.value.trim() || "Cuaderno " + PAPER_NAME[style];
   const swatch = (k, attrs, ...kids) => el("button", { class: "cv", "data-k": k, ...attrs }, ...kids);
 
+  const setCoverColor = c => { cover = { kind: "color", color: c, deco: cover.kind === "color" ? cover.deco : "Liso" }; paint(); };
+  let customWheel = null;
+  const customPanel = el("div", { class: "cw-inline", hidden: true });
   const colors = el("div", { class: "covers" }, ...COVER_COLORS.map(c => swatch("c:" + c.name, { "aria-label": "Color " + c.name, style: `background:${c.bg}`,
-    onclick: () => { cover = { kind: "color", color: c, deco: cover.kind === "color" ? cover.deco : "Liso" }; paint(); } })));
+    onclick: () => { customPanel.hidden = true; setCoverColor(c); } })),
+    swatch("c:Tu color", { class: "cv sw-wheel", "aria-label": "Otro color: rueda y código", onclick: () => {
+      customPanel.hidden = !customPanel.hidden;
+      if (!customWheel) {
+        customWheel = colorWheel(el, { value: cover.kind === "color" ? cover.color.bg : "#9A72B5", presets: COVER_COLORS.map(c => [c.name, c.bg]),
+          onChange: hex => { const st = colors.querySelector('[data-k="c:Tu color"]'); st?.style.setProperty("--picked", hex); setCoverColor({ name: "Tu color", bg: hex, ink: inkFor(hex) }); } });
+        customPanel.append(customWheel.node);
+      } else if (!customPanel.hidden) setCoverColor({ name: "Tu color", bg: customWheel.get(), ink: inkFor(customWheel.get()) });
+    } }));
   const decos = el("div", { class: "chips" }, ...COVER_STYLES.map(d => el("button", { class: "chip", "data-k": "d:" + d, text: d,
     onclick: () => { cover = { kind: "color", color: cover.kind === "color" ? cover.color : COVER_COLORS[0], deco: d }; paint(); } })));
   const others = el("div", { class: "covers" },
@@ -289,15 +307,15 @@ async function newNotebookSheet() {
     cover = { kind: "own" }; paint();
   };
   let t; name.oninput = () => { clearTimeout(t); t = setTimeout(paint, 150); };
-  const papers = el("div", { class: "papers" }, ...["lisa", "rayada", "punteada", "cuadriculada"].map(s =>
+  const papers = el("div", { class: "papers" }, ...PAPERS.map(s =>
     el("button", { class: "paper " + s, "aria-pressed": String(s === style), onclick: e => {
       style = s; papers.querySelectorAll(".paper").forEach(p => p.setAttribute("aria-pressed", String(p === e.currentTarget))); paint();
-    } }, el("span", { text: s[0].toUpperCase() + s.slice(1) }))));
+    } }, el("span", { text: PAPER_LABEL[s] }))));
 
   openSheet("Cuaderno nuevo", [
     el("label", { class: "field" }, "Nombre", name),
     el("div", { class: "field" }, "Portada",
-      el("div", { class: "cover-row" }, preview, el("div", { class: "cover-opts" }, colors, decos, others))),
+      el("div", { class: "cover-row" }, preview, el("div", { class: "cover-opts" }, colors, decos, others)), customPanel),
     el("p", { class: "muted small-hint", text: "Elige un color y un estilo, o sube tu propia imagen o PDF: se ajusta a la hoja." }),
     el("div", { class: "field" }, "Hojas", papers),
     el("label", { class: "field" }, "¿Cuántas hojas?", count),
@@ -747,7 +765,27 @@ async function setView(patch) {
 function zoomBy(f) {
   if (!R.viewer) return;
   R.viewer.updateScale({ scaleFactor: f, drawingDelay: 200 });
+  setTimeout(showZoomPill, 60);
 }
+/* controles de zoom sobre la hoja: los botones del menú cierran el menú (si no, en el celu
+   el menú tapaba la hoja y parecía que no hacían nada) y muestran esta barrita un rato */
+let zoomPillTimer = null;
+function showZoomPill() {
+  if (!R.viewer) return;
+  let p = $("#zoomPill");
+  if (!p) {
+    p = el("div", { id: "zoomPill", class: "zoom-pill", role: "group", "aria-label": "Zoom" },
+      el("button", { "aria-label": "Alejar", onclick: () => zoomBy(1 / 1.2), text: "−" }),
+      el("button", { "aria-label": "Acercar", onclick: () => zoomBy(1.2), text: "+" }),
+      el("button", { class: "zp-fit", onclick: () => { setView({ scale: "page-fit" }); setTimeout(showZoomPill, 80); }, text: "Hoja entera" }));
+    $("#reader").append(p);
+  }
+  p.hidden = false;
+  clearTimeout(zoomPillTimer); zoomPillTimer = setTimeout(() => { p.hidden = true; }, 4000);
+}
+const zoomBtns = () => el("div", { class: "row", style: "padding:6px 10px;flex-wrap:wrap" },
+  el("button", { class: "btn ghost small", onclick: () => { closeSheet(); zoomBy(1 / 1.2); } }, "− Zoom"),
+  el("button", { class: "btn ghost small", onclick: () => { closeSheet(); zoomBy(1.2); } }, "+ Zoom"));
 
 /* pellizcar para hacer zoom (dos dedos) */
 let pinch = null;
@@ -773,19 +811,39 @@ container.addEventListener("wheel", e => {
   e.preventDefault();
   R.viewer?.updateScale({ scaleFactor: Math.exp(-e.deltaY / 300), drawingDelay: 200, origin: [e.clientX, e.clientY] });
 }, { passive: false });
-/* deslizar para pasar de página en modo "página por página" */
+/* deslizar a los costados para pasar de página (con eventos táctiles: el navegador
+   cancela los de puntero cuando empieza a desplazar, por eso antes no respondía) */
 let swipe = null;
-container.addEventListener("pointerdown", e => {
-  swipe = (R.view.scroll === 3 && R.tool === "type" && e.pointerType === "touch") ? { x: e.clientX, y: e.clientY, t: Date.now() } : null;
-});
-container.addEventListener("pointerup", e => {
-  if (!swipe || !R.viewer) return;
-  const dx = e.clientX - swipe.x, dy = e.clientY - swipe.y;
-  if (Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy) * 1.5 && Date.now() - swipe.t < 700 && container.scrollWidth <= container.clientWidth + 4) {
+const SWIPE_SKIP = ".annotationEditorLayer .editor, .annotationEditorLayer [id^='pdfjs_internal_editor_']";
+container.addEventListener("touchstart", e => {
+  const drawing = R.tool === "pen" || R.tool === "marker" || R.tool === "eraser";
+  swipe = (R.viewer && e.touches.length === 1 && !drawing && !e.target.closest?.(SWIPE_SKIP))
+    ? { x: e.touches[0].clientX, y: e.touches[0].clientY, t: Date.now(), sl: container.scrollLeft } : null;
+}, { passive: true });
+container.addEventListener("touchmove", e => {
+  if (swipe && (e.touches.length > 1 || container.classList.contains("img-dragging"))) swipe = null;
+}, { passive: true });
+container.addEventListener("touchend", e => {
+  const s = swipe; swipe = null;
+  if (!s || !R.viewer || e.touches.length) return;
+  const t = e.changedTouches[0], dx = t.clientX - s.x, dy = t.clientY - s.y;
+  // si la hoja está ampliada y se desplazó a los costados, era para mirar, no para pasar de hoja
+  const panned = Math.abs(container.scrollLeft - s.sl) > 4;
+  if (Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy) * 1.5 && Date.now() - s.t < 800 && !panned) {
     dx < 0 ? R.viewer.nextPage() : R.viewer.previousPage();
   }
-  swipe = null;
-});
+}, { passive: true });
+container.addEventListener("touchcancel", () => { swipe = null; }, { passive: true });
+/* hojas para tipear: con Enter pasas al renglón de abajo */
+container.addEventListener("keydown", e => {
+  if (e.key !== "Enter" || e.shiftKey || e.isComposing) return;
+  const inp = e.target.closest?.(".textWidgetAnnotation input");
+  if (!inp || !/^linea_/.test(inp.name || "")) return;
+  const page = inp.closest(".page"); if (!page) return;
+  const all = [...page.querySelectorAll(".textWidgetAnnotation input")].filter(x => /^linea_/.test(x.name || ""));
+  const next = all[all.indexOf(inp) + 1];
+  if (next) { e.preventDefault(); next.focus(); }
+}, true);
 document.addEventListener("keydown", e => {
   if ($("#reader").hidden || !R.viewer) return;
   const typing = e.target.closest?.("input,textarea,select,[contenteditable]");
@@ -971,10 +1029,18 @@ function showToolOpts() {
   const sw = $("#swatches"); sw.replaceChildren(); sw.hidden = !p;
   $("#sizeRange").parentElement.hidden = !p;
   if (!p) return;
-  for (const c of t === "marker" ? MARK_COLORS : PEN_COLORS) {
+  const list = t === "marker" ? MARK_COLORS : PEN_COLORS;
+  for (const c of list) {
     sw.append(el("button", { class: "sw", style: `background:${c}`, "aria-label": "Color " + c, "aria-pressed": String(c.toLowerCase() === p.color.toLowerCase()),
       onclick: () => { p.color = c; applyToolParams(); showToolOpts(); store.setPref("tools", R.toolPrefs); } }));
   }
+  const custom = !list.some(c => c.toLowerCase() === p.color.toLowerCase());
+  sw.append(wheelButton(el, { label: "Más colores: rueda y código", pressed: custom, color: custom ? p.color : null, onclick: async () => {
+    const c = await pickColor(PHOTO_UI, { title: t === "marker" ? "Color del resaltador" : t === "text" ? "Color de la nota" : "Color del lápiz",
+      current: p.color, presets: list.map(x => [x, x]) });
+    if (!c) return;
+    p.color = c; applyToolParams(); showToolOpts(); store.setPref("tools", R.toolPrefs);
+  } }));
   const r = $("#sizeRange");
   const ranges = { pen: [1, 12], marker: [6, 30], text: [8, 40] };
   [r.min, r.max] = ranges[t]; r.value = p.size;
@@ -1337,9 +1403,7 @@ function viewSheet() {
       menuItem("i-book", "Hoja entera", () => setView({ scale: "page-fit" }), { on: v.scale === "page-fit" || (v.scale === "auto" && innerWidth > innerHeight), sub: "Ves toda la página de una vez" }),
       menuItem("i-book", "Al ancho", () => setView({ scale: "page-width" }), { on: v.scale === "page-width", sub: "La hoja ocupa todo el ancho; deslizas para ver abajo" }),
       menuItem("i-book", "Doble página", () => setView({ scroll: 0, spread: 1, scale: "page-fit" }), { on: v.spread === 1, sub: "Dos hojas una al lado de la otra, como un cuaderno abierto" }),
-      el("div", { class: "row", style: "padding:6px 10px" },
-        el("button", { class: "btn ghost small", onclick: () => zoomBy(1 / 1.2) }, "− Zoom"),
-        el("button", { class: "btn ghost small", onclick: () => zoomBy(1.2) }, "+ Zoom"))),
+      zoomBtns()),
   ]);
 }
 $("#viewBtn").onclick = () => viewSheet();
@@ -1353,16 +1417,16 @@ $("#moreBtn").onclick = () => {
       menuItem("i-book", "Continua (deslizar hacia abajo)", () => setView({ scroll: 0, spread: 0 }), { on: v.scroll === 0 && v.spread === 0 }),
       menuItem("i-book", "Página por página", () => setView({ scroll: 3, spread: 0, scale: "page-fit" }), { on: v.scroll === 3, sub: "Desliza a los costados para pasar de hoja" }),
       menuItem("i-book", "Doble página", () => setView({ scroll: 0, spread: 1, scale: "page-fit" }), { on: v.spread === 1 }),
-      el("div", { class: "row", style: "padding:6px 10px" },
-        el("button", { class: "btn ghost small", onclick: () => zoomBy(1 / 1.2) }, "− Zoom"),
-        el("button", { class: "btn ghost small", onclick: () => zoomBy(1.2) }, "+ Zoom"),
-        el("button", { class: "btn ghost small", onclick: () => setView({ scale: "page-width" }) }, "Al ancho"),
-        el("button", { class: "btn ghost small", onclick: () => setView({ scale: "page-fit" }) }, "Hoja entera")),
+      el("div", { class: "row", style: "padding:6px 10px;flex-wrap:wrap" },
+        el("button", { class: "btn ghost small", onclick: () => { closeSheet(); zoomBy(1 / 1.2); } }, "− Zoom"),
+        el("button", { class: "btn ghost small", onclick: () => { closeSheet(); zoomBy(1.2); } }, "+ Zoom"),
+        el("button", { class: "btn ghost small", onclick: () => { closeSheet(); setView({ scale: "page-width" }); } }, "Al ancho"),
+        el("button", { class: "btn ghost small", onclick: () => { closeSheet(); setView({ scale: "page-fit" }); } }, "Hoja entera")),
       menuItem("i-star", v.night ? "Páginas normales" : "Páginas en modo noche", () => setView({ night: !v.night })),
       menuItem("i-type", v.showFields ? "Ocultar las casillas para tipear" : "Mostrar las casillas para tipear", () => setView({ showFields: !v.showFields }),
         { sub: v.showFields ? "La agenda se ve más limpia" : "Marca en lila dónde puedes escribir" })),
     group("Insertar",
-      menuItem("i-addpage", "Agregar hojas", () => addPagesSheet(), { sub: "Lisas, rayadas, punteadas, cuadriculadas, de otro PDF o una imagen" }),
+      menuItem("i-addpage", "Agregar hojas", () => addPagesSheet(), { sub: "Lisas, rayadas, para tipear, punteadas, cuadriculadas, de otro PDF o una imagen" }),
       menuItem("i-image", "Imagen sobre esta página", () => $("#imageInput").click())),
     group(`Página ${n}`,
       menuItem("i-file", "Duplicar en blanco", () => runPageOp("duplicateBlank", [], n + 1, "Copia en blanco lista"), { sub: "Una copia vacía para seguir escribiendo" }),
@@ -1397,10 +1461,10 @@ function addPagesSheet(where = "after") {
   if (!R.viewer) return;
   const n = R.viewer.currentPageNumber;
   let style = "rayada";
-  const papers = el("div", { class: "papers" }, ...["lisa", "rayada", "punteada", "cuadriculada"].map(s =>
+  const papers = el("div", { class: "papers" }, ...PAPERS.map(s =>
     el("button", { class: "paper " + s, "aria-pressed": String(s === style), onclick: e => {
       style = s; papers.querySelectorAll(".paper").forEach(p => p.setAttribute("aria-pressed", String(p === e.currentTarget)));
-    } }, el("span", { text: s[0].toUpperCase() + s.slice(1) }))));
+    } }, el("span", { text: PAPER_LABEL[s] }))));
   const count = el("input", { type: "number", value: "1", min: "1", max: "200", inputmode: "numeric" });
   const places = [["after", `Después de la página ${n}`], ["before", `Antes de la página ${n}`], ["end", "Al final"]];
   const chips = el("div", { class: "chips" }, ...places.map(([k, t]) => el("button", { class: "chip", "data-k": k, "aria-pressed": String(k === where), text: t,
