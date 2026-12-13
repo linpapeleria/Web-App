@@ -11,6 +11,8 @@ Abrí `index.html` y buscá **AJUSTES** (está al principio del script, cerca de
 - `whatsapp`: tu número con código de país, solo números.
 - `precios`: Pro, Plus, Ultra, color, sección e ícono dibujado, en pesos y sin puntos.
 - `colores`: los colores rápidos (Lila, Rosa, Celeste).
-- `categorias` y `diasSeccion`.
+- `kitPro`, `kitPlus`, `kitUltra`: precio del kit para imprimir.
+- `maxPorCategoria`: cuántas secciones entran en una categoría.
+- `diasSeccion`: cuánto tarda la sección a medida.
 
 Cambiás el número, guardás (Commit changes) y en un par de minutos se actualiza el link.
