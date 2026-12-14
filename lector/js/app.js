@@ -584,6 +584,7 @@ async function openDoc(id) {
     R.meta = meta;
     R.view = { ...R.view, ...(await store.getPref("view", {})) };
     R.toolPrefs = { ...R.toolPrefs, ...(await store.getPref("tools", {})) };
+    R.lectura = await store.getPref("lectura", false);
     $("#library").hidden = true; $("#reader").hidden = false;
     $("#docTitle").textContent = meta.name;
     document.title = meta.name + " · Cuaderno Todo en Uno";
@@ -672,6 +673,7 @@ async function loadPdf(bytes, page = 1) {
   if (R.meta.pages !== pdf.numPages) { R.meta.pages = pdf.numPages; saveMetaSoon(); }
   buildSidebar();
   setTool("type");
+  applyMode(false);
   setSaveState("Guardado");
 }
 
@@ -744,6 +746,69 @@ window.addEventListener("popstate", () => {
   if (!$("#sheet").hidden) { closeSheet(); if (R.meta) history.pushState({ reader: R.meta.id }, ""); return; }
   if (!$("#reader").hidden) closeReader();
 });
+
+/* ---------- modo lectura / modo edición ----------
+   Lectura: solo la hoja, sin barras ni herramientas; los links y el deslizar siguen andando.
+   Tocar la hoja muestra la barra de arriba un rato, para volver o cambiar de modo. */
+let barsTimer = null;
+function applyMode(announce = true) {
+  const on = !!R.lectura, r = $("#reader");
+  r.classList.toggle("lectura", on);
+  r.classList.remove("barras");
+  const b = $("#modeBtn");
+  b.querySelector("use").setAttribute("href", on ? "#i-pen" : "#i-book");
+  b.setAttribute("aria-label", on ? "Pasar a modo edición" : "Pasar a modo lectura");
+  b.title = on ? "Modo edición" : "Modo lectura";
+  if (on) { if (R.tool !== "type") setTool("type"); $("#toolOpts").hidden = true; }
+  if (announce) toast(on ? "Modo lectura: toca la hoja para ver la barra" : "Modo edición", 2600);
+}
+$("#modeBtn").onclick = async () => {
+  R.lectura = !R.lectura; applyMode();
+  await store.setPref("lectura", R.lectura);
+};
+function showBars() {
+  const r = $("#reader"); if (!r.classList.contains("lectura")) return;
+  r.classList.add("barras");
+  clearTimeout(barsTimer); barsTimer = setTimeout(() => r.classList.remove("barras"), 3500);
+}
+{ // un toque corto sobre la hoja (no un deslizar ni un link) muestra u oculta la barra
+  let t0 = null;
+  container.addEventListener("pointerdown", e => { t0 = R.lectura ? { x: e.clientX, y: e.clientY, t: Date.now() } : null; }, true);
+  container.addEventListener("pointerup", e => {
+    const s = t0; t0 = null;
+    if (!s || !R.lectura || Date.now() - s.t > 350 || Math.hypot(e.clientX - s.x, e.clientY - s.y) > 10) return;
+    if (e.target.closest?.("a, button, .linkAnnotation, input, textarea, select")) return;
+    const r = $("#reader");
+    if (r.classList.contains("barras")) { r.classList.remove("barras"); clearTimeout(barsTimer); } else showBars();
+  }, true);
+}
+
+/* ---------- pasar hojas como en un libro (vista página por página) ---------- */
+let flipping = false;
+function turnPage(dir) {
+  const v = R.viewer; if (!v) return;
+  const n = v.currentPageNumber, target = n + dir;
+  if (target < 1 || target > v.pagesCount) return;
+  const go = () => (dir > 0 ? v.nextPage() : v.previousPage());
+  const flip = R.view.scroll === 3 && !R.view.spread && !flipping && !matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const pageDiv = flip && container.querySelector(`.page[data-page-number="${n}"]`);
+  const r = pageDiv?.getBoundingClientRect();
+  if (!pageDiv || !r?.width) { go(); return; }
+  // copia de la hoja actual (con lo dibujado), que se da vuelta encima de la siguiente
+  const snap = pageDiv.cloneNode(true);
+  snap.querySelectorAll("[id]").forEach(x => x.removeAttribute("id"));
+  const src = pageDiv.querySelectorAll("canvas"), dst = snap.querySelectorAll("canvas");
+  src.forEach((c, i) => { try { dst[i].getContext("2d").drawImage(c, 0, 0); } catch {} });
+  Object.assign(snap.style, { position: "absolute", inset: "0", margin: "0", width: "100%", height: "100%" });
+  const leaf = el("div", { class: "leaf " + (dir > 0 ? "leaf-next" : "leaf-prev"), "aria-hidden": "true",
+    style: `left:${r.left}px;top:${r.top}px;width:${r.width}px;height:${r.height}px` },
+    el("div", { class: "leaf-in" }, snap, el("div", { class: "leaf-shade" })));
+  $("#reader").append(leaf);
+  flipping = true;
+  go();
+  requestAnimationFrame(() => requestAnimationFrame(() => leaf.classList.add("go")));
+  setTimeout(() => { leaf.remove(); flipping = false; }, 560);
+}
 
 /* ---------- vista ---------- */
 function applyView() {
@@ -830,7 +895,7 @@ container.addEventListener("touchend", e => {
   // si la hoja está ampliada y se desplazó a los costados, era para mirar, no para pasar de hoja
   const panned = Math.abs(container.scrollLeft - s.sl) > 4;
   if (Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy) * 1.5 && Date.now() - s.t < 800 && !panned) {
-    dx < 0 ? R.viewer.nextPage() : R.viewer.previousPage();
+    turnPage(dx < 0 ? 1 : -1);
   }
 }, { passive: true });
 container.addEventListener("touchcancel", () => { swipe = null; }, { passive: true });
@@ -853,8 +918,8 @@ document.addEventListener("keydown", e => {
   if (typing) return;
   if ((e.ctrlKey || e.metaKey) && (e.key === "+" || e.key === "=")) { e.preventDefault(); zoomBy(1.15); }
   else if ((e.ctrlKey || e.metaKey) && e.key === "-") { e.preventDefault(); zoomBy(1 / 1.15); }
-  else if (e.key === "PageDown" || (R.view.scroll === 3 && e.key === "ArrowRight")) { e.preventDefault(); R.viewer.nextPage(); }
-  else if (e.key === "PageUp" || (R.view.scroll === 3 && e.key === "ArrowLeft")) { e.preventDefault(); R.viewer.previousPage(); }
+  else if (e.key === "PageDown" || (R.view.scroll === 3 && e.key === "ArrowRight")) { e.preventDefault(); turnPage(1); }
+  else if (e.key === "PageUp" || (R.view.scroll === 3 && e.key === "ArrowLeft")) { e.preventDefault(); turnPage(-1); }
 });
 
 /* ---------- ir a página ---------- */
