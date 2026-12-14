@@ -11,7 +11,8 @@ Abrí `index.html` y buscá **AJUSTES** (está al principio del script, cerca de
 - `whatsapp`: tu número con código de país, solo números.
 - `precios`: Pro, Plus, Ultra, color, sección e ícono dibujado, en pesos y sin puntos.
 - `colores`: los colores rápidos (Lila, Rosa, Celeste).
-- `kitPro`, `kitPlus`, `kitUltra`: precio del kit para imprimir.
+- `kitPro`, `kitPlus`, `kitUltra`: precio del kit para imprimir solo.
+- `kitConDigital`: lo que suma el kit a una agenda digital.
 - `maxPorCategoria`: cuántas secciones entran en una categoría.
 - `diasSeccion`: cuánto tarda la sección a medida.
 

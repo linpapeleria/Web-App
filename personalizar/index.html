@@ -84,7 +84,7 @@ input[type=range]{width:100%;accent-color:var(--a);height:32px}
 .chip.plus{border-style:dashed}
 .note{font-size:14px;background:var(--l);color:var(--ink);border-radius:12px;padding:10px 12px}
 .fmts{display:grid;gap:8px}
-@media(min-width:460px){.fmts{grid-template-columns:1fr 1fr}}
+@media(min-width:460px){.fmts{grid-template-columns:repeat(3,minmax(0,1fr))}}
 .fmt{border:1.5px solid var(--line);border-radius:16px;padding:12px 14px;background:#fff;text-align:left;font:inherit;color:inherit;cursor:pointer;min-height:44px}
 .fmt b{display:block;font-size:16px}
 .fmt span{font-size:14px;color:var(--muted)}
@@ -309,6 +309,7 @@ footer{margin-top:28px;text-align:center;color:var(--muted);font-size:13px}
         <div class="fmts" id="fmts">
           <button type="button" class="fmt" data-f="digital" aria-pressed="true"><b>Digital</b><span>Interactiva y manuscrita, para tablet, celu o compu.</span></button>
           <button type="button" class="fmt" data-f="kit" aria-pressed="false"><b>Kit para imprimir</b><span>Una hoja por sección, sin menú ni botones, con portada con tu nombre.</span></button>
+          <button type="button" class="fmt" data-f="ambos" aria-pressed="false"><b>Digital + kit</b><span id="ambosTxt"></span></button>
         </div>
         <div id="sizeBox" hidden><span class="fieldlbl" style="margin-top:12px">Tamaño de las hojas</span><div class="sizes chips" id="sizes"><button type="button" class="chip" data-z="A4" aria-pressed="true">A4</button><button type="button" class="chip" data-z="A5" aria-pressed="false">A5</button><button type="button" class="chip" data-z="A4 y A5" aria-pressed="false">Los dos</button></div></div>
       </div>
@@ -393,7 +394,8 @@ const AJUSTES = {
   whatsapp: "5491173551963",          // con código de país, solo números
   precios: {                          // en pesos, sin puntos
     pro: 8900, plus: 14900, ultra: 21900,       // agenda digital
-    kitPro: 8900, kitPlus: 14900, kitUltra: 21900, // kit para imprimir
+    kitPro: 4900, kitPlus: 7900, kitUltra: 11900, // kit para imprimir solo
+    kitConDigital: 1500,              // kit sumado a su agenda digital
     color: 1000,                      // cualquier color que no sea el lila original
     seccion: 2000,                    // sección a medida
     icono: 500                        // ícono dibujado (se suma a la sección)
@@ -430,7 +432,8 @@ const fmt = n => "$" + n.toLocaleString("es-AR");
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const ORIG = AJUSTES.colorOriginal.toUpperCase();
 const S = { tier: "ultra", owned: false, format: "digital", size: "A4", hex: ORIG, sec: false, place: "", icon: 0 };
-const isKit = () => S.format === "kit";
+const isKit = () => S.format === "kit" && !S.owned;   // solo el kit, sin agenda digital
+const hasKit = () => S.format !== "digital";
 
 /* ---------- color (igual que la agenda: tint / shade) ---------- */
 const toRgb = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
@@ -618,18 +621,29 @@ new ResizeObserver(paintWheel).observe(wheel);
 
 /* ---------- controles ---------- */
 const P = AJUSTES.precios;
-const basePrice = () => isKit() ? P["kit" + TIERS[S.tier].name] : P[S.tier];
-function tierButtons() { $("tiers").innerHTML = Object.keys(TIERS).map(k => `<button type="button" class="tier" data-t="${k}" aria-pressed="${k === S.tier}"><b>${TIERS[k].name}</b><span>${fmt(isKit() ? P["kit" + TIERS[k].name] : P[k])}</span></button>`).join(""); }
+const priceOf = k => S.format === "kit" ? P["kit" + TIERS[k].name] : S.format === "ambos" ? P[k] + P.kitConDigital : P[k];
+function tierButtons() { $("tiers").innerHTML = Object.keys(TIERS).map(k => `<button type="button" class="tier" data-t="${k}" aria-pressed="${k === S.tier}"><b>${TIERS[k].name}</b><span>${S.owned ? "la que tengo" : fmt(priceOf(k))}</span></button>`).join(""); }
+$("ambosTxt").textContent = `Tu agenda digital y el kit para imprimir, +${fmt(P.kitConDigital)} por el kit.`;
 tierButtons();
 $("tiers").addEventListener("click", e => { const b = e.target.closest(".tier"); if (!b) return; S.tier = b.dataset.t; tierButtons(); catButtons(); redraw(); });
-$("owned").addEventListener("change", e => { S.owned = e.target.checked; update(); });
+$("owned").addEventListener("change", e => { S.owned = e.target.checked; ownedLabels(); fmtUI(); });
+function ownedLabels() {
+  // si ya tiene la digital, el kit cuesta lo mismo que sumarlo a la digital
+  const k = document.querySelector('.fmt[data-f="kit"] b'), a = document.querySelector('.fmt[data-f="ambos"]');
+  k.textContent = S.owned ? "Sumar el kit para imprimir" : "Kit para imprimir";
+  a.hidden = S.owned;
+  if (S.owned && S.format === "ambos") { S.format = "kit"; document.querySelectorAll(".fmt").forEach(x => x.setAttribute("aria-pressed", x.dataset.f === "kit")); }
+}
+function fmtUI() {
+  $("sizeBox").hidden = !hasKit(); $("catBox").hidden = isKit(); $("kitNote").hidden = !isKit();
+  $("pages").classList.toggle("solo", isKit());
+  $("kitColor").hidden = !hasKit();
+  tierButtons(); redraw();
+}
 $("fmts").addEventListener("click", e => {
   const b = e.target.closest(".fmt"); if (!b) return; S.format = b.dataset.f;
   document.querySelectorAll(".fmt").forEach(x => x.setAttribute("aria-pressed", x === b));
-  $("sizeBox").hidden = !isKit(); $("catBox").hidden = isKit(); $("kitNote").hidden = !isKit();
-  $("pages").classList.toggle("solo", isKit());
-  $("kitColor").hidden = !isKit();
-  tierButtons(); redraw();
+  fmtUI();
 });
 $("sizes").addEventListener("click", e => { const b = e.target.closest(".chip"); if (!b) return; S.size = b.dataset.z; document.querySelectorAll("#sizes .chip").forEach(x => x.setAttribute("aria-pressed", x === b)); update(); });
 $("presets").innerHTML = AJUSTES.colores.map(([n, h]) => `<button type="button" class="sw" data-hex="${h.toUpperCase()}"><i style="background:${h}"></i>${esc(n)}</button>`).join("");
@@ -667,7 +681,10 @@ const v = id => $(id).value.trim();
 function colorName() { const c = AJUSTES.colores.find(([, h]) => h.toUpperCase() === S.hex); return c ? c[0] : "personalizado"; }
 function items() {
   const L = [];
-  if (!S.owned) L.push([`${isKit() ? "Kit para imprimir" : "Agenda"} ${TIERS[S.tier].name}`, basePrice()]);
+  const t = TIERS[S.tier].name;
+  if (S.owned) { if (hasKit()) L.push([`Kit para imprimir ${t} (ya tienes la digital)`, P.kitConDigital]); }
+  else if (S.format === "kit") L.push([`Kit para imprimir ${t}`, P["kit" + t]]);
+  else { L.push([`Agenda digital ${t}`, P[S.tier]]); if (S.format === "ambos") L.push([`Kit para imprimir ${t} (con tu digital)`, P.kitConDigital]); }
   if (S.hex !== ORIG) L.push([`Color ${colorName()} ${S.hex}`, P.color]);
   if (S.sec) L.push(["Sección a medida", P.seccion]);
   if (S.sec && S.icon === -1) L.push(["Ícono dibujado", P.icono]);
@@ -689,8 +706,10 @@ function missing() {
 function message() {
   const L = items(), tot = L.reduce((a, b) => a + b[1], 0), t = TIERS[S.tier].name;
   const m = ["Hola Lin 💜 Quiero personalizar mi agenda.", ""];
-  const what = isKit() ? `Kit para imprimir ${t} (${S.size})` : `Agenda digital ${t}`;
-  m.push(S.owned ? `• Ya la tengo: ${what}` : `• ${what} (${fmt(basePrice())})`);
+  const kit = `kit para imprimir ${t} (${S.size})`;
+  if (S.owned) m.push(`• Ya tengo la agenda digital ${t}` + (hasKit() ? `, sumo el ${kit} (${fmt(P.kitConDigital)})` : ""));
+  else if (S.format === "kit") m.push(`• Solo el ${kit} (${fmt(P["kit" + t])})`);
+  else m.push(`• Agenda digital ${t} (${fmt(P[S.tier])})` + (S.format === "ambos" ? ` + ${kit} (${fmt(P.kitConDigital)})` : ""));
   m.push(S.hex === ORIG ? "• Color: lila original" : `• Color: ${colorName()} ${S.hex}`);
   m.push(`• Nombre en la agenda: ${v("nombre")}`);
   if (S.sec) {
