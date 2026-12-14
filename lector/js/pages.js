@@ -233,6 +233,42 @@ export async function deletePage(bytes, index) {
   return save(doc);
 }
 
+/** Portada nueva (JPG a hoja completa) al principio; replace: en lugar de la primera hoja. */
+export async function setCover(bytes, jpg, replace = false) {
+  const doc = await load(bytes);
+  const { width, height } = doc.getPageCount() ? doc.getPage(0).getSize() : { width: 595.28, height: 841.89 };
+  if (replace && doc.getPageCount() > 0) {
+    const gone = new Set(annotRefs(doc.getPage(0).node).map(r => r.toString()));
+    doc.removePage(0);
+    const fields = acroFields(doc);
+    for (let i = fields.size() - 1; i >= 0; i--) if (gone.has(fields.get(i).toString())) fields.remove(i);
+  }
+  const img = await doc.embedJpg(jpg);
+  doc.insertPage(0, [width, height]).drawImage(img, { x: 0, y: 0, width, height });
+  return save(doc);
+}
+
+/** Cuántas hojas tiene (devuelve los mismos bytes). */
+export async function pageCount(bytes) {
+  const doc = await load(bytes);
+  return { bytes, count: doc.getPageCount() };
+}
+
+/** Quita las hojas desde "from" (índice) hasta el final, con sus campos. */
+export async function removeFrom(bytes, from) {
+  const doc = await load(bytes);
+  const n = doc.getPageCount();
+  if (from < 1) throw new Error("El cuaderno tiene que tener al menos una hoja.");
+  const gone = new Set();
+  for (let i = n - 1; i >= from; i--) {
+    for (const r of annotRefs(doc.getPage(i).node)) gone.add(r.toString());
+    doc.removePage(i);
+  }
+  const fields = acroFields(doc);
+  for (let i = fields.size() - 1; i >= 0; i--) if (gone.has(fields.get(i).toString())) fields.remove(i);
+  return save(doc);
+}
+
 export async function rotatePage(bytes, index, delta = 90) {
   const doc = await load(bytes);
   const p = doc.getPage(index);

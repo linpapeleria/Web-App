@@ -336,3 +336,16 @@ svg:not(.pdfViewer *){width:22px;height:22px;fill:none;stroke:currentColor;strok
 .pdfViewer{min-height:100%;box-sizing:border-box;display:flex;flex-direction:column;justify-content:center}
 .pdfViewer>.page,.pdfViewer>.spread{flex:none}
 
+/* editor de portada */
+.cover-row{align-items:flex-start}
+.cover-left{display:flex;flex-direction:column;gap:8px;align-items:center;flex:0 0 96px}
+.cover-left .cover-preview{width:96px;flex:none;cursor:pointer;touch-action:manipulation}
+.cover-left .btn{font-size:.74rem;padding:6px 8px}
+.cover-sub{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:.82rem;color:var(--muted)}
+.cv[data-k="c:#ffffff"]{box-shadow:inset 0 0 0 1px var(--line)}
+.check-row{display:flex;align-items:center;gap:10px;font-size:.9rem;margin:4px 0}
+.check-row input{width:20px;height:20px;accent-color:var(--acc)}
+.field.dim,.check-row.dim{opacity:.45}
+/* revista: las dos hojas se tocan en el lomo, con una sola sombra para las dos */
+.pdfViewer .spread .page{box-shadow:none!important;vertical-align:top!important}
+.pdfViewer .spread{filter:drop-shadow(0 6px 16px rgba(47,42,54,.14))}
