@@ -1322,22 +1322,55 @@ async function turnPage(dir) {
   endCurl(st, true, true);
 }
 
-/* ---------- sonido de hoja: un soplido corto de papel hecho con ruido filtrado ---------- */
+/* ---------- sonido de hoja: se arma con ruido, como una hoja real que se da vuelta una sola vez ----------
+   1) el roce al levantarla (un soplido que sube y baja), 2) crujidos sueltos del papel en el medio
+   y 3) un golpecito suave y grave cuando la hoja cae del otro lado. */
 R.sound = true;
 store.getPref("sound", true).then(v => { R.sound = v !== false; });
 let audioCtx = null;
+function pageTurnBuffer(a) {
+  const sr = a.sampleRate, len = 0.62, n = Math.round(sr * len);
+  const buf = a.createBuffer(1, n, sr), d = buf.getChannelData(0);
+  let seed = (Math.random() * 1e6) | 0; const rnd = () => ((seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff) * 2 - 1;
+  // 1) roce: ruido suavizado (más grave) con una curva que sube rápido y se apaga despacio
+  let lp = 0;
+  for (let i = 0; i < n; i++) {
+    const t = i / sr;
+    const env = t < 0.09 ? Math.pow(t / 0.09, 1.6) : Math.exp(-(t - 0.09) * 5.2);
+    const k = 0.18 + 0.5 * Math.min(1, t / 0.3); // se vuelve más brillante mientras la hoja sube
+    lp += k * (rnd() - lp);
+    d[i] = lp * env * 0.55;
+  }
+  // 2) crujidos: chasquidos cortos y agudos, más seguidos en la mitad del giro
+  for (let c = 0; c < 26; c++) {
+    const at = 0.04 + Math.pow(Math.random(), 0.8) * 0.36, start = Math.round(at * sr);
+    const dur = Math.round(sr * (0.002 + Math.random() * 0.006)), amp = 0.12 + Math.random() * 0.22;
+    let prev = 0;
+    for (let j = 0; j < dur && start + j < n; j++) {
+      const v = rnd(), hp = v - prev; prev = v; // solo lo agudo
+      d[start + j] += hp * amp * Math.exp(-j / (dur / 3));
+    }
+  }
+  // 3) caída: golpecito grave y corto al final
+  const land = Math.round(0.47 * sr); let lp2 = 0;
+  for (let j = 0; j < Math.round(0.09 * sr) && land + j < n; j++) {
+    lp2 += 0.08 * (rnd() - lp2);
+    d[land + j] += lp2 * 2.6 * Math.exp(-j / (0.022 * sr));
+  }
+  // fundido final y sin picos
+  let peak = 0; for (let i = 0; i < n; i++) peak = Math.max(peak, Math.abs(d[i]));
+  for (let i = 0; i < n; i++) { const t = i / n; d[i] = d[i] / (peak || 1) * 0.9 * (t > 0.92 ? (1 - t) / 0.08 : 1); }
+  return buf;
+}
 function pageSound() {
   if (!R.sound) return;
   try {
     audioCtx ||= new (window.AudioContext || window.webkitAudioContext)();
     if (audioCtx.state === "suspended") audioCtx.resume();
-    const a = audioCtx, len = 0.32, buf = a.createBuffer(1, Math.round(a.sampleRate * len), a.sampleRate), d = buf.getChannelData(0);
-    for (let i = 0; i < d.length; i++) { const t = i / d.length; d[i] = (Math.random() * 2 - 1) * Math.pow(Math.sin(Math.PI * Math.min(1, t * 1.6)), 2) * (1 - t); }
-    const src = a.createBufferSource(); src.buffer = buf;
-    const bp = a.createBiquadFilter(); bp.type = "bandpass"; bp.Q.value = 0.8;
-    bp.frequency.setValueAtTime(1800, a.currentTime); bp.frequency.exponentialRampToValueAtTime(4200, a.currentTime + len);
-    const g = a.createGain(); g.gain.value = 0.22;
-    src.connect(bp).connect(g).connect(a.destination); src.start();
+    const a = audioCtx, src = a.createBufferSource(); src.buffer = pageTurnBuffer(a);
+    const hp = a.createBiquadFilter(); hp.type = "highpass"; hp.frequency.value = 140; // sin retumbe
+    const g = a.createGain(); g.gain.value = 0.32;
+    src.connect(hp).connect(g).connect(a.destination); src.start();
   } catch {}
 }
 async function toggleSound() {
