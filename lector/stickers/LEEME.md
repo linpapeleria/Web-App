@@ -9,4 +9,4 @@ Poné acá tus stickers (PNG con fondo transparente es lo mejor) y anotalos en `
 ]
 ```
 
-Aparecen en la app en Imagen → Stickers, antes de los que sube cada persona.
+Aparecen en la app en Insertar → Sticker, antes de los que sube cada persona. Los que vienen ahora son de prueba: podés borrarlos o reemplazarlos por los tuyos.

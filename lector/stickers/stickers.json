@@ -1,1 +1,42 @@
-[]
+[
+  {
+    "nombre": "Estrella",
+    "archivo": "estrella.png"
+  },
+  {
+    "nombre": "Corazón",
+    "archivo": "corazon.png"
+  },
+  {
+    "nombre": "¡Hecho!",
+    "archivo": "hecho.png"
+  },
+  {
+    "nombre": "Importante",
+    "archivo": "importante.png"
+  },
+  {
+    "nombre": "Nota adhesiva",
+    "archivo": "nota.png"
+  },
+  {
+    "nombre": "Cinta washi",
+    "archivo": "cinta.png"
+  },
+  {
+    "nombre": "Florcita",
+    "archivo": "flor.png"
+  },
+  {
+    "nombre": "Flecha",
+    "archivo": "flecha.png"
+  },
+  {
+    "nombre": "¡Bien!",
+    "archivo": "bien.png"
+  },
+  {
+    "nombre": "Ojo con esto",
+    "archivo": "ojo.png"
+  }
+]
