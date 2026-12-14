@@ -432,3 +432,4 @@ svg:not(.pdfViewer *){width:22px;height:22px;fill:none;stroke:currentColor;strok
 .pdf-item span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .pdf-item svg{width:18px;height:18px;color:var(--deep)}
 .pdf-item .x{border:0;background:none;color:var(--deep);font-size:.85rem;padding:4px}
+.paper.rutina{background-image:linear-gradient(#F3EEF5 0 9px,transparent 9px),repeating-linear-gradient(#fff 0 11px,#DCD4DE 11px 12px);background-size:100% 33%,100% 100%}

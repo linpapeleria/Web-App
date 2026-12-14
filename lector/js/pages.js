@@ -156,6 +156,30 @@ const TEMPLATES = {
     page.drawLine({ start: { x: m, y: m + 2 }, end: { x: w - m, y: m + 2 }, thickness: 0.5, color: LINE });
     field(doc, page, m, m + 2, w - 2 * m, 36, { multi: true, size: 11, name: "resumen" });
   },
+  async rutina(page, doc, w, h, m) {
+    const F = await labelFont(doc);
+    await heading(page, doc, "Mi rutina", m, h - 70);
+    page.drawText("Día", { x: w - m - 160, y: h - 66, size: 11, font: F.reg, color: PLUM_C });
+    page.drawLine({ start: { x: w - m - 136, y: h - 68 }, end: { x: w - m, y: h - 68 }, thickness: 0.6, color: LINE });
+    field(doc, page, w - m - 134, h - 70, 134, 18, { name: "dia" });
+    const parts = ["Mañana", "Tarde", "Noche"], rows = 6, rh = 24, head = 24, gap = 14;
+    let y = h - 96;
+    for (const name of parts) {
+      page.drawRectangle({ x: m, y: y - head, width: w - 2 * m, height: head, color: SOFT });
+      page.drawText(name, { x: m + 10, y: y - 16, size: 12, font: F.bold, color: PLUM_C });
+      y -= head;
+      for (let r = 0; r < rows; r++) {
+        y -= rh;
+        check(doc, page, m + 4, y + 5, 14);
+        page.drawLine({ start: { x: m + 28, y: y + 2 }, end: { x: w - m, y: y + 2 }, thickness: 0.5, color: LINE });
+        field(doc, page, m + 30, y + 4, w - 2 * m - 32, rh - 8, { size: 12, name: "rutina" });
+      }
+      y -= gap;
+    }
+    page.drawText("Notas", { x: m, y: y - 14, size: 11, font: F.bold, color: PLUM_C });
+    for (let ly = y - 34; ly > m; ly -= 18) page.drawLine({ start: { x: m, y: ly }, end: { x: w - m, y: ly }, thickness: 0.5, color: LINE });
+    field(doc, page, m, m + 2, w - 2 * m, y - 24 - m, { multi: true, size: 11, name: "notas" });
+  },
   async pendientes(page, doc, w, h, m) {
     const F = await labelFont(doc);
     await heading(page, doc, "Pendientes", m, h - 70);
