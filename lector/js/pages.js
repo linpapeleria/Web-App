@@ -1,6 +1,6 @@
 // Operaciones de páginas con pdf-lib: hojas nuevas, insertar otro PDF, duplicar, borrar, girar.
 import {
-  PDFDocument, PDFName, PDFArray, PDFDict, PDFRef, PDFString, PDFPage, PDFRawStream, decodePDFRawStream, degrees, rgb
+  PDFDocument, PDFName, PDFArray, PDFDict, PDFRef, PDFString, PDFPage, PDFRawStream, decodePDFRawStream, degrees, rgb, StandardFonts
 } from "../vendor/pdf-lib.esm.min.js";
 
 const LINE = rgb(0.86, 0.83, 0.87);
@@ -22,10 +22,11 @@ async function save(doc) {
 export const TYPE_GAP = 18, TYPE_FONT = TYPE_GAP / 1.35;
 const TYPING = { tipeable: "rayada", "tipeable-punteada": "punteada", "tipeable-cuadriculada": "cuadriculada" };
 
-export function drawPaper(page, style, doc = null) {
+export async function drawPaper(page, style, doc = null) {
   const { width: w, height: h } = page.getSize();
   const m = 36;
   if (TYPING[style]) { typingPage(page, TYPING[style], doc, w, h, m); return; }
+  if (TEMPLATES[style]) { if (doc) await TEMPLATES[style](page, doc, w, h, m); return; }
   if (style === "rayada") {
     for (let y = h - 72; y > m; y -= 24) page.drawLine({ start: { x: m, y }, end: { x: w - m, y }, thickness: 0.6, color: LINE });
   } else if (style === "cuadriculada") {
@@ -70,6 +71,103 @@ function typingPage(page, kind, doc, w, h, m) {
   f.setFontSize(TYPE_FONT);
 }
 
+/* ---------- plantillas para tipear: semanal, mensual, hábitos y pendientes ---------- */
+const PLUM_C = rgb(0.42, 0.30, 0.52), INK = rgb(0.18, 0.16, 0.21), SOFT = rgb(0.96, 0.94, 0.97);
+const fontCache = new WeakMap();
+async function labelFont(doc) {
+  if (!fontCache.has(doc)) fontCache.set(doc, { reg: await doc.embedFont(StandardFonts.Helvetica), bold: await doc.embedFont(StandardFonts.HelveticaBold) });
+  return fontCache.get(doc);
+}
+function field(doc, page, x, y, w, h, { multi = false, size = 11, name = "campo" } = {}) {
+  const f = doc.getForm().createTextField(`${name}_${tag()}`);
+  if (multi) f.enableMultiline();
+  f.addToPage(page, { x, y, width: w, height: h, borderWidth: 0, backgroundColor: undefined, borderColor: undefined, textColor: INK });
+  f.setFontSize(size);
+  return f;
+}
+function check(doc, page, x, y, s) {
+  const c = doc.getForm().createCheckBox(`tilde_${tag()}`);
+  c.addToPage(page, { x, y, width: s, height: s, borderWidth: 1, borderColor: PLUM_C, backgroundColor: rgb(1, 1, 1), textColor: PLUM_C });
+  return c;
+}
+async function heading(page, doc, text, x, y, size = 22) {
+  const F = await labelFont(doc);
+  page.drawText(text, { x, y, size, font: F.bold, color: PLUM_C });
+}
+const box = (page, x, y, w, h, fill = false) => page.drawRectangle({ x, y, width: w, height: h, borderWidth: 0.8, borderColor: LINE, color: fill ? SOFT : undefined });
+const TEMPLATES = {
+  async semanal(page, doc, w, h, m) {
+    const F = await labelFont(doc);
+    await heading(page, doc, "Mi semana", m, h - 70);
+    page.drawText("Del", { x: w - m - 190, y: h - 66, size: 11, font: F.reg, color: PLUM_C });
+    page.drawLine({ start: { x: w - m - 168, y: h - 68 }, end: { x: w - m, y: h - 68 }, thickness: 0.6, color: LINE });
+    field(doc, page, w - m - 166, h - 70, 166, 18, { name: "semana" });
+    const days = ["Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado", "Domingo", "Notas"];
+    const top = h - 92, gap = 10, cw = (w - 2 * m - gap) / 2, ch = (top - m - 3 * gap) / 4;
+    days.forEach((d, i) => {
+      const x = m + (i % 2) * (cw + gap), y = top - (Math.floor(i / 2) + 1) * ch - Math.floor(i / 2) * gap;
+      box(page, x, y, cw, ch);
+      page.drawRectangle({ x, y: y + ch - 22, width: cw, height: 22, color: SOFT });
+      page.drawText(d, { x: x + 10, y: y + ch - 16, size: 11, font: F.bold, color: PLUM_C });
+      for (let ly = y + ch - 22 - 18; ly > y + 6; ly -= 18) page.drawLine({ start: { x: x + 8, y: ly }, end: { x: x + cw - 8, y: ly }, thickness: 0.4, color: LINE });
+      field(doc, page, x + 6, y + 4, cw - 12, ch - 30, { multi: true, size: 10, name: "dia" });
+    });
+  },
+  async mensual(page, doc, w, h, m) {
+    const F = await labelFont(doc);
+    await heading(page, doc, "Mes:", m, h - 70);
+    page.drawLine({ start: { x: m + 62, y: h - 72 }, end: { x: m + 300, y: h - 72 }, thickness: 0.6, color: LINE });
+    field(doc, page, m + 64, h - 74, 236, 24, { size: 16, name: "mes" });
+    const names = ["Lun", "Mar", "Mié", "Jue", "Vie", "Sáb", "Dom"];
+    const top = h - 96, cw = (w - 2 * m) / 7, head = 20, ch = (top - head - m - 110) / 6;
+    names.forEach((n, i) => {
+      page.drawRectangle({ x: m + i * cw, y: top - head, width: cw, height: head, color: SOFT });
+      page.drawText(n, { x: m + i * cw + cw / 2 - F.bold.widthOfTextAtSize(n, 10) / 2, y: top - 14, size: 10, font: F.bold, color: PLUM_C });
+    });
+    for (let r = 0; r < 6; r++) for (let c = 0; c < 7; c++) {
+      const x = m + c * cw, y = top - head - (r + 1) * ch;
+      box(page, x, y, cw, ch);
+      field(doc, page, x + 2, y + 2, cw - 4, ch - 4, { multi: true, size: 8, name: "celda" });
+    }
+    const ny = m + 96;
+    page.drawText("Objetivos y notas del mes", { x: m, y: ny, size: 11, font: F.bold, color: PLUM_C });
+    for (let ly = ny - 20; ly > m; ly -= 18) page.drawLine({ start: { x: m, y: ly }, end: { x: w - m, y: ly }, thickness: 0.5, color: LINE });
+    field(doc, page, m, m + 2, w - 2 * m, ny - m - 14, { multi: true, size: 11, name: "notas" });
+  },
+  async habitos(page, doc, w, h, m) {
+    const F = await labelFont(doc);
+    await heading(page, doc, "Hábitos de la semana", m, h - 70);
+    const days = ["L", "M", "M", "J", "V", "S", "D"];
+    const top = h - 100, rows = 16, rh = (top - m - 60) / (rows + 1), col = 30, nameW = w - 2 * m - days.length * col;
+    page.drawRectangle({ x: m, y: top - rh, width: w - 2 * m, height: rh, color: SOFT });
+    page.drawText("Hábito", { x: m + 8, y: top - rh + rh / 2 - 4, size: 11, font: F.bold, color: PLUM_C });
+    days.forEach((d, i) => page.drawText(d, { x: m + nameW + i * col + col / 2 - 3.5, y: top - rh + rh / 2 - 4, size: 11, font: F.bold, color: PLUM_C }));
+    for (let r = 1; r <= rows; r++) {
+      const y = top - (r + 1) * rh;
+      page.drawLine({ start: { x: m, y }, end: { x: w - m, y }, thickness: 0.5, color: LINE });
+      field(doc, page, m + 4, y + 3, nameW - 10, rh - 6, { size: 11, name: "habito" });
+      days.forEach((_, i) => check(doc, page, m + nameW + i * col + (col - 14) / 2, y + (rh - 14) / 2, 14));
+    }
+    page.drawText("Cómo me fue", { x: m, y: m + 44, size: 11, font: F.bold, color: PLUM_C });
+    page.drawLine({ start: { x: m, y: m + 20 }, end: { x: w - m, y: m + 20 }, thickness: 0.5, color: LINE });
+    page.drawLine({ start: { x: m, y: m + 2 }, end: { x: w - m, y: m + 2 }, thickness: 0.5, color: LINE });
+    field(doc, page, m, m + 2, w - 2 * m, 36, { multi: true, size: 11, name: "resumen" });
+  },
+  async pendientes(page, doc, w, h, m) {
+    const F = await labelFont(doc);
+    await heading(page, doc, "Pendientes", m, h - 70);
+    page.drawText("Fecha", { x: w - m - 170, y: h - 66, size: 11, font: F.reg, color: PLUM_C });
+    page.drawLine({ start: { x: w - m - 136, y: h - 68 }, end: { x: w - m, y: h - 68 }, thickness: 0.6, color: LINE });
+    field(doc, page, w - m - 134, h - 70, 134, 18, { name: "fecha" });
+    const top = h - 96, rh = 28;
+    for (let y = top - rh; y > m; y -= rh) {
+      check(doc, page, m + 2, y + 7, 14);
+      page.drawLine({ start: { x: m + 26, y: y + 4 }, end: { x: w - m, y: y + 4 }, thickness: 0.5, color: LINE });
+      field(doc, page, m + 28, y + 6, w - 2 * m - 30, rh - 10, { size: 12, name: "pendiente" });
+    }
+  },
+};
+
 /** Cuaderno nuevo con N hojas del estilo elegido. */
 export async function newNotebook(style, count, cover = null, name = "Cuaderno", size = [595.28, 841.89]) {
   const doc = await PDFDocument.create();
@@ -79,7 +177,7 @@ export async function newNotebook(style, count, cover = null, name = "Cuaderno",
     const img = await doc.embedJpg(cover);
     doc.addPage(size).drawImage(img, { x: 0, y: 0, width: size[0], height: size[1] });
   }
-  for (let i = 0; i < count; i++) drawPaper(doc.addPage(size), style, doc);
+  for (let i = 0; i < count; i++) await drawPaper(doc.addPage(size), style, doc);
   return save(doc);
 }
 
@@ -157,7 +255,7 @@ export async function insertBlank(bytes, index, style, count = 1) {
   const { width, height } = ref.getSize();
   const rot = ref.getRotation().angle % 180 !== 0;
   const n = Math.max(1, Math.min(200, count | 0 || 1));
-  for (let i = 0; i < n; i++) drawPaper(doc.insertPage(index + 1 + i, rot ? [height, width] : [width, height]), style, doc);
+  for (let i = 0; i < n; i++) await drawPaper(doc.insertPage(index + 1 + i, rot ? [height, width] : [width, height]), style, doc);
   return { bytes: await save(doc), count: n };
 }
 
@@ -281,6 +379,31 @@ export async function movePage(bytes, from, to) {
   const page = doc.getPage(from);
   doc.removePage(from);
   doc.insertPage(Math.max(0, Math.min(to, doc.getPageCount())), page);
+  return save(doc);
+}
+
+/** Pone las hojas en un orden nuevo (order: índices viejos en el orden que quedan). */
+export async function reorderPages(bytes, order) {
+  const doc = await load(bytes);
+  const pages = doc.getPages();
+  if (order.length !== pages.length || new Set(order).size !== pages.length) throw new Error("El orden no coincide con las hojas.");
+  for (let i = pages.length - 1; i >= 0; i--) doc.removePage(i);
+  for (const i of order) doc.addPage(pages[i]);
+  return save(doc);
+}
+
+/** Deja solo las hojas desde "from" hasta "to" (índices), para un cuaderno nuevo. */
+export async function extractPages(bytes, from, to) {
+  const doc = await load(bytes);
+  const n = doc.getPageCount();
+  const gone = new Set();
+  for (let i = n - 1; i >= 0; i--) {
+    if (i >= from && i <= to) continue;
+    for (const r of annotRefs(doc.getPage(i).node)) gone.add(r.toString());
+    doc.removePage(i);
+  }
+  const fields = acroFields(doc);
+  for (let i = fields.size() - 1; i >= 0; i--) if (gone.has(fields.get(i).toString())) fields.remove(i);
   return save(doc);
 }
 

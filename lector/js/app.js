@@ -177,14 +177,21 @@ async function moveToShelf(d) {
     menuItem("i-plus", "Nueva estantería…", async () => { const sh = await newShelf(); if (sh) put(sh.id); }),
   ]);
 }
+const fold = t => (t || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
 async function renderLibrary() {
-  const docs = await store.listDocs(), shelves = await getShelves();
+  const all = await store.listDocs(), shelves = await getShelves();
+  const q = fold($("#libSearch")?.value.trim());
+  $("#libSearchWrap").hidden = all.length < 2;
+  const docs = q ? all.filter(d => fold(d.name).includes(q)) : all;
+  $("#noResults").hidden = !q || docs.length > 0;
+  if (q) $("#noResults").textContent = `No encontré cuadernos con "${$("#libSearch").value.trim()}".`;
   const shelf = $("#shelf"), wrap = $("#shelves");
   shelf.replaceChildren(); wrap.replaceChildren();
-  $("#emptyShelf").hidden = docs.length > 0 || shelves.length > 0;
+  $("#emptyShelf").hidden = all.length > 0 || shelves.length > 0;
   const ids = new Set(shelves.map(s => s.id));
   for (const sh of shelves) {
     const mine = docs.filter(d => d.shelf === sh.id);
+    if (q && !mine.length) continue;
     wrap.append(el("section", { class: "shelf-sec", "aria-label": sh.name },
       el("div", { class: "shelf-head" },
         el("h2", { text: sh.name }),
@@ -290,6 +297,7 @@ async function createDoc(name, bytes) {
 $("#importBtn").onclick = () => $("#importInput").click();
 $("#importInput").onchange = e => { const fs = [...e.target.files]; e.target.value = ""; if (fs.length) importFiles(fs); };
 $("#newNbBtn").onclick = () => newNotebookSheet();
+{ let t = 0; $("#libSearch").addEventListener("input", () => { clearTimeout(t); t = setTimeout(renderLibrary, 150); }); }
 
 /* ---------- cuaderno nuevo: nombre, portada y hojas ---------- */
 const COVER_COLORS = [
@@ -305,9 +313,10 @@ function inkFor(hex) {
 const COVER_STYLES = ["Liso", "Rayas", "Lunares", "Estrellas", "Marco"];
 const PAPER_NAME = { lisa: "liso", rayada: "rayado", punteada: "punteado", cuadriculada: "cuadriculado",
   tipeable: "para tipear", "tipeable-punteada": "punteado para tipear", "tipeable-cuadriculada": "cuadriculado para tipear" };
-const PAPERS = ["lisa", "rayada", "punteada", "cuadriculada", "tipeable", "tipeable-punteada", "tipeable-cuadriculada"];
+const PAPERS = ["lisa", "rayada", "punteada", "cuadriculada", "tipeable", "tipeable-punteada", "tipeable-cuadriculada", "semanal", "mensual", "habitos", "pendientes"];
 const PAPER_LABEL = { lisa: "Lisa", rayada: "Rayada", punteada: "Punteada", cuadriculada: "Cuadrícula",
-  tipeable: "Rayas para tipear", "tipeable-punteada": "Puntos para tipear", "tipeable-cuadriculada": "Cuadros para tipear" };
+  tipeable: "Rayas para tipear", "tipeable-punteada": "Puntos para tipear", "tipeable-cuadriculada": "Cuadros para tipear",
+  semanal: "Semanal", mensual: "Mensual", habitos: "Hábitos", pendientes: "Pendientes" };
 // Diseños propios de Lin: imágenes en la carpeta portadas/ listadas en portadas/portadas.json
 let linCovers = null;
 async function loadLinCovers() {
@@ -2072,7 +2081,11 @@ $("#moreBtn").onclick = () => {
       menuItem("i-addpage", "Agregar hojas", () => addPagesSheet(), { sub: "Lisas, rayadas, para tipear, punteadas, cuadriculadas, de otro PDF o una imagen" }),
       menuItem("i-palette", "Portada y hojas", () => coverAndPagesSheet(), { sub: "Cambiar la portada y cuántas hojas tiene" }),
       menuItem("i-image", "Imagen, sticker, forma o texto", () => addMenu()),
-      menuItem("i-pen", "Seleccionar varias cosas", () => startMultiSelect(), { sub: "Para moverlas juntas, copiarlas, pegarlas o borrarlas" })),
+      menuItem("i-pen", "Seleccionar varias cosas", () => startMultiSelect(), { sub: "Para moverlas juntas, copiarlas, pegarlas o borrarlas" }),
+      menuItem("i-book", "Unir con otro cuaderno", () => joinSheet(), { sub: "Sus hojas se suman al final de este" })),
+    group("Hojas",
+      menuItem("i-side", "Ordenar hojas", () => sortSheet(), { sub: "Mantén apretada una hoja y arrástrala a su lugar" }),
+      menuItem("i-file", "Separar en un cuaderno nuevo", () => splitSheet(), { sub: "Copia las hojas que elijas a un cuaderno aparte" })),
     group(`Página ${n}`,
       menuItem("i-file", "Duplicar en blanco", () => runPageOp("duplicateBlank", [], n + 1, "Copia en blanco lista"), { sub: "Una copia vacía para seguir escribiendo" }),
       menuItem("i-redo", "Girar", () => runPageOp("rotatePage", [90], n, "Página girada")),
@@ -2080,6 +2093,7 @@ $("#moreBtn").onclick = () => {
         const to = parseInt(await ask("Mover página", { label: `Nueva posición (1 a ${R.viewer.pagesCount})`, type: "number", value: n, ok: "Mover" }));
         if (to >= 1 && to <= R.viewer.pagesCount && to !== n) runPageOp("movePage", [to - 1], to, "Página movida");
       }),
+      menuItem("i-image", "Guardar como imagen", () => pageAsImage(n), { sub: "Para compartirla en redes o por WhatsApp" }),
       menuItem("i-trash", "Borrar esta página", async () => {
         if (await confirmBox("¿Borrar la página " + n + "?", "Se quita del cuaderno con lo que tenga escrito.", "Borrar", true)) runPageOp("deletePage", [], Math.max(1, n - 1), "Página borrada");
       }, { danger: true })),
@@ -2149,6 +2163,7 @@ async function runPageOp(op, extra, gotoPage, okMsg, at = null) {
       : op === "insertBlank" ? [bytes, index, extra[0], extra[1] || 1]
       : op === "rotatePage" ? [bytes, index, extra[0]]
       : op === "movePage" ? [bytes, index, extra[0]]
+      : op === "reorderPages" ? [bytes, extra[0]]
       : [bytes, index];
     const res = await pageOp(op, ...args);
     await store.putFile(R.meta.id, res.bytes);
@@ -2176,6 +2191,140 @@ $("#imagePageInput").onchange = async e => {
     runPageOp("insertPdf", [bytes], at + 2, "Imagen agregada como hoja", at);
   } catch (err) { busy(false); toast("No pude usar esa imagen: " + err.message, 4000); }
 };
+
+/* ---------- unir, separar, ordenar y hoja como imagen ---------- */
+async function joinSheet() {
+  const docs = (await store.listDocs()).filter(d => d.id !== R.meta.id);
+  if (!docs.length) { toast("No tienes otros cuadernos para unir"); return; }
+  openSheet("Unir con otro cuaderno", [
+    el("p", { class: "muted", text: `Elige cuál. Sus hojas se copian al final de "${R.meta.name}" y el otro cuaderno queda igual.` }),
+    ...docs.map(d => menuItem("i-book", d.name, async () => {
+      const other = new Uint8Array(await (await store.getFile(d.id)).arrayBuffer());
+      const total = R.viewer.pagesCount;
+      runPageOp("insertPdf", [other], total + 1, res => `Se sumaron ${res.count} hoja${res.count === 1 ? "" : "s"} de "${d.name}"`, total - 1);
+    }, { sub: `${d.pages || "?"} páginas` })),
+  ]);
+}
+function splitSheet() {
+  if (!R.viewer) return;
+  const n = R.viewer.currentPageNumber, total = R.viewer.pagesCount;
+  const from = el("input", { type: "number", value: n, min: 1, max: total, inputmode: "numeric" });
+  const to = el("input", { type: "number", value: total, min: 1, max: total, inputmode: "numeric" });
+  const name = el("input", { type: "text", value: R.meta.name + " (parte)" });
+  openSheet("Separar en un cuaderno nuevo", [
+    el("p", { class: "muted", text: "Las hojas que elijas se copian a un cuaderno nuevo, con lo que tengan escrito. Este cuaderno queda igual." }),
+    el("div", { class: "row" }, el("label", { class: "field", style: "flex:1" }, "Desde la hoja", from), el("label", { class: "field", style: "flex:1" }, "Hasta la hoja", to)),
+    el("label", { class: "field" }, "Nombre del cuaderno nuevo", name),
+    el("div", { class: "row end" }, el("button", { class: "btn small", onclick: async () => {
+      const a = Math.max(1, Math.min(total, parseInt(from.value) || 1)), b = Math.max(a, Math.min(total, parseInt(to.value) || a));
+      const nm = name.value.trim() || R.meta.name + " (parte)";
+      closeSheet(); busy(true, "Separando las hojas…");
+      try {
+        R.dirty = true;
+        const res = await pageOp("extractPages", await currentBytes(), a - 1, b - 1);
+        const meta = await createDoc(nm, res.bytes);
+        if (R.meta.shelf) { meta.shelf = R.meta.shelf; await store.putDoc(meta); }
+        busy(false); toast(`Listo: "${nm}" ya está en tu biblioteca con ${b - a + 1} hoja${b === a ? "" : "s"}`, 4000);
+      } catch (e) { busy(false); toast("No se pudo separar: " + e.message, 4000); }
+    } }, "Separar")),
+  ]);
+}
+async function pageAsImage(n) {
+  busy(true, "Preparando la imagen…");
+  let task;
+  try {
+    R.dirty = true;
+    const bytes = await currentBytes();
+    task = pdfjsLib.getDocument({ ...DOC_OPTS, data: bytes });
+    const pd = await task.promise, p = await pd.getPage(n);
+    const vp1 = p.getViewport({ scale: 1 }), vp = p.getViewport({ scale: Math.min(3, 1440 / vp1.width) });
+    const c = document.createElement("canvas"); c.width = Math.round(vp.width); c.height = Math.round(vp.height);
+    const ctx = c.getContext("2d"); ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, c.width, c.height);
+    await p.render({ canvasContext: ctx, canvas: c, viewport: vp, annotationMode: AnnotationMode.ENABLE_STORAGE, intent: "print" }).promise;
+    const blob = await new Promise(r => c.toBlob(r, "image/png"));
+    const fname = safeName(R.meta.name).replace(/\.pdf$/i, "") + `-hoja-${n}.png`;
+    const file = new File([blob], fname, { type: "image/png" });
+    busy(false);
+    if (navigator.canShare?.({ files: [file] })) {
+      openSheet("Hoja " + n + " como imagen", [
+        el("img", { src: URL.createObjectURL(blob), alt: "Vista de la hoja", class: "page-img-prev" }),
+        el("div", { class: "row end" },
+          el("button", { class: "btn ghost small", onclick: () => { closeSheet(); downloadBlob(file, fname); } }, "Descargar"),
+          el("button", { class: "btn small", onclick: () => { closeSheet(); navigator.share({ files: [file], title: R.meta.name }).catch(() => {}); } }, "Compartir")),
+      ]);
+    } else { downloadBlob(file, fname); toast("Imagen descargada"); }
+  } catch (e) { busy(false); toast("No se pudo: " + e.message, 4000); }
+  finally { task?.destroy(); }
+}
+/* ordenar hojas: grilla de miniaturas; se arrastra con el mouse o manteniendo apretado con el dedo */
+async function sortSheet() {
+  if (!R.viewer) return;
+  const total = R.viewer.pagesCount, pdf = R.pdf;
+  const grid = el("div", { class: "sort-grid" });
+  for (let i = 1; i <= total; i++) grid.append(el("div", { class: "sort-card", "data-old": String(i - 1) }, el("div", { class: "ph" }), el("span", { text: String(i) })));
+  const renumber = () => [...grid.children].forEach((c, i) => { c.querySelector("span").textContent = String(i + 1); });
+  let drag = null, timer = 0;
+  const cardAt = (x, y) => document.elementFromPoint(x, y)?.closest?.(".sort-card");
+  const start = (card, x, y) => {
+    const r = card.getBoundingClientRect();
+    drag = { card, dx: x - r.left, dy: y - r.top, ghost: card.cloneNode(true) };
+    Object.assign(drag.ghost.style, { position: "fixed", left: r.left + "px", top: r.top + "px", width: r.width + "px", pointerEvents: "none", zIndex: 99 });
+    drag.ghost.classList.add("sort-ghost"); document.body.append(drag.ghost);
+    card.classList.add("sort-hole");
+    navigator.vibrate?.(15);
+  };
+  const move = (x, y) => {
+    if (!drag) return;
+    Object.assign(drag.ghost.style, { left: x - drag.dx + "px", top: y - drag.dy + "px" });
+    const over = cardAt(x, y);
+    if (over && over !== drag.card && grid.contains(over)) {
+      const r = over.getBoundingClientRect();
+      if (x < r.left + r.width / 2) over.before(drag.card); else over.after(drag.card);
+      renumber();
+    }
+    const box = $("#sheetBody"), br = box.getBoundingClientRect();
+    if (y < br.top + 50) box.scrollTop -= 12; else if (y > br.bottom - 50) box.scrollTop += 12;
+  };
+  const end = () => { clearTimeout(timer); if (!drag) return; drag.ghost.remove(); drag.card.classList.remove("sort-hole"); drag = null; };
+  grid.addEventListener("pointerdown", e => {
+    const card = e.target.closest(".sort-card"); if (!card) return;
+    if (e.pointerType === "mouse") { e.preventDefault(); start(card, e.clientX, e.clientY);
+      const mm = ev => move(ev.clientX, ev.clientY), up = () => { end(); removeEventListener("pointermove", mm); removeEventListener("pointerup", up); };
+      addEventListener("pointermove", mm); addEventListener("pointerup", up); }
+  });
+  let t0 = null;
+  grid.addEventListener("touchstart", e => {
+    const card = e.target.closest(".sort-card"); if (!card || e.touches.length > 1) return;
+    const t = e.touches[0]; t0 = { x: t.clientX, y: t.clientY };
+    timer = setTimeout(() => start(card, t0.x, t0.y), 280);
+  }, { passive: true });
+  grid.addEventListener("touchmove", e => {
+    const t = e.touches[0];
+    if (drag) { e.preventDefault(); move(t.clientX, t.clientY); }
+    else if (t0 && Math.hypot(t.clientX - t0.x, t.clientY - t0.y) > 8) clearTimeout(timer);
+  }, { passive: false });
+  grid.addEventListener("touchend", end); grid.addEventListener("touchcancel", end);
+  grid.addEventListener("contextmenu", e => e.preventDefault());
+  openSheet("Ordenar hojas", [
+    el("p", { class: "muted", text: "Mantén apretada una hoja y arrástrala a donde quieras. En la compu, arrástrala con el mouse." }),
+    grid,
+    el("div", { class: "row end sort-actions" },
+      el("button", { class: "btn ghost small", onclick: () => closeSheet() }, "Cancelar"),
+      el("button", { class: "btn small", onclick: async () => {
+        const order = [...grid.children].map(c => +c.dataset.old);
+        closeSheet();
+        if (order.every((v, i) => v === i)) return;
+        const cur = R.viewer.currentPageNumber - 1;
+        if (R.meta.bookmarks?.length) { for (const b of R.meta.bookmarks) b.page = order.indexOf(b.page - 1) + 1; await store.putDoc(R.meta); }
+        runPageOp("reorderPages", [order], order.indexOf(cur) + 1, "Hojas ordenadas");
+      } }, "Guardar orden")),
+  ]);
+  // miniaturas de a poco
+  for (const card of grid.children) {
+    if (pdf !== R.pdf || !card.isConnected) break;
+    try { const pg = await pdf.getPage(+card.dataset.old + 1); card.querySelector(".ph").replaceChildren(el("img", { src: await renderThumb(pg, 110), alt: "" })); } catch {}
+  }
+}
 
 async function exportPdf(how) {
   busy(true, "Preparando tu PDF…");
@@ -2222,7 +2371,7 @@ async function doPrint(a, b) {
       const vp = p.getViewport({ scale: 150 / 72 });
       const c = document.createElement("canvas"); c.width = vp.width; c.height = vp.height;
       const ctx = c.getContext("2d"); ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, c.width, c.height);
-      await p.render({ canvasContext: ctx, canvas: c, viewport: vp, annotationMode: AnnotationMode.ENABLE_FORMS, intent: "print" }).promise;
+      await p.render({ canvasContext: ctx, canvas: c, viewport: vp, annotationMode: AnnotationMode.ENABLE_STORAGE, intent: "print" }).promise;
       const blob = await new Promise(r => c.toBlob(r, "image/jpeg", 0.92));
       area.append(el("img", { src: URL.createObjectURL(blob), alt: "" }));
     }
