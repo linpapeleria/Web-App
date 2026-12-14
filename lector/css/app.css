@@ -401,3 +401,17 @@ svg:not(.pdfViewer *){width:22px;height:22px;fill:none;stroke:currentColor;strok
 /* candado */
 .nb-lock{position:absolute;inset:0;display:grid;place-items:center;background:var(--deep);color:#fff}
 .nb-lock svg{width:34px;height:34px;fill:none;stroke:currentColor;stroke-width:1.8}
+
+/* seleccionar y stickers en la barra de arriba */
+#selectBtn[aria-pressed="true"]{background:var(--soft);color:var(--deep)}
+#reader.lectura #selectBtn,#reader.lectura #stickerBtn{display:none}
+@media (max-width:440px){
+  .rd-top .icon-btn{width:31px}
+  .pager{padding:6px 7px;font-size:.82rem}
+}
+@media (max-width:380px){
+  .rd-top{gap:0}
+  .rd-top .icon-btn{width:29px}
+  .rd-top .icon-btn svg{width:20px;height:20px}
+  .pager{padding:5px 6px;font-size:.78rem}
+}

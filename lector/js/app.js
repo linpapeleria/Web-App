@@ -1707,6 +1707,8 @@ async function fillSlot(pageIndex, slot, g, btn) {
   toast(replaced ? "Foto cambiada" : "Foto lista. Para cambiarla, tócala de nuevo.", 3200);
 }
 /* ---------- agregar: foto, stickers, formas y texto con tipografía ---------- */
+$("#selectBtn").onclick = () => { if (!R.viewer) return; MS.on ? stopMultiSelect() : startMultiSelect(); };
+$("#stickerBtn").onclick = () => { if (R.viewer) { if (MS.on) stopMultiSelect(); stickersSheet(DECO_CTX); } };
 const DECO_CTX = { openSheet, closeSheet, el, toast, colorWheel, store, icon: n => icon(n),
   addImage: f => f && addStamp(f, "Muévelo o agrándalo. Toca Tipear para terminar. Después: mantenlo apretado para moverlo.") };
 function addMenu() {
@@ -1804,6 +1806,7 @@ async function startMultiSelect() {
   await setTool("type");
   await setMode(ED.STAMP); // en modo edición PDF.js trae como editables todos los agregados de la hoja
   MS.on = true; MS.items = [];
+  $("#selectBtn").setAttribute("aria-pressed", "true");
   const cr = container.getBoundingClientRect();
   MS.overlay = el("div", { class: "msel-overlay", style: `left:${cr.left}px;top:${cr.top}px;width:${cr.width}px;height:${cr.height}px` });
   MS.pill = el("div", { class: "zoom-pill msel-pill", role: "group", "aria-label": "Selección" },
@@ -1914,6 +1917,7 @@ function msDelete() {
 }
 async function stopMultiSelect() {
   if (!MS.on) return;
+  $("#selectBtn").setAttribute("aria-pressed", "false");
   MS.on = false; MS.items = []; msMark();
   MS.overlay?.remove(); MS.pill?.remove(); MS.overlay = MS.pill = null;
   R.ui?.unselectAll?.();
