@@ -326,13 +326,17 @@ function inkFor(hex) {
 }
 const COVER_STYLES = ["Liso", "Rayas", "Lunares", "Estrellas", "Marco"];
 const DECO_KINDS = COVER_STYLES.filter(d => d !== "Liso");
+const TEMPLATE_KEYS = ["semanal", "mensual", "habitos", "pendientes", "rutina", "alastair"];
 const PAPER_NAME = { lisa: "liso", rayada: "rayado", punteada: "punteado", cuadriculada: "cuadriculado",
   tipeable: "para tipear", "tipeable-punteada": "punteado para tipear", "tipeable-cuadriculada": "cuadriculado para tipear",
-  semanal: "semanal", mensual: "mensual", habitos: "de hábitos", pendientes: "de pendientes", rutina: "de rutina" };
-const PAPERS = ["lisa", "rayada", "punteada", "cuadriculada", "tipeable", "tipeable-punteada", "tipeable-cuadriculada", "semanal", "mensual", "habitos", "pendientes", "rutina"];
+  semanal: "semanal", mensual: "mensual", habitos: "de hábitos", pendientes: "de pendientes", rutina: "de rutina", alastair: "Alastair", ninguna: "con mis PDF" };
+for (const k of TEMPLATE_KEYS) PAPER_NAME[k + "-lapiz"] = PAPER_NAME[k];
+const PAPERS = ["lisa", "rayada", "punteada", "cuadriculada", "tipeable", "tipeable-punteada", "tipeable-cuadriculada",
+  ...TEMPLATE_KEYS.flatMap(k => [k, k + "-lapiz"])];
 const PAPER_LABEL = { lisa: "Lisa", rayada: "Rayada", punteada: "Punteada", cuadriculada: "Cuadrícula",
   tipeable: "Rayas para tipear", "tipeable-punteada": "Puntos para tipear", "tipeable-cuadriculada": "Cuadros para tipear",
-  semanal: "Semanal", mensual: "Mensual", habitos: "Hábitos", pendientes: "Pendientes", rutina: "Rutina" };
+  semanal: "Semanal", mensual: "Mensual", habitos: "Hábitos", pendientes: "Pendientes", rutina: "Rutina", alastair: "Método Alastair", ninguna: "Ninguna" };
+for (const k of TEMPLATE_KEYS) PAPER_LABEL[k + "-lapiz"] = PAPER_LABEL[k] + " · lápiz";
 // Diseños propios de Lin: imágenes en la carpeta portadas/ listadas en portadas/portadas.json
 let linCovers = null;
 async function loadLinCovers() {
@@ -351,7 +355,8 @@ async function loadLinCovers() {
    cambian solo lo elegido en "Color de": el fondo o los adornos. */
 async function coverPicker({ initial = null, title, reopen }) {
   const designs = await loadLinCovers();
-  const st = { kind: "color", color: COVER_COLORS[0], ...(initial || {}) };
+  const st = { kind: "color", color: COVER_COLORS[0], title: true, ...(initial || {}) };
+  if (st.title === undefined) st.title = true;
   st.decos = decoList(st);
   delete st.deco; delete st.decoColor;
   if (st.kind === "lin" && !designs[st.i]) Object.assign(st, { kind: "color" });
@@ -362,11 +367,15 @@ async function coverPicker({ initial = null, title, reopen }) {
   const editBtn = el("button", { class: "btn ghost small", hidden: true, onclick: () => editCoverImage() }, icon("i-image"), "Editar imagen");
   const swatch = (k, attrs, ...kids) => el("button", { class: "cv", "data-k": k, ...attrs }, ...kids);
   const targets = el("div", { class: "chips" });
+  const titleChk = el("input", { type: "checkbox" });
+  const titleRow = el("label", { class: "check-row", hidden: true }, titleChk, el("span", { text: "Poner el nombre del cuaderno sobre la imagen" }));
+  titleChk.onchange = () => { st.title = titleChk.checked; paint(); };
   const decoOf = k => st.decos.find(d => d.k === k);
   let customWheel = null;
   const customPanel = el("div", { class: "cw-inline", hidden: true });
   const applyColor = (hex, name) => {
-    if (target === "bg") Object.assign(st, { kind: "color", color: { name, bg: hex, ink: inkFor(hex) } });
+    // con imagen o diseño, "Fondo" es el recuadro del nombre: cambia su color sin sacar la imagen
+    if (target === "bg") Object.assign(st, (st.kind === "own" || st.kind === "lin") ? { color: { name, bg: hex, ink: inkFor(hex) } } : { kind: "color", color: { name, bg: hex, ink: inkFor(hex) } });
     else { const d = decoOf(target); if (d) d.color = hex; }
     paint();
   };
@@ -402,7 +411,9 @@ async function coverPicker({ initial = null, title, reopen }) {
     const key = st.kind === "lin" ? "l:" + st.i : st.kind;
     for (const b of others.children) b.setAttribute("aria-pressed", String(b.dataset.k === key));
     if (target !== "bg" && !decoOf(target)) target = "bg";
-    targets.replaceChildren(...[["bg", "Fondo"], ...st.decos.map(d => [d.k, d.k])].map(([k, t]) =>
+    const onImg = st.kind === "own" || st.kind === "lin";
+    titleRow.hidden = !onImg; titleChk.checked = st.title !== false;
+    targets.replaceChildren(...[["bg", onImg ? "Recuadro del nombre" : "Fondo"], ...st.decos.map(d => [d.k, d.k])].map(([k, t]) =>
       el("button", { class: "chip", "data-k": k, text: t, "aria-pressed": String(k === target), onclick: () => { target = k; paint(); } })));
     const sel = target === "bg" ? (st.kind === "color" ? st.color.bg : "") : (decoOf(target)?.color || "");
     for (const b of colors.children) b.setAttribute("aria-pressed", String(b.dataset.k === "c:" + sel.toLowerCase() || (b.dataset.k === "c:wheel" && !!sel && !colors.querySelector(`[data-k="c:${sel.toLowerCase()}"]`))));
@@ -453,11 +464,11 @@ async function coverPicker({ initial = null, title, reopen }) {
   const node = el("div", { class: "field" }, "Portada",
     el("div", { class: "cover-row" }, el("div", { class: "cover-left" }, preview, editBtn),
       el("div", { class: "cover-opts" }, others, el("div", { class: "cover-sub" }, "Color de", targets), colors, decos)),
-    customPanel, hint, ownInput);
+    titleRow, customPanel, hint, ownInput);
   paint();
   return { node, paint, state: () => ({ cover: { ...st }, own }) };
 }
-const coverMeta = c => ({ kind: c.kind, ...(c.kind === "color" ? { color: c.color } : c.kind === "lin" ? { i: c.i } : {}), decos: decoList(c).map(d => ({ ...d })) });
+const coverMeta = c => ({ kind: c.kind, ...(c.kind === "color" ? { color: c.color } : c.kind === "lin" ? { i: c.i, color: c.color } : { color: c.color }), decos: decoList(c).map(d => ({ ...d })), title: c.title !== false });
 /** Adornos de una portada, también de las guardadas antes (un solo adorno en "deco"). */
 function decoList(c) {
   if (Array.isArray(c?.decos)) return c.decos.filter(d => d && DECO_KINDS.includes(d.k)).map(d => ({ k: d.k, color: d.color || null }));
@@ -468,43 +479,68 @@ async function newNotebookSheet() {
   let style = "rayada";
   const name = el("input", { type: "text", maxlength: "60", placeholder: "Por ejemplo: Diario de ideas", autocomplete: "off" });
   const count = el("input", { type: "number", value: "60", min: "1", max: "500", inputmode: "numeric" });
+  const countLabel = el("label", { class: "field" }, "¿Cuántas hojas?", count);
   const title = () => name.value.trim() || "Cuaderno " + PAPER_NAME[style];
   let body;
   const reopen = () => openSheet("Cuaderno nuevo", body);
   const picker = await coverPicker({ title, reopen });
   let t; name.oninput = () => { clearTimeout(t); t = setTimeout(picker.paint, 150); };
-  const papers = paperChips(() => style, s => { style = s; picker.paint(); });
+  const papers = paperChips(() => style, s => { style = s; picker.paint(); syncPdfOpts(); }, { withNone: true });
   // hojas de otros PDF que se suman al final del cuaderno nuevo
   const pdfs = [];
   const pdfInput = el("input", { type: "file", accept: "application/pdf,.pdf", multiple: true, hidden: true });
   const pdfList = el("div", { class: "pdf-list" });
   const pdfBtn = el("button", { class: "btn ghost small", onclick: () => pdfInput.click() }, icon("i-file"), "Agregar un PDF");
+  const onlyPdf = el("input", { type: "checkbox" });
+  const onlyRow = el("label", { class: "check-row", hidden: true }, onlyPdf, el("span", { text: "Usar solo las páginas de los PDF subidos" }));
+  const fillHint = el("p", { class: "muted small-hint", hidden: true });
+  function syncPdfOpts() {
+    const has = pdfs.length > 0;
+    onlyRow.hidden = !has; papers.showNone(has);
+    if (!has) onlyPdf.checked = false;
+    count.disabled = onlyPdf.checked;
+    countLabel.classList.toggle("dim", onlyPdf.checked);
+    fillHint.hidden = !has || onlyPdf.checked;
+    fillHint.textContent = style === "ninguna"
+      ? "Las hojas se arman con tus PDF, uno detrás del otro y volviendo a empezar, hasta llegar a la cantidad."
+      : "Primero van las hojas en blanco que elegiste y al final las de tus PDF.";
+  }
+  onlyPdf.onchange = syncPdfOpts;
   const renderPdfs = () => {
     pdfList.replaceChildren(...pdfs.map((f, i) => el("div", { class: "pdf-item" }, icon("i-file"), el("span", { text: f.name }),
       el("button", { class: "x", "aria-label": "Quitar " + f.name, onclick: () => { pdfs.splice(i, 1); renderPdfs(); } }, "✕"))));
     count.min = pdfs.length ? "0" : "1";
     pdfBtn.lastChild.textContent = pdfs.length ? "Agregar otro PDF" : "Agregar un PDF";
+    syncPdfOpts();
   };
   pdfInput.onchange = () => { for (const f of pdfInput.files) pdfs.push(f); pdfInput.value = ""; renderPdfs(); };
   body = [
     el("label", { class: "field" }, "Nombre", name),
     picker.node,
     el("div", { class: "field" }, "Hojas", papers),
-    el("label", { class: "field" }, "¿Cuántas hojas?", count),
-    el("div", { class: "field" }, "Hojas de otro PDF (si quieres)", pdfList, pdfBtn, pdfInput),
+    el("div", { class: "field" }, "Hojas de otro PDF (si quieres)", pdfList, pdfBtn, pdfInput, onlyRow),
+    countLabel,
+    fillHint,
     el("div", { class: "row end" }, el("button", { class: "btn small", onclick: oneTap(async () => {
       const label = title();
       const raw = parseInt(count.value);
-      const n = Math.max(pdfs.length ? 0 : 1, Math.min(500, Number.isFinite(raw) ? raw : 60));
+      const want = Math.max(1, Math.min(500, Number.isFinite(raw) ? raw : 60));
+      const usePdfsOnly = pdfs.length && onlyPdf.checked, cycle = pdfs.length && !usePdfsOnly && style === "ninguna";
+      const n = usePdfsOnly || cycle ? 0 : Math.max(pdfs.length ? 0 : 1, Math.min(500, Number.isFinite(raw) ? raw : 60));
       const { cover, own } = picker.state();
       closeSheet();
       busy(true, "Creando tu cuaderno…");
       try {
         let jpg = null;
         if (cover.kind !== "none") jpg = await coverJpg(cover, own, label);
-        let { bytes } = await pageOp("newNotebook", style, n, jpg, label);
+        let { bytes } = await pageOp("newNotebook", style === "ninguna" ? "lisa" : style, n, jpg, label);
         let total = n + (jpg ? 1 : 0);
-        for (const f of pdfs) {
+        if (cycle) {
+          $("#busyText").textContent = `Armando ${want} hojas con tus PDF…`;
+          const list = await Promise.all(pdfs.map(async f => new Uint8Array(await f.arrayBuffer())));
+          const res = await pageOp("fillWithPdfs", bytes, list, want, total);
+          bytes = res.bytes; total = res.count;
+        } else for (const f of pdfs) {
           $("#busyText").textContent = `Sumando las hojas de "${f.name}"…`;
           const res = await pageOp("insertPdf", bytes, new Uint8Array(await f.arrayBuffer()), total - 1);
           bytes = res.bytes; total += res.count || 0;
@@ -518,11 +554,19 @@ async function newNotebookSheet() {
   ];
   reopen();
 }
-function paperChips(get, set) {
-  const papers = el("div", { class: "papers" }, ...PAPERS.map(s =>
-    el("button", { class: "paper " + s, "aria-pressed": String(s === get()), onclick: e => {
+const paperClass = s => "paper " + s.replace(/-lapiz$/, "") + (s.endsWith("-lapiz") ? " lapiz" : "");
+function paperChips(get, set, { withNone = false } = {}) {
+  const list = withNone ? ["ninguna", ...PAPERS] : PAPERS;
+  const papers = el("div", { class: "papers" }, ...list.map(s =>
+    el("button", { class: paperClass(s), "data-k": s, hidden: s === "ninguna", "aria-pressed": String(s === get()), onclick: e => {
       set(s); papers.querySelectorAll(".paper").forEach(p => p.setAttribute("aria-pressed", String(p === e.currentTarget)));
     } }, el("span", { text: PAPER_LABEL[s] }))));
+  // "Ninguna" solo tiene sentido si hay PDF subidos para armar las hojas
+  papers.showNone = on => {
+    const b = papers.querySelector('[data-k="ninguna"]'); if (!b) return;
+    b.hidden = !on;
+    if (!on && get() === "ninguna") papers.querySelector('[data-k="rayada"]')?.click();
+  };
   return papers;
 }
 
@@ -597,6 +641,7 @@ async function drawCover(g, W, H, cover, own, text) {
   const onColor = cover.kind === "color", list = decoList(cover);
   for (const d of list) drawDeco(g, W, H, d.k, d.color || (onColor ? cover.color.ink : "#FFFFFF"), d.color ? 0.9 : onColor ? 0.16 : 0.85);
   if (onColor) await drawCoverTitle(g, W, H, cover.color, list.length ? "con" : "Liso", text);
+  else if (cover.title !== false && text) await drawCoverTitle(g, W, H, cover.color || COVER_COLORS[0], "con", text); // sobre imagen: siempre con recuadro para que se lea
 }
 function drawDeco(g, W, H, deco, color, alpha) {
   const u = W / 1240; // escala respecto de la hoja grande
@@ -1628,7 +1673,7 @@ $("#bookmarkBtn").onclick = () => R.viewer && toggleBookmark(R.viewer.currentPag
 const TOOL_MODE = { type: ED.NONE, pen: ED.INK, marker: ED.HIGHLIGHT, text: ED.FREETEXT, image: ED.STAMP, sign: ED.STAMP, eraser: ED.INK };
 document.querySelectorAll(".tool").forEach(b => b.onclick = () => {
   const t = b.dataset.tool;
-  if (t === "image") { addMenu(); return; }
+  if (t === "image") { $("#imageInput").click(); return; }
   if (t === "sign") { signatureDialog(); return; }
   if (t === R.tool && (t === "pen" || t === "marker" || t === "text")) { $("#toolOpts").hidden = !$("#toolOpts").hidden; return; }
   setTool(t);
@@ -1814,15 +1859,15 @@ async function fillSlot(pageIndex, slot, g, btn) {
 }
 /* ---------- agregar: foto, stickers, formas y texto con tipografía ---------- */
 $("#selectBtn").onclick = () => { if (!R.viewer) return; MS.on ? stopMultiSelect() : startMultiSelect(); };
-$("#stickerBtn").onclick = () => { if (R.viewer) { if (MS.on) stopMultiSelect(); stickersSheet(DECO_CTX); } };
+$("#insertBtn").onclick = () => { if (R.viewer) { if (MS.on) stopMultiSelect(); addMenu(); } };
 const DECO_CTX = { openSheet, closeSheet, el, toast, colorWheel, store, icon: n => icon(n),
   addImage: f => f && addStamp(f, "Muévelo o agrándalo. Toca Tipear para terminar. Después: mantenlo apretado para moverlo.") };
 function addMenu() {
-  openSheet("Agregar a la hoja", [
-    menuItem("i-image", "Foto o imagen", () => $("#imageInput").click(), { sub: "Con recorte, formas, filtros y borde" }),
-    menuItem("i-star", "Stickers", () => stickersSheet(DECO_CTX), { sub: "Los de Lin y los tuyos" }),
-    menuItem("i-palette", "Formas", () => shapesSheet(DECO_CTX), { sub: "Líneas, flechas, rectángulos, círculos, corazones" }),
+  openSheet("Insertar", [
+    menuItem("i-image", "Imagen", () => $("#imageInput").click(), { sub: "Una foto tuya, con recorte, formas, filtros y borde" }),
+    menuItem("i-sticker", "Sticker", () => stickersSheet(DECO_CTX), { sub: "Los de Lin y los tuyos, tal cual, sin editar" }),
     menuItem("i-type", "Texto con tipografía", () => textSheet(DECO_CTX), { sub: "Letras lindas para títulos" }),
+    menuItem("i-palette", "Forma", () => shapesSheet(DECO_CTX), { sub: "Líneas, flechas, rectángulos, círculos, corazones" }),
   ]);
 }
 async function addStamp(file, msg) {
@@ -2302,10 +2347,8 @@ $("#moreBtn").onclick = () => {
       menuItem("i-type", v.showFields ? "Ocultar las casillas para tipear" : "Mostrar las casillas para tipear", () => setView({ showFields: !v.showFields }),
         { sub: v.showFields ? "La agenda se ve más limpia" : "Marca en lila dónde puedes escribir" })),
     group("Insertar",
-      menuItem("i-addpage", "Agregar hojas", () => addPagesSheet(), { sub: "Lisas, rayadas, para tipear, punteadas, cuadriculadas, de otro PDF o una imagen" }),
+      matchMedia("(max-width:520px)").matches ? menuItem("i-addpage", "Agregar hojas", () => addPagesSheet(), { sub: "Lisas, rayadas, plantillas, de otro PDF o una imagen" }) : null,
       menuItem("i-palette", "Portada y hojas", () => coverAndPagesSheet(), { sub: "Cambiar la portada y cuántas hojas tiene" }),
-      menuItem("i-image", "Imagen, sticker, forma o texto", () => addMenu()),
-      menuItem("i-pen", "Seleccionar varias cosas", () => startMultiSelect(), { sub: "Para moverlas juntas, copiarlas, pegarlas o borrarlas" }),
       menuItem("i-book", "Unir con otro cuaderno", () => joinSheet(), { sub: "Sus hojas se suman al final de este" })),
     group("Hojas",
       menuItem("i-side", "Ordenar hojas", () => sortSheet(), { sub: "Mantén apretada una hoja y arrástrala a su lugar" }),
@@ -2348,7 +2391,7 @@ function addPagesSheet(where = "after") {
   const n = R.viewer.currentPageNumber;
   let style = "rayada";
   const papers = el("div", { class: "papers" }, ...PAPERS.map(s =>
-    el("button", { class: "paper " + s, "aria-pressed": String(s === style), onclick: e => {
+    el("button", { class: paperClass(s), "aria-pressed": String(s === style), onclick: e => {
       style = s; papers.querySelectorAll(".paper").forEach(p => p.setAttribute("aria-pressed", String(p === e.currentTarget)));
     } }, el("span", { text: PAPER_LABEL[s] }))));
   const count = el("input", { type: "number", value: "1", min: "1", max: "200", inputmode: "numeric" });
@@ -2653,6 +2696,15 @@ async function doPrint(a, b) {
   if (theme) document.documentElement.dataset.theme = theme;
   applyAccent(await store.getPref("accent", null));
   await renderLibrary();
+  // PDF abiertos desde Windows (doble clic o "Abrir con" cuando el Cuaderno está instalado)
+  if ("launchQueue" in window) {
+    window.launchQueue.setConsumer(async params => {
+      if (!params.files?.length) return;
+      const files = await Promise.all(params.files.map(h => h.getFile()));
+      if (R.viewer) await closeReader();
+      importFiles(files);
+    });
+  }
   if ("serviceWorker" in navigator && location.protocol === "https:") {
     navigator.serviceWorker.register("sw.js").catch(() => {});
   }

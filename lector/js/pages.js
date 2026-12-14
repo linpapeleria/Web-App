@@ -26,7 +26,14 @@ export async function drawPaper(page, style, doc = null) {
   const { width: w, height: h } = page.getSize();
   const m = 36;
   if (TYPING[style]) { typingPage(page, TYPING[style], doc, w, h, m); return; }
-  if (TEMPLATES[style]) { if (doc) await TEMPLATES[style](page, doc, w, h, m); return; }
+  // plantilla para tipear, o su versión "-lapiz": el mismo dibujo sin cuadros para tipear
+  const base = style.replace(/-lapiz$/, "");
+  if (TEMPLATES[base]) {
+    if (!doc) return;
+    HAND = base !== style;
+    try { await TEMPLATES[base](page, doc, w, h, m); } finally { HAND = false; }
+    return;
+  }
   if (style === "rayada") {
     for (let y = h - 72; y > m; y -= 24) page.drawLine({ start: { x: m, y }, end: { x: w - m, y }, thickness: 0.6, color: LINE });
   } else if (style === "cuadriculada") {
@@ -78,16 +85,32 @@ async function labelFont(doc) {
   if (!fontCache.has(doc)) fontCache.set(doc, { reg: await doc.embedFont(StandardFonts.Helvetica), bold: await doc.embedFont(StandardFonts.HelveticaBold) });
   return fontCache.get(doc);
 }
+let HAND = false; // versión para lápiz: se dibuja todo, pero sin cuadros para tipear ni casillas
 function field(doc, page, x, y, w, h, { multi = false, size = 11, name = "campo" } = {}) {
+  if (HAND) return null;
   const f = doc.getForm().createTextField(`${name}_${tag()}`);
   if (multi) f.enableMultiline();
   f.addToPage(page, { x, y, width: w, height: h, borderWidth: 0, backgroundColor: undefined, borderColor: undefined, textColor: INK });
   f.setFontSize(size);
   return f;
 }
+/* Un renglón para tipear: el cuadro se acomoda para que la letra apoye sobre la línea (lineY),
+   no flotando arriba de ella. */
+function lineField(doc, page, x, lineY, w, size, name) {
+  const fh = size * 1.5, center = lineY + 2.5 + size * 0.35;
+  return field(doc, page, x, center - fh / 2, w, fh, { size, name });
+}
+/* Varios renglones (cada "gap" puntos, del primero al último): mismo truco que las hojas para
+   tipear, con la letra en proporción al renglón para que cada línea escrita caiga sobre una línea. */
+function linedField(doc, page, x, w, firstLine, lastLine, gap, name) {
+  const yTop = firstLine + gap - 1.5, yBot = lastLine - 2.5;
+  const f = field(doc, page, x, yBot, w, yTop - yBot, { multi: true, size: gap / 1.35, name });
+  return f;
+}
 function check(doc, page, x, y, s) {
   // el cuadrito va dibujado en la hoja; la casilla no lleva borde propio, así no se ven dos cuadros encimados
   page.drawRectangle({ x, y, width: s, height: s, borderWidth: 1, borderColor: PLUM_C });
+  if (HAND) return null;
   const c = doc.getForm().createCheckBox(`tilde_${tag()}`);
   // pdf-lib dibuja igual un borde finito aunque el grosor sea 0: va en blanco para que no se vea
   c.addToPage(page, { x: x + 2.5, y: y + 2.5, width: s - 5, height: s - 5, borderWidth: 0, borderColor: rgb(1, 1, 1), backgroundColor: rgb(1, 1, 1), textColor: PLUM_C });
@@ -104,7 +127,7 @@ const TEMPLATES = {
     await heading(page, doc, "Mi semana", m, h - 70);
     page.drawText("Del", { x: w - m - 190, y: h - 66, size: 11, font: F.reg, color: PLUM_C });
     page.drawLine({ start: { x: w - m - 168, y: h - 68 }, end: { x: w - m, y: h - 68 }, thickness: 0.6, color: LINE });
-    field(doc, page, w - m - 166, h - 70, 166, 18, { name: "semana" });
+    lineField(doc, page, w - m - 166, h - 68, 166, 11, "semana");
     const days = ["Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado", "Domingo", "Notas"];
     const top = h - 92, gap = 10, cw = (w - 2 * m - gap) / 2, ch = (top - m - 3 * gap) / 4;
     days.forEach((d, i) => {
@@ -112,15 +135,16 @@ const TEMPLATES = {
       box(page, x, y, cw, ch);
       page.drawRectangle({ x, y: y + ch - 22, width: cw, height: 22, color: SOFT });
       page.drawText(d, { x: x + 10, y: y + ch - 16, size: 11, font: F.bold, color: PLUM_C });
-      for (let ly = y + ch - 22 - 18; ly > y + 6; ly -= 18) page.drawLine({ start: { x: x + 8, y: ly }, end: { x: x + cw - 8, y: ly }, thickness: 0.4, color: LINE });
-      field(doc, page, x + 6, y + 4, cw - 12, ch - 30, { multi: true, size: 10, name: "dia" });
+      let last = 0;
+      for (let ly = y + ch - 22 - 18; ly > y + 6; ly -= 18) { page.drawLine({ start: { x: x + 8, y: ly }, end: { x: x + cw - 8, y: ly }, thickness: 0.4, color: LINE }); last = ly; }
+      linedField(doc, page, x + 8, cw - 16, y + ch - 22 - 18, last, 18, "dia");
     });
   },
   async mensual(page, doc, w, h, m) {
     const F = await labelFont(doc);
     await heading(page, doc, "Mes:", m, h - 70);
     page.drawLine({ start: { x: m + 62, y: h - 72 }, end: { x: m + 300, y: h - 72 }, thickness: 0.6, color: LINE });
-    field(doc, page, m + 64, h - 74, 236, 24, { size: 16, name: "mes" });
+    lineField(doc, page, m + 64, h - 72, 236, 16, "mes");
     const names = ["Lun", "Mar", "Mié", "Jue", "Vie", "Sáb", "Dom"];
     const top = h - 96, cw = (w - 2 * m) / 7, head = 20, ch = (top - head - m - 110) / 6;
     names.forEach((n, i) => {
@@ -134,8 +158,9 @@ const TEMPLATES = {
     }
     const ny = m + 96;
     page.drawText("Objetivos y notas del mes", { x: m, y: ny, size: 11, font: F.bold, color: PLUM_C });
-    for (let ly = ny - 20; ly > m; ly -= 18) page.drawLine({ start: { x: m, y: ly }, end: { x: w - m, y: ly }, thickness: 0.5, color: LINE });
-    field(doc, page, m, m + 2, w - 2 * m, ny - m - 14, { multi: true, size: 11, name: "notas" });
+    let lastN = 0;
+    for (let ly = ny - 20; ly > m; ly -= 18) { page.drawLine({ start: { x: m, y: ly }, end: { x: w - m, y: ly }, thickness: 0.5, color: LINE }); lastN = ly; }
+    linedField(doc, page, m, w - 2 * m, ny - 20, lastN, 18, "notas");
   },
   async habitos(page, doc, w, h, m) {
     const F = await labelFont(doc);
@@ -148,20 +173,20 @@ const TEMPLATES = {
     for (let r = 1; r <= rows; r++) {
       const y = top - (r + 1) * rh;
       page.drawLine({ start: { x: m, y }, end: { x: w - m, y }, thickness: 0.5, color: LINE });
-      field(doc, page, m + 4, y + 3, nameW - 10, rh - 6, { size: 11, name: "habito" });
+      lineField(doc, page, m + 4, y, nameW - 10, 11, "habito");
       days.forEach((_, i) => check(doc, page, m + nameW + i * col + (col - 14) / 2, y + (rh - 14) / 2, 14));
     }
     page.drawText("Cómo me fue", { x: m, y: m + 44, size: 11, font: F.bold, color: PLUM_C });
     page.drawLine({ start: { x: m, y: m + 20 }, end: { x: w - m, y: m + 20 }, thickness: 0.5, color: LINE });
     page.drawLine({ start: { x: m, y: m + 2 }, end: { x: w - m, y: m + 2 }, thickness: 0.5, color: LINE });
-    field(doc, page, m, m + 2, w - 2 * m, 36, { multi: true, size: 11, name: "resumen" });
+    linedField(doc, page, m, w - 2 * m, m + 20, m + 2, 18, "resumen");
   },
   async rutina(page, doc, w, h, m) {
     const F = await labelFont(doc);
     await heading(page, doc, "Mi rutina", m, h - 70);
-    page.drawText("Día", { x: w - m - 160, y: h - 66, size: 11, font: F.reg, color: PLUM_C });
+    page.drawText("Fecha", { x: w - m - 170, y: h - 66, size: 11, font: F.reg, color: PLUM_C });
     page.drawLine({ start: { x: w - m - 136, y: h - 68 }, end: { x: w - m, y: h - 68 }, thickness: 0.6, color: LINE });
-    field(doc, page, w - m - 134, h - 70, 134, 18, { name: "dia" });
+    lineField(doc, page, w - m - 134, h - 68, 134, 11, "dia");
     const parts = ["Mañana", "Tarde", "Noche"], rows = 6, rh = 24, head = 24, gap = 14;
     let y = h - 96;
     for (const name of parts) {
@@ -172,25 +197,51 @@ const TEMPLATES = {
         y -= rh;
         check(doc, page, m + 4, y + 5, 14);
         page.drawLine({ start: { x: m + 28, y: y + 2 }, end: { x: w - m, y: y + 2 }, thickness: 0.5, color: LINE });
-        field(doc, page, m + 30, y + 4, w - 2 * m - 32, rh - 8, { size: 12, name: "rutina" });
+        lineField(doc, page, m + 30, y + 2, w - 2 * m - 32, 12, "rutina");
       }
       y -= gap;
     }
     page.drawText("Notas", { x: m, y: y - 14, size: 11, font: F.bold, color: PLUM_C });
-    for (let ly = y - 34; ly > m; ly -= 18) page.drawLine({ start: { x: m, y: ly }, end: { x: w - m, y: ly }, thickness: 0.5, color: LINE });
-    field(doc, page, m, m + 2, w - 2 * m, y - 24 - m, { multi: true, size: 11, name: "notas" });
+    let lastR = 0;
+    for (let ly = y - 34; ly > m; ly -= 18) { page.drawLine({ start: { x: m, y: ly }, end: { x: w - m, y: ly }, thickness: 0.5, color: LINE }); lastR = ly; }
+    linedField(doc, page, m, w - 2 * m, y - 34, lastR, 18, "notas");
+  },
+  /* Método Alastair: a la izquierda una columna por día, a la derecha la tarea.
+     Se marca el día en que se planea hacer cada tarea y se tilda al terminarla. */
+  async alastair(page, doc, w, h, m) {
+    const F = await labelFont(doc);
+    await heading(page, doc, "Método Alastair", m, h - 70);
+    page.drawText("Semana del", { x: w - m - 196, y: h - 66, size: 11, font: F.reg, color: PLUM_C });
+    page.drawLine({ start: { x: w - m - 136, y: h - 68 }, end: { x: w - m, y: h - 68 }, thickness: 0.6, color: LINE });
+    lineField(doc, page, w - m - 134, h - 68, 134, 11, "semana");
+    const days = ["L", "M", "M", "J", "V", "S", "D"], col = 22, top = h - 96, legendH = 46;
+    const rows = 24, rh = (top - m - legendH - 24) / rows, taskX = m + days.length * col + 8;
+    page.drawRectangle({ x: m, y: top - 24, width: w - 2 * m, height: 24, color: SOFT });
+    days.forEach((d, i) => page.drawText(d, { x: m + i * col + col / 2 - F.bold.widthOfTextAtSize(d, 10) / 2, y: top - 16, size: 10, font: F.bold, color: PLUM_C }));
+    page.drawText("Tarea", { x: taskX + 4, y: top - 16, size: 10, font: F.bold, color: PLUM_C });
+    for (let i = 0; i <= days.length; i++) page.drawLine({ start: { x: m + i * col, y: top - 24 - rows * rh }, end: { x: m + i * col, y: top }, thickness: 0.4, color: LINE });
+    for (let r = 1; r <= rows; r++) {
+      const y = top - 24 - r * rh;
+      page.drawLine({ start: { x: m, y }, end: { x: w - m, y }, thickness: 0.5, color: LINE });
+      days.forEach((_, i) => check(doc, page, m + i * col + (col - 11) / 2, y + (rh - 11) / 2, 11));
+      lineField(doc, page, taskX + 2, y, w - m - taskX - 4, Math.min(11, rh * 0.55), "tarea");
+    }
+    const ly = m + legendH - 12;
+    page.drawText("Cómo se usa:", { x: m, y: ly, size: 9, font: F.bold, color: PLUM_C });
+    page.drawText("Anota la tarea a la derecha y marca el día en que piensas hacerla. Si la terminas, déjala tildada.", { x: m, y: ly - 13, size: 9, font: F.reg, color: INK });
+    page.drawText("Si la pasas a otro día, marca el día nuevo. Así ves de un vistazo cómo viene tu semana.", { x: m, y: ly - 25, size: 9, font: F.reg, color: INK });
   },
   async pendientes(page, doc, w, h, m) {
     const F = await labelFont(doc);
     await heading(page, doc, "Pendientes", m, h - 70);
     page.drawText("Fecha", { x: w - m - 170, y: h - 66, size: 11, font: F.reg, color: PLUM_C });
     page.drawLine({ start: { x: w - m - 136, y: h - 68 }, end: { x: w - m, y: h - 68 }, thickness: 0.6, color: LINE });
-    field(doc, page, w - m - 134, h - 70, 134, 18, { name: "fecha" });
+    lineField(doc, page, w - m - 134, h - 68, 134, 11, "fecha");
     const top = h - 96, rh = 28;
     for (let y = top - rh; y > m; y -= rh) {
       check(doc, page, m + 2, y + 7, 14);
       page.drawLine({ start: { x: m + 26, y: y + 4 }, end: { x: w - m, y: y + 4 }, thickness: 0.5, color: LINE });
-      field(doc, page, m + 28, y + 6, w - 2 * m - 30, rh - 10, { size: 12, name: "pendiente" });
+      lineField(doc, page, m + 28, y + 4, w - 2 * m - 30, 12, "pendiente");
     }
   },
 };
@@ -377,6 +428,20 @@ export async function setCover(bytes, jpg, replace = false) {
 export async function pageCount(bytes) {
   const doc = await load(bytes);
   return { bytes, count: doc.getPageCount() };
+}
+
+/** Completa el cuaderno con los PDF subidos, uno detrás del otro y volviendo a empezar, hasta
+    tener `target` hojas además de las `base` que ya hay (la portada). Cada copia lleva sus
+    propios campos (insertPdf les cambia el nombre), así lo que se tipea en una no aparece en otra. */
+export async function fillWithPdfs(bytes, others, target, base = 0) {
+  let total = base, i = 0, guard = 0;
+  while (total < base + target && guard++ < 2000) {
+    const r = await insertPdf(bytes, others[i % others.length], total - 1);
+    bytes = r.bytes; total += r.count || 0; i++;
+    if (!r.count) break;
+  }
+  if (total > base + target) { bytes = await removeFrom(bytes, base + target); total = base + target; }
+  return { bytes, count: total };
 }
 
 /** Quita las hojas desde "from" (índice) hasta el final, con sus campos. */
