@@ -41,6 +41,8 @@
     <symbol id="i-cloud" viewBox="0 0 24 24"><path d="M7 18h10.5a4 4 0 0 0 .6-7.95A6 6 0 0 0 6.4 9.1 4.5 4.5 0 0 0 7 18z"/></symbol>
     <symbol id="i-rotate" viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.3-5.6"/><path d="M20 4v4h-4"/><rect x="9" y="9" width="6" height="7" rx="1"/></symbol>
     <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12l5 5 9-10"/></symbol>
+    <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></symbol>
+    <symbol id="i-sound" viewBox="0 0 24 24"><path d="M4 10v4h4l5 4V6L8 10z"/><path d="M16 9a4 4 0 0 1 0 6M18.5 6.5a7.5 7.5 0 0 1 0 11"/></symbol>
   </defs>
 </svg>
 
@@ -62,6 +64,11 @@
       <button class="btn ghost" id="newShelfBtn"><svg><use href="#i-book"/></svg> Nueva estantería</button>
     </div>
   </section>
+  <div id="libSearchWrap" class="lib-search" hidden>
+    <svg><use href="#i-search"/></svg>
+    <input id="libSearch" type="search" placeholder="Buscar un cuaderno" aria-label="Buscar un cuaderno" autocomplete="off">
+  </div>
+  <p id="noResults" class="shelf-empty" hidden></p>
   <div id="shelves"></div>
   <h2 id="shelfRestTitle" class="shelf-title" hidden>Sin estantería</h2>
   <section id="shelf" class="shelf" aria-label="Mis cuadernos"></section>

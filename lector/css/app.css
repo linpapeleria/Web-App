@@ -6,6 +6,11 @@
 @font-face{font-family:"DM Sans";font-weight:500;font-display:swap;src:url(../vendor/fonts/dm-sans-latin-500-normal.woff2) format("woff2")}
 @font-face{font-family:"DM Sans";font-weight:700;font-display:swap;src:url(../vendor/fonts/dm-sans-latin-700-normal.woff2) format("woff2")}
 @font-face{font-family:"Caveat";font-weight:500;font-display:swap;src:url(../vendor/fonts/caveat-latin-500-normal.woff2) format("woff2")}
+@font-face{font-family:"Pacifico";font-weight:400;font-display:swap;src:url(../vendor/fonts/pacifico-latin-400-normal.woff2) format("woff2")}
+@font-face{font-family:"Patrick Hand";font-weight:400;font-display:swap;src:url(../vendor/fonts/patrick-hand-latin-400-normal.woff2) format("woff2")}
+@font-face{font-family:"Amatic SC";font-weight:700;font-display:swap;src:url(../vendor/fonts/amatic-sc-latin-700-normal.woff2) format("woff2")}
+@font-face{font-family:"Playfair Display";font-weight:700;font-display:swap;src:url(../vendor/fonts/playfair-display-latin-700-normal.woff2) format("woff2")}
+@font-face{font-family:"Dancing Script";font-weight:700;font-display:swap;src:url(../vendor/fonts/dancing-script-latin-700-normal.woff2) format("woff2")}
 @font-face{font-family:"Caveat";font-weight:700;font-display:swap;src:url(../vendor/fonts/caveat-latin-700-normal.woff2) format("woff2")}
 
 :root{
@@ -336,3 +341,63 @@ svg:not(.pdfViewer *){width:22px;height:22px;fill:none;stroke:currentColor;strok
 .pdfViewer{min-height:100%;box-sizing:border-box;display:flex;flex-direction:column;justify-content:center}
 .pdfViewer>.page,.pdfViewer>.spread{flex:none}
 
+/* editor de portada */
+.cover-row{align-items:flex-start}
+.cover-left{display:flex;flex-direction:column;gap:8px;align-items:center;flex:0 0 96px}
+.cover-left .cover-preview{width:96px;flex:none;cursor:pointer;touch-action:manipulation}
+.cover-left .btn{font-size:.74rem;padding:6px 8px}
+.cover-sub{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:.82rem;color:var(--muted)}
+.cv[data-k="c:#ffffff"]{box-shadow:inset 0 0 0 1px var(--line)}
+.check-row{display:flex;align-items:center;gap:10px;font-size:.9rem;margin:4px 0}
+.check-row input{width:20px;height:20px;accent-color:var(--acc)}
+.field.dim,.check-row.dim{opacity:.45}
+/* revista: las dos hojas se tocan en el lomo, con una sola sombra para las dos */
+.pdfViewer .spread .page{box-shadow:none!important;vertical-align:top!important}
+.pdfViewer .spread{filter:drop-shadow(0 6px 16px rgba(47,42,54,.14))}
+
+/* decorar: stickers, formas y texto */
+.deco-stage{background:repeating-conic-gradient(#f1ecf3 0 25%,#fff 0 50%) 0 0/16px 16px;border:1px solid var(--line);border-radius:14px;height:150px;display:grid;place-items:center;padding:10px;margin-bottom:10px}
+.deco-preview{max-width:100%;max-height:130px}
+.deco-text{width:100%;box-sizing:border-box;border:1px solid var(--line);border-radius:12px;padding:10px;font:inherit;resize:vertical;background:var(--card);color:var(--ink)}
+.stickers{display:grid;grid-template-columns:repeat(auto-fill,minmax(72px,1fr));gap:10px}
+.stk{aspect-ratio:1;border:1px solid var(--line);border-radius:12px;background:repeating-conic-gradient(#f6f2f7 0 25%,#fff 0 50%) 0 0/12px 12px;display:grid;place-items:center;padding:6px;width:100%}
+.stk img{max-width:100%;max-height:100%;object-fit:contain}
+.stk-add{background:var(--soft);color:var(--deep)}
+.stk-wrap{position:relative}
+.stk-wrap .x{position:absolute;top:-6px;right:-6px;width:22px;height:22px;border-radius:50%;border:0;background:var(--card);box-shadow:0 1px 4px rgba(0,0,0,.2);font-size:.7rem}
+/* subrayar / tachar y selección de varias cosas */
+.sel-pill{bottom:calc(150px + env(safe-area-inset-bottom))}
+.msel-overlay{position:fixed;z-index:26;touch-action:none;cursor:crosshair}
+.msel-band{position:absolute;border:2px dashed var(--acc);background:rgba(154,114,181,.12);border-radius:6px;pointer-events:none}
+.annotationEditorLayer .msel-on{outline:2px dashed var(--acc)!important;outline-offset:3px}
+.msel-pill{z-index:31}
+.msel-pill .msel-done{background:var(--deep);color:#fff}
+
+/* plantillas */
+.paper.semanal{background-image:linear-gradient(#E1DAE3 1px,transparent 1px),linear-gradient(90deg,transparent 49%,#E1DAE3 49% 51%,transparent 51%);background-size:100% 25%,100% 100%}
+.paper.mensual{background-image:linear-gradient(#E1DAE3 1px,transparent 1px),linear-gradient(90deg,#E1DAE3 1px,transparent 1px);background-size:14.28% 14%,14.28% 14%}
+.paper.habitos{background-image:repeating-linear-gradient(#fff 0 11px,#DCD4DE 11px 12px),linear-gradient(90deg,transparent 55%,#F3EEF5 55%)}
+.paper.pendientes{background-image:radial-gradient(circle at 12px 8px,#fff 3px,#9A72B5 3.2px 4.3px,transparent 4.5px),repeating-linear-gradient(#fff 0 15px,#DCD4DE 15px 16px);background-size:100% 16px,100% 100%}
+/* buscar en la biblioteca */
+.lib-search{display:flex;align-items:center;gap:8px;margin:4px 16px 10px;padding:0 12px;border:1.5px solid var(--line);border-radius:999px;background:var(--card)}
+.lib-search svg{width:18px;height:18px;flex:none;color:var(--muted)}
+.lib-search input{flex:1;border:0;background:transparent;padding:10px 0;font:inherit;color:var(--ink);outline:none}
+#noResults{margin:0 16px 12px}
+/* ordenar hojas */
+.sort-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(88px,1fr));gap:12px;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+.sort-card{display:flex;flex-direction:column;align-items:center;gap:4px;cursor:grab}
+.sort-card .ph{width:100%;aspect-ratio:.707;background:#fff;border:1px solid var(--line);border-radius:6px;overflow:hidden;box-shadow:0 1px 3px rgba(0,0,0,.08)}
+.sort-card .ph img{width:100%;height:100%;object-fit:contain;display:block;pointer-events:none}
+.sort-card span{font-size:.78rem;font-weight:700;color:var(--deep)}
+.sort-hole{opacity:.3}
+.sort-ghost{transform:scale(1.06);box-shadow:0 10px 24px rgba(0,0,0,.25);border-radius:8px;background:var(--card)}
+.sort-actions{position:sticky;bottom:0;background:var(--card);padding-top:10px}
+.page-img-prev{width:100%;max-height:60vh;object-fit:contain;border:1px solid var(--line);border-radius:10px;margin-bottom:10px;background:#fff}
+
+/* papel cálido */
+.pdfViewer.calido .canvasWrapper{filter:sepia(.5) saturate(1.2) brightness(.97)}
+/* leer en voz alta */
+.read-pill{bottom:calc(150px + env(safe-area-inset-bottom))}
+/* candado */
+.nb-lock{position:absolute;inset:0;display:grid;place-items:center;background:var(--deep);color:#fff}
+.nb-lock svg{width:34px;height:34px;fill:none;stroke:currentColor;stroke-width:1.8}
