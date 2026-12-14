@@ -63,6 +63,16 @@ function closeSheet() {
 }
 $("#sheetClose").onclick = closeSheet;
 $("#sheetBack").onclick = closeSheet;
+/** Botón que cuenta un solo toque mientras trabaja (en el celu un segundo toque llegaba
+    cuando ya se había abierto otra hoja, y la cerraba o repetía la acción). */
+function oneTap(fn) {
+  let running = false;
+  return async e => {
+    if (running) return;
+    running = true; const b = e?.currentTarget; if (b) b.disabled = true;
+    try { await fn(e); } finally { running = false; if (b) b.disabled = false; }
+  };
+}
 const menuItem = (ic, label, onclick, opts = {}) =>
   el("button", { class: "menu-item" + (opts.on ? " on" : "") + (opts.danger ? " danger" : ""), onclick: () => { if (!opts.keep) closeSheet(); onclick(); } },
     icon(ic), el("span", {}, label, opts.sub ? el("small", { text: opts.sub }) : null));
@@ -408,7 +418,13 @@ async function coverPicker({ initial = null, title, reopen }) {
     await drawCover(c.getContext("2d"), 168, 238, st, own, title()).catch(e => console.warn(e));
     if (my === painting) preview.replaceChildren(c);
   }
+  let editing = false;
   async function editCoverImage(file) {
+    if (editing) return;
+    editing = true;
+    try { await editCoverImageNow(file); } finally { editing = false; }
+  }
+  async function editCoverImageNow(file) {
     let src = file || own?.orig;
     if (!src && st.kind === "lin") src = await (await fetch(st.design.url)).blob();
     if (!src) return;
@@ -457,27 +473,47 @@ async function newNotebookSheet() {
   const picker = await coverPicker({ title, reopen });
   let t; name.oninput = () => { clearTimeout(t); t = setTimeout(picker.paint, 150); };
   const papers = paperChips(() => style, s => { style = s; picker.paint(); });
+  // hojas de otros PDF que se suman al final del cuaderno nuevo
+  const pdfs = [];
+  const pdfInput = el("input", { type: "file", accept: "application/pdf,.pdf", multiple: true, hidden: true });
+  const pdfList = el("div", { class: "pdf-list" });
+  const pdfBtn = el("button", { class: "btn ghost small", onclick: () => pdfInput.click() }, icon("i-file"), "Agregar un PDF");
+  const renderPdfs = () => {
+    pdfList.replaceChildren(...pdfs.map((f, i) => el("div", { class: "pdf-item" }, icon("i-file"), el("span", { text: f.name }),
+      el("button", { class: "x", "aria-label": "Quitar " + f.name, onclick: () => { pdfs.splice(i, 1); renderPdfs(); } }, "✕"))));
+    count.min = pdfs.length ? "0" : "1";
+    pdfBtn.lastChild.textContent = pdfs.length ? "Agregar otro PDF" : "Agregar un PDF";
+  };
+  pdfInput.onchange = () => { for (const f of pdfInput.files) pdfs.push(f); pdfInput.value = ""; renderPdfs(); };
   body = [
     el("label", { class: "field" }, "Nombre", name),
     picker.node,
     el("div", { class: "field" }, "Hojas", papers),
     el("label", { class: "field" }, "¿Cuántas hojas?", count),
-    el("div", { class: "row end" }, el("button", { class: "btn small", onclick: async () => {
+    el("div", { class: "field" }, "Hojas de otro PDF (si quieres)", pdfList, pdfBtn, pdfInput),
+    el("div", { class: "row end" }, el("button", { class: "btn small", onclick: oneTap(async () => {
       const label = title();
-      const n = Math.max(1, Math.min(500, parseInt(count.value) || 60));
+      const raw = parseInt(count.value);
+      const n = Math.max(pdfs.length ? 0 : 1, Math.min(500, Number.isFinite(raw) ? raw : 60));
       const { cover, own } = picker.state();
       closeSheet();
       busy(true, "Creando tu cuaderno…");
       try {
         let jpg = null;
         if (cover.kind !== "none") jpg = await coverJpg(cover, own, label);
-        const { bytes } = await pageOp("newNotebook", style, n, jpg, label);
+        let { bytes } = await pageOp("newNotebook", style, n, jpg, label);
+        let total = n + (jpg ? 1 : 0);
+        for (const f of pdfs) {
+          $("#busyText").textContent = `Sumando las hojas de "${f.name}"…`;
+          const res = await pageOp("insertPdf", bytes, new Uint8Array(await f.arrayBuffer()), total - 1);
+          bytes = res.bytes; total += res.count || 0;
+        }
         const meta = await createDoc(label, bytes);
         Object.assign(meta, { coverMade: !!jpg, coverDesign: jpg ? coverMeta(cover) : null, paper: style });
         await store.putDoc(meta);
         busy(false); await renderLibrary(); openDoc(meta.id);
       } catch (e) { console.error(e); busy(false); toast("No pude crear el cuaderno: " + e.message, 4000); }
-    } }, "Crear")),
+    }) }, "Crear")),
   ];
   reopen();
 }
@@ -509,7 +545,7 @@ async function coverAndPagesSheet() {
     el("p", { class: "muted small-hint", text: "Si no reemplazas, la portada nueva se agrega como primera hoja." }),
     el("label", { class: "field" }, `Hojas en total (ahora tiene ${total})`, count),
     el("div", { class: "field" }, "Si agregas hojas, de qué tipo", papers),
-    el("div", { class: "row end" }, el("button", { class: "btn small", onclick: () => applyCoverAndPages() }, "Guardar")),
+    el("div", { class: "row end" }, el("button", { class: "btn small", onclick: oneTap(() => applyCoverAndPages()) }, "Guardar")),
   ];
   const sync = () => { picker.node.classList.toggle("dim", keep.checked); replace.closest("label").classList.toggle("dim", keep.checked); };
   keep.onchange = sync; picker.node.addEventListener("click", () => { if (keep.checked) { keep.checked = false; sync(); } }, true);
@@ -1009,6 +1045,18 @@ window.addEventListener("popstate", () => {
   if (!$("#sheet").hidden) { closeSheet(); if (R.meta) history.pushState({ reader: R.meta.id }, ""); return; }
   if (!$("#reader").hidden) closeReader();
 });
+/* Botón de volver del celu en la app de Android: cierra lo que esté abierto, y si hay un
+   cuaderno abierto vuelve a la biblioteca. En la biblioteca deja la app en segundo plano. */
+function handleBack() {
+  if (!$("#sheet").hidden) { closeSheet(); return true; }
+  if (typeof MS !== "undefined" && MS.on) { stopMultiSelect(); return true; }
+  if (typeof reading !== "undefined" && reading) { stopReading(); return true; }
+  if (!$("#searchBar").hidden) { closeSearch(); return true; }
+  if (!$("#reader").hidden) { closeReader(); return true; }
+  return false;
+}
+const CapApp = globalThis.Capacitor?.isNativePlatform?.() ? globalThis.Capacitor.Plugins?.App : null;
+if (CapApp?.addListener) CapApp.addListener("backButton", () => { if (!handleBack()) (CapApp.minimizeApp || CapApp.exitApp).call(CapApp); });
 
 /* ---------- modo lectura / modo edición ----------
    Lectura: solo la hoja, sin barras ni herramientas; los links y el deslizar siguen andando.
@@ -2111,12 +2159,13 @@ async function signatureDialog() {
     el("label", { class: "row muted" }, keep, "Guardar esta firma para la próxima"),
     el("div", { class: "row end" },
       el("button", { class: "btn ghost small", onclick: () => clearPad() }, "Borrar"),
-      el("button", { class: "btn small", onclick: async () => {
+      el("button", { class: "btn small", onclick: oneTap(async () => {
+        if ($("#sheet").hidden) return;
         const url = mode === "draw" ? trimCanvas(pad) : await typedSignature(typed.value);
         if (!url) { toast(mode === "draw" ? "Dibuja tu firma primero" : "Escribe tu nombre primero"); return; }
         if (keep.checked) { saved.unshift(url); await store.setPref("signatures", saved.slice(0, 6)); }
         closeSheet(); placeSignature(url);
-      } }, "Poner firma")),
+      }) }, "Poner firma")),
   ].filter(Boolean));
   // lienzo
   const dpr = window.devicePixelRatio || 1;
@@ -2192,7 +2241,7 @@ $("#moreBtn").onclick = () => {
       matchMedia("(max-width:520px)").matches ? menuItem("i-rotate", "Orientación y tamaño", () => viewSheet()) : null,
       menuItem("i-book", "Continua (deslizar hacia abajo)", () => setView({ scroll: 0, spread: 0 }), { on: v.scroll === 0 && v.spread === 0 }),
       menuItem("i-book", "Página por página", () => setView({ scroll: 3, spread: 0, scale: "page-fit" }), { on: v.scroll === 3 && v.spread === 0, sub: "Desliza a los costados para pasar de hoja" }),
-      menuItem("i-book", "Revista o libro", () => setView({ scroll: 3, spread: 2, scale: "page-fit" }), { on: v.scroll === 3 && v.spread === 2, sub: "A doble página, con portada y contraportada solas: la hoja pasa como en una revista" }),
+      menuItem("i-book", "Revista o libro", async () => { await setView({ scroll: 3, spread: 2, scale: "page-fit" }); checkBleed(); }, { on: v.scroll === 3 && v.spread === 2, sub: "A doble página, con portada y contraportada solas: la hoja pasa como en una revista" }),
       menuItem("i-book", "Doble página", () => setView({ scroll: 0, spread: 1, scale: "page-fit" }), { on: v.scroll === 0 && v.spread === 1 }),
       el("div", { class: "row", style: "padding:6px 10px;flex-wrap:wrap" },
         el("button", { class: "btn ghost small", onclick: () => { closeSheet(); zoomBy(1 / 1.2); } }, "− Zoom"),
@@ -2213,7 +2262,10 @@ $("#moreBtn").onclick = () => {
       menuItem("i-book", "Unir con otro cuaderno", () => joinSheet(), { sub: "Sus hojas se suman al final de este" })),
     group("Hojas",
       menuItem("i-side", "Ordenar hojas", () => sortSheet(), { sub: "Mantén apretada una hoja y arrástrala a su lugar" }),
-      menuItem("i-file", "Separar en un cuaderno nuevo", () => splitSheet(), { sub: "Copia las hojas que elijas a un cuaderno aparte" })),
+      menuItem("i-file", "Separar en un cuaderno nuevo", () => splitSheet(), { sub: "Copia las hojas que elijas a un cuaderno aparte" }),
+      R.meta?.bleedTrimmed
+        ? menuItem("i-side", "Volver a mostrar el sangrado", () => runPageOp("restoreBleed", [], R.viewer.currentPageNumber, () => { R.meta.bleedTrimmed = false; store.putDoc(R.meta); return "Volvió el sangrado"; }), { sub: "Los bordes de más para la imprenta" })
+        : menuItem("i-side", "Recortar el sangrado", () => bleedSheet(), { sub: "Si en doble página el centro no encaja" })),
     group(`Página ${n}`,
       menuItem("i-file", "Duplicar en blanco", () => runPageOp("duplicateBlank", [], n + 1, "Copia en blanco lista"), { sub: "Una copia vacía para seguir escribiendo" }),
       menuItem("i-redo", "Girar", () => runPageOp("rotatePage", [90], n, "Página girada")),
@@ -2292,6 +2344,8 @@ async function runPageOp(op, extra, gotoPage, okMsg, at = null) {
       : op === "rotatePage" ? [bytes, index, extra[0]]
       : op === "movePage" ? [bytes, index, extra[0]]
       : op === "reorderPages" ? [bytes, extra[0]]
+      : op === "trimBleed" ? [bytes, extra[0]]
+      : op === "restoreBleed" ? [bytes]
       : [bytes, index];
     const res = await pageOp(op, ...args);
     await store.putFile(R.meta.id, res.bytes);
@@ -2319,6 +2373,37 @@ $("#imagePageInput").onchange = async e => {
     runPageOp("insertPdf", [bytes], at + 2, "Imagen agregada como hoja", at);
   } catch (err) { busy(false); toast("No pude usar esa imagen: " + err.message, 4000); }
 };
+
+/* ---------- sangrado: si el PDF trae bordes de más, en doble página el centro no encaja ---------- */
+async function checkBleed() {
+  if (!R.viewer || !R.meta || R.meta.bleedAsked || R.meta.bleedTrimmed) return;
+  try {
+    const { count } = await pageOp("bleedInfo", await currentBytes());
+    R.meta.bleedAsked = true; await store.putDoc(R.meta);
+    if (count <= 0) return;
+    if (await confirmBox("¿Recorto el sangrado de tu revista?", "Tu PDF trae sangrado: los bordes de más que se dejan para la imprenta. En doble página se ven repetidos en el centro y las imágenes no encajan. Lo que escribiste no se mueve, y lo puedes volver a mostrar desde ⋯.", "Recortar"))
+      doTrimBleed(null);
+  } catch (e) { console.warn(e); }
+}
+function doTrimBleed(mm) {
+  runPageOp("trimBleed", [mm], R.viewer.currentPageNumber, res => { R.meta.bleedTrimmed = true; store.putDoc(R.meta); return `Listo, recorté el sangrado de ${res.count} hoja${res.count === 1 ? "" : "s"}`; });
+}
+async function bleedSheet() {
+  if (!R.viewer) return;
+  let info = 0;
+  try { info = (await pageOp("bleedInfo", await currentBytes())).count; } catch {}
+  const mm = el("input", { type: "number", value: "3", min: "1", max: "15", step: "0.5", inputmode: "decimal" });
+  openSheet("Recortar el sangrado", [
+    el("p", { class: "muted", text: "El sangrado son los bordes de más que se dejan para la imprenta. Si en doble página el centro no encaja, recortarlo lo arregla. Lo que escribiste no se mueve." }),
+    info > 0
+      ? el("p", { text: `Tu PDF trae marcado dónde termina la hoja en ${info} hoja${info === 1 ? "" : "s"}, así que recorto justo ahí.` })
+      : el("label", { class: "field" }, "Tu PDF no trae marcado el sangrado. ¿Cuántos milímetros recorto de cada borde? (lo común es 3)", mm),
+    el("div", { class: "row end" }, el("button", { class: "btn small", onclick: oneTap(() => {
+      closeSheet();
+      doTrimBleed(info > 0 ? null : Math.max(0.5, Math.min(15, parseFloat(mm.value) || 3)));
+    }) }, "Recortar")),
+  ]);
+}
 
 /* ---------- unir, separar, ordenar y hoja como imagen ---------- */
 async function joinSheet() {

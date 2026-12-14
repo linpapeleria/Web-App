@@ -424,3 +424,11 @@ svg:not(.pdfViewer *){width:22px;height:22px;fill:none;stroke:currentColor;strok
 .deco-chips .chip-x{display:none;width:18px;height:18px;border-radius:50%;place-items:center;font-size:.7rem;background:var(--card);color:var(--deep);border:1px solid var(--line)}
 .deco-chips .chip[aria-pressed="true"] .chip-x{display:inline-grid}
 .deco-chips .chip.is-target{box-shadow:0 0 0 2px var(--acc)}
+
+/* PDF que se suman al crear un cuaderno */
+.pdf-list{display:flex;flex-direction:column;gap:6px;margin-bottom:8px}
+.pdf-list:empty{display:none}
+.pdf-item{display:flex;align-items:center;gap:8px;padding:6px 10px;border:1px solid var(--line);border-radius:10px;background:var(--card);font-size:.88rem}
+.pdf-item span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pdf-item svg{width:18px;height:18px;color:var(--deep)}
+.pdf-item .x{border:0;background:none;color:var(--deep);font-size:.85rem;padding:4px}

@@ -410,6 +410,53 @@ export async function extractPages(bytes, from, to) {
   return save(doc);
 }
 
+/* ---------- sangrado (bleed): los bordes de más que se dejan para la imprenta ----------
+   Si el PDF los trae, en doble página se ven repetidos en el lomo. Se recorta cambiando el
+   CropBox (lo que se ve) y se guarda el original en /LinCropOrig para poder volver atrás.
+   Las anotaciones no se mueven: sus coordenadas no dependen del CropBox. */
+const box4 = b => [b.x, b.y, b.width, b.height];
+function trimOf(page) {
+  if (!page.node.get(PDFName.of("TrimBox"))) return null;
+  const t = page.getTrimBox(), c = page.getCropBox();
+  const smaller = t.width < c.width - 1 || t.height < c.height - 1;
+  return smaller ? t : null;
+}
+/** Cuántas hojas traen un TrimBox más chico que lo que se ve (count), y si ya está recortado. */
+export async function bleedInfo(bytes) {
+  const doc = await load(bytes);
+  let n = 0, trimmed = 0;
+  for (const p of doc.getPages()) { if (trimOf(p)) n++; if (p.node.get(PDFName.of("LinCropOrig"))) trimmed++; }
+  return { bytes, count: trimmed ? -trimmed : n };
+}
+/** Recorta el sangrado: al TrimBox del PDF, o mm milímetros de cada borde si no lo trae. */
+export async function trimBleed(bytes, mm = null) {
+  const doc = await load(bytes);
+  let done = 0;
+  for (const p of doc.getPages()) {
+    const c = p.getCropBox();
+    let t = mm == null ? trimOf(p) : null;
+    if (!t && mm != null) { const d = mm * 72 / 25.4; if (c.width > 4 * d && c.height > 4 * d) t = { x: c.x + d, y: c.y + d, width: c.width - 2 * d, height: c.height - 2 * d }; }
+    if (!t) continue;
+    if (!p.node.get(PDFName.of("LinCropOrig"))) p.node.set(PDFName.of("LinCropOrig"), doc.context.obj(box4(c)));
+    p.setCropBox(t.x, t.y, t.width, t.height);
+    done++;
+  }
+  if (!done) throw new Error(mm == null ? "Este PDF no trae marcado el sangrado." : "Las hojas son muy chicas para recortar eso.");
+  return { bytes: await save(doc), count: done };
+}
+/** Vuelve a mostrar el sangrado que se había recortado. */
+export async function restoreBleed(bytes) {
+  const doc = await load(bytes);
+  let done = 0;
+  for (const p of doc.getPages()) {
+    const o = p.node.lookup(PDFName.of("LinCropOrig"));
+    if (!(o instanceof PDFArray)) continue;
+    const [x, y, w, h] = o.asArray().map(n => n.asNumber());
+    p.setCropBox(x, y, w, h); p.node.delete(PDFName.of("LinCropOrig")); done++;
+  }
+  return { bytes: await save(doc), count: done };
+}
+
 /** Convierte una imagen (png/jpg) en un PDF de una página, para insertarla como hoja. */
 export async function imageToPdf(file) {
   const doc = await PDFDocument.create();
