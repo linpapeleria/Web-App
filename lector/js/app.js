@@ -3,6 +3,7 @@
 import * as pdfjsLib from "../vendor/pdfjs/pdf.min.mjs";
 import { createBackup, restoreBackup } from "./backup.js";
 import { editPhoto } from "./photo.js";
+import { makeCurl, snapPage } from "./curl.js";
 import { applyAccent, colorDialog, colorWheel, wheelButton, pickColor, normHex } from "./theme.js";
 import * as store from "./store.js";
 import * as sync from "./sync.js";
@@ -122,20 +123,81 @@ async function renderThumb(pdfPage, width, type = "image/jpeg") {
 /* =========================================================
    BIBLIOTECA
    ========================================================= */
+/* estanterías: grupos de cuadernos con nombre, guardados en las preferencias
+   (cada cuaderno guarda en d.shelf el id de su estantería) */
+const getShelves = () => store.getPref("shelves", []).then(x => Array.isArray(x) ? x : []);
+const setShelves = list => store.setPref("shelves", list);
+async function newShelf() {
+  const n = await ask("Nueva estantería", { label: "Nombre (por ejemplo: Agendas, Libros, Facultad)", ok: "Crear" });
+  if (!n || !n.trim()) return null;
+  const list = await getShelves(), sh = { id: store.newId(), name: n.trim() };
+  list.push(sh); await setShelves(list);
+  return sh;
+}
+function nbCard(d) {
+  return el("div", { class: "nb" },
+    el("button", { class: "nb-cover", "aria-label": "Abrir " + d.name, onclick: () => openDoc(d.id) },
+      d.thumb ? el("img", { src: d.thumb, alt: "" }) : null),
+    el("b", { text: d.name }),
+    el("small", { text: `${d.pages === 1 ? "1 página" : `${d.pages || "?"} páginas`} · ${fmtDate(d.updated)}` }),
+    el("button", { class: "nb-menu", "aria-label": "Opciones de " + d.name, onclick: () => docMenu(d) }, icon("i-dots")));
+}
+function shelfMenu(sh, count) {
+  openSheet(sh.name, [
+    menuItem("i-note", "Cambiar nombre", async () => {
+      const n = await ask("Cambiar nombre", { label: "Nombre de la estantería", value: sh.name });
+      if (!n || !n.trim()) return;
+      const list = await getShelves(); const x = list.find(y => y.id === sh.id); if (x) x.name = n.trim();
+      await setShelves(list); renderLibrary();
+    }),
+    menuItem("i-up", "Subir", () => moveShelf(sh.id, -1), { sub: "Cambiar el orden de las estanterías" }),
+    menuItem("i-down", "Bajar", () => moveShelf(sh.id, 1)),
+    menuItem("i-trash", "Quitar estantería", async () => {
+      const msg = count ? `Los ${count === 1 ? "cuaderno que tiene vuelve" : count + " cuadernos que tiene vuelven"} a "Sin estantería". No se borra ningún cuaderno.` : "Está vacía.";
+      if (!await confirmBox(`¿Quitar "${sh.name}"?`, msg, "Quitar")) return;
+      await setShelves((await getShelves()).filter(y => y.id !== sh.id));
+      for (const d of await store.listDocs()) if (d.shelf === sh.id) { delete d.shelf; await store.putDoc(d); }
+      renderLibrary();
+    }, { danger: true }),
+  ]);
+}
+async function moveShelf(id, delta) {
+  const list = await getShelves(), i = list.findIndex(y => y.id === id), j = i + delta;
+  if (i < 0 || j < 0 || j >= list.length) return;
+  [list[i], list[j]] = [list[j], list[i]];
+  await setShelves(list); renderLibrary();
+}
+async function moveToShelf(d) {
+  const list = await getShelves();
+  const put = async id => { if (id) d.shelf = id; else delete d.shelf; await store.putDoc(d); renderLibrary(); toast(id ? "Listo, está en la estantería" : "Listo"); };
+  openSheet("Mover a estantería", [
+    ...list.map(sh => menuItem("i-book", sh.name, () => put(sh.id), { on: d.shelf === sh.id })),
+    menuItem("i-file", "Sin estantería", () => put(null), { on: !list.some(sh => sh.id === d.shelf) }),
+    menuItem("i-plus", "Nueva estantería…", async () => { const sh = await newShelf(); if (sh) put(sh.id); }),
+  ]);
+}
 async function renderLibrary() {
-  const docs = await store.listDocs();
-  const shelf = $("#shelf");
-  shelf.replaceChildren();
-  $("#emptyShelf").hidden = docs.length > 0;
-  for (const d of docs) {
-    const card = el("div", { class: "nb" },
-      el("button", { class: "nb-cover", "aria-label": "Abrir " + d.name, onclick: () => openDoc(d.id) },
-        d.thumb ? el("img", { src: d.thumb, alt: "" }) : null),
-      el("b", { text: d.name }),
-      el("small", { text: `${d.pages === 1 ? "1 página" : `${d.pages || "?"} páginas`} · ${fmtDate(d.updated)}` }),
-      el("button", { class: "nb-menu", "aria-label": "Opciones de " + d.name, onclick: () => docMenu(d) }, icon("i-dots")));
-    shelf.append(card);
+  const docs = await store.listDocs(), shelves = await getShelves();
+  const shelf = $("#shelf"), wrap = $("#shelves");
+  shelf.replaceChildren(); wrap.replaceChildren();
+  $("#emptyShelf").hidden = docs.length > 0 || shelves.length > 0;
+  const ids = new Set(shelves.map(s => s.id));
+  for (const sh of shelves) {
+    const mine = docs.filter(d => d.shelf === sh.id);
+    wrap.append(el("section", { class: "shelf-sec", "aria-label": sh.name },
+      el("div", { class: "shelf-head" },
+        el("h2", { text: sh.name }),
+        el("small", { text: mine.length === 1 ? "1 cuaderno" : `${mine.length} cuadernos` }),
+        el("button", { class: "icon-btn", "aria-label": "Opciones de la estantería " + sh.name, onclick: () => shelfMenu(sh, mine.length) }, icon("i-dots"))),
+      mine.length
+        ? el("div", { class: "shelf" }, ...mine.map(nbCard))
+        : el("p", { class: "shelf-empty", text: "Vacía. Toca ⋯ en un cuaderno y elige \"Mover a estantería\"." }),
+      el("div", { class: "plank", "aria-hidden": "true" })));
   }
+  const rest = docs.filter(d => !ids.has(d.shelf));
+  $("#shelfRestTitle").hidden = !shelves.length || !rest.length;
+  shelf.classList.toggle("with-plank", shelves.length > 0 && rest.length > 0);
+  for (const d of rest) shelf.append(nbCard(d));
   const est = await store.storageEstimate();
   if (sync.connected()) {
     $("#storageInfo").textContent = `Tus cuadernos se guardan en este dispositivo y en tu Google Drive${sync.status.email ? ` (${sync.status.email})` : ""}, en la carpeta "Cuaderno Todo en Uno".`;
@@ -155,6 +217,7 @@ function fmtDate(t) {
 function docMenu(d) {
   openSheet(d.name, [
     menuItem("i-book", "Abrir", () => openDoc(d.id)),
+    menuItem("i-up", "Mover a estantería", () => moveToShelf(d), { sub: "Agrupa tus agendas, libros y cuadernos" }),
     menuItem("i-addpage", "Agregar hojas", async () => { await openDoc(d.id); if (R.viewer) addPagesSheet("end"); }, { sub: "Lisas, rayadas, para tipear, punteadas, cuadriculadas, de otro PDF o una imagen" }),
     menuItem("i-note", "Cambiar nombre", async () => {
       const n = await ask("Cambiar nombre", { label: "Nombre del cuaderno", value: d.name });
@@ -238,9 +301,11 @@ function inkFor(hex) {
   return (0.299 * r + 0.587 * g + 0.114 * b) < 150 ? "#FAF6F2" : "#4A3A57";
 }
 const COVER_STYLES = ["Liso", "Rayas", "Lunares", "Estrellas", "Marco"];
-const PAPER_NAME = { lisa: "liso", rayada: "rayado", punteada: "punteado", cuadriculada: "cuadriculado", tipeable: "para tipear" };
-const PAPERS = ["lisa", "rayada", "tipeable", "punteada", "cuadriculada"];
-const PAPER_LABEL = { lisa: "Lisa", rayada: "Rayada", tipeable: "Para tipear", punteada: "Punteada", cuadriculada: "Cuadrícula" };
+const PAPER_NAME = { lisa: "liso", rayada: "rayado", punteada: "punteado", cuadriculada: "cuadriculado",
+  tipeable: "para tipear", "tipeable-punteada": "punteado para tipear", "tipeable-cuadriculada": "cuadriculado para tipear" };
+const PAPERS = ["lisa", "rayada", "punteada", "cuadriculada", "tipeable", "tipeable-punteada", "tipeable-cuadriculada"];
+const PAPER_LABEL = { lisa: "Lisa", rayada: "Rayada", punteada: "Punteada", cuadriculada: "Cuadrícula",
+  tipeable: "Rayas para tipear", "tipeable-punteada": "Puntos para tipear", "tipeable-cuadriculada": "Cuadros para tipear" };
 // Diseños propios de Lin: imágenes en la carpeta portadas/ listadas en portadas/portadas.json
 let linCovers = null;
 async function loadLinCovers() {
@@ -421,6 +486,7 @@ function wrapText(g, text, max) {
   if (line) out.push(line);
   return out;
 }
+$("#newShelfBtn").onclick = async () => { const sh = await newShelf(); if (sh) { await renderLibrary(); toast(`Lista "${sh.name}". Toca ⋯ en un cuaderno para guardarlo ahí`, 3600); } };
 $("#libMenuBtn").onclick = () => openSheet("Opciones", [
   group("Apariencia",
     menuItem("i-star", "Tema automático", () => setTheme(null), { on: !document.documentElement.dataset.theme }),
@@ -650,6 +716,8 @@ async function loadPdf(bytes, page = 1) {
     viewer.currentPageNumber = Math.min(R.jumpPage || page, viewer.pagesCount);
     R.jumpPage = null;
   });
+  for (const ev of ["pagesloaded", "scalechanging", "pagechanging", "rotationchanging", "scrollmodechanged", "spreadmodechanged"])
+    bus.on(ev, () => requestAnimationFrame(() => requestAnimationFrame(fitPad)));
   bus.on("pagechanging", ({ pageNumber }) => {
     $("#pageNum").textContent = pageNumber;
     updateBookmarkBtn();
@@ -761,7 +829,26 @@ function applyMode(announce = true) {
   b.title = on ? "Modo edición" : "Modo lectura";
   if (on) { if (R.tool !== "type") setTool("type"); $("#toolOpts").hidden = true; }
   if (announce) toast(on ? "Modo lectura: toca la hoja para ver la barra" : "Modo edición", 2600);
+  fitPad();
 }
+/* hoja centrada también en modo edición: se centra en toda la pantalla y solo se deja
+   espacio abajo cuando la barra de herramientas taparía la hoja */
+function fitPad() {
+  const vEl = $("#viewer"); if (!vEl || !R.viewer) return;
+  if (R.lectura) { vEl.style.paddingBottom = "0px"; return; }
+  let h = 0;
+  for (const ch of vEl.children) {
+    if (ch.offsetParent === null && getComputedStyle(ch).display === "none") continue;
+    const cs = getComputedStyle(ch);
+    h += ch.offsetHeight + parseFloat(cs.marginTop) + parseFloat(cs.marginBottom);
+  }
+  const cr = container.getBoundingClientRect(), dw = $(".dock-wrap")?.getBoundingClientRect();
+  const dock = dw && dw.height ? Math.max(0, cr.bottom - dw.top) + 8 : 110;
+  const free = container.clientHeight - h;
+  const pb = free >= 2 * dock ? 0 : free > dock ? 2 * dock - free : dock;
+  vEl.style.paddingBottom = Math.round(pb) + "px";
+}
+addEventListener("resize", () => requestAnimationFrame(fitPad));
 $("#modeBtn").onclick = async () => {
   R.lectura = !R.lectura; applyMode();
   await store.setPref("lectura", R.lectura);
@@ -783,31 +870,65 @@ function showBars() {
   }, true);
 }
 
-/* ---------- pasar hojas como en un libro (vista página por página) ---------- */
+/* ---------- pasar hojas como en un libro (vista página por página) ----------
+   La hoja se curva desde la esquina y sigue el dedo, como en Play Libros (ver curl.js). */
 let flipping = false;
-function turnPage(dir) {
-  const v = R.viewer; if (!v) return;
+const curlMode = () => R.view.scroll === 3 && !R.view.spread && !matchMedia("(prefers-reduced-motion: reduce)").matches;
+const zoomedIn = () => container.scrollWidth > container.clientWidth + 4;
+const pageEl = n => container.querySelector(`.page[data-page-number="${n}"]`);
+/* espera a que una hoja esté dibujada; si no lo está, la manda a dibujar aunque no esté a la vista
+   (en página por página el visor tiene las demás hojas fuera de la pantalla) */
+function waitRendered(n, ms = 1500) {
+  return new Promise(res => {
+    const pv = R.viewer?.getPageView?.(n - 1);
+    if (!pv) return res(false);
+    if (pv.renderingState === 3 && pv.div.querySelector("canvas")) return res(true);
+    let t = 0;
+    const on = e => { if (e.pageNumber === n) { R.bus.off("pagerendered", on); clearTimeout(t); requestAnimationFrame(() => res(true)); } };
+    t = setTimeout(() => { R.bus.off("pagerendered", on); res(false); }, ms);
+    R.bus.on("pagerendered", on);
+    try { R.viewer.renderingQueue.renderView(pv); } catch {}
+  });
+}
+/* arma el doblez sin cambiar de hoja todavía (si el visor cambia la hoja mientras el dedo
+   está apoyado, deja de recibir el deslizamiento): hacia adelante la hoja actual se levanta
+   sobre una copia de la siguiente; hacia atrás la anterior vuelve desde el lomo, encima */
+async function beginCurl(dir, corner) {
+  const v = R.viewer, n = v.currentPageNumber, target = n + dir;
+  if (target < 1 || target > v.pagesCount) return null;
+  const pd = pageEl(n), r = pd?.getBoundingClientRect();
+  if (!r?.width) return null;
+  flipping = true;
+  const ok = await waitRendered(target, 900);
+  const td = v.getPageView(target - 1)?.div;
+  if (!ok || !td || v.currentPageNumber !== n) { flipping = false; return null; }
+  const host = $("#reader"), bounds = container.getBoundingClientRect();
+  const c = dir > 0
+    ? makeCurl({ front: snapPage(pd), under: snapPage(td), rect: r, corner, host, bounds })
+    : makeCurl({ front: snapPage(td), under: null, rect: r, corner, host, bounds });
+  if (dir < 0) c.set(c.open);
+  return { c, dir, n, target };
+}
+function endCurl(st, complete, auto) {
+  const { c, dir, target } = st;
+  const to = (dir > 0) === complete ? c.open : c.C;
+  const d = Math.hypot(to[0] - c.F[0], to[1] - c.F[1]);
+  // de forma automática, la esquina se levanta en curva (si no, sería un doblez recto)
+  const via = auto ? [c.W * 0.25, c.C[1] === 0 ? c.H * 0.32 : c.H * 0.68] : null;
+  c.animate(to, auto ? 640 : Math.max(170, Math.min(480, d * 0.8)), async () => {
+    if (complete) { R.viewer.currentPageNumber = target; await waitRendered(target, 800); }
+    requestAnimationFrame(() => { c.remove(); flipping = false; });
+  }, via);
+}
+async function turnPage(dir) {
+  const v = R.viewer; if (!v || flipping) return;
   const n = v.currentPageNumber, target = n + dir;
   if (target < 1 || target > v.pagesCount) return;
   const go = () => (dir > 0 ? v.nextPage() : v.previousPage());
-  const flip = R.view.scroll === 3 && !R.view.spread && !flipping && !matchMedia("(prefers-reduced-motion: reduce)").matches;
-  const pageDiv = flip && container.querySelector(`.page[data-page-number="${n}"]`);
-  const r = pageDiv?.getBoundingClientRect();
-  if (!pageDiv || !r?.width) { go(); return; }
-  // copia de la hoja actual (con lo dibujado), que se da vuelta encima de la siguiente
-  const snap = pageDiv.cloneNode(true);
-  snap.querySelectorAll("[id]").forEach(x => x.removeAttribute("id"));
-  const src = pageDiv.querySelectorAll("canvas"), dst = snap.querySelectorAll("canvas");
-  src.forEach((c, i) => { try { dst[i].getContext("2d").drawImage(c, 0, 0); } catch {} });
-  Object.assign(snap.style, { position: "absolute", inset: "0", margin: "0", width: "100%", height: "100%" });
-  const leaf = el("div", { class: "leaf " + (dir > 0 ? "leaf-next" : "leaf-prev"), "aria-hidden": "true",
-    style: `left:${r.left}px;top:${r.top}px;width:${r.width}px;height:${r.height}px` },
-    el("div", { class: "leaf-in" }, snap, el("div", { class: "leaf-shade" })));
-  $("#reader").append(leaf);
-  flipping = true;
-  go();
-  requestAnimationFrame(() => requestAnimationFrame(() => leaf.classList.add("go")));
-  setTimeout(() => { leaf.remove(); flipping = false; }, 560);
+  if (!curlMode() || zoomedIn()) { go(); return; }
+  const st = await beginCurl(dir, "bottom");
+  if (!st) { flipping = false; go(); return; }
+  endCurl(st, true, true);
 }
 
 /* ---------- vista ---------- */
@@ -882,15 +1003,54 @@ let swipe = null;
 const SWIPE_SKIP = ".annotationEditorLayer .editor, .annotationEditorLayer [id^='pdfjs_internal_editor_']";
 container.addEventListener("touchstart", e => {
   const drawing = R.tool === "pen" || R.tool === "marker" || R.tool === "eraser";
-  swipe = (R.viewer && e.touches.length === 1 && !drawing && !e.target.closest?.(SWIPE_SKIP))
-    ? { x: e.touches[0].clientX, y: e.touches[0].clientY, t: Date.now(), sl: container.scrollLeft } : null;
+  if (!(R.viewer && e.touches.length === 1 && !drawing && !flipping && !e.target.closest?.(SWIPE_SKIP))) { swipe = null; return; }
+  const x = e.touches[0].clientX, y = e.touches[0].clientY;
+  const cur = R.viewer.currentPageNumber, pr = pageEl(cur)?.getBoundingClientRect();
+  if (curlMode()) for (const k of [cur + 1, cur - 1]) {
+    const pv = k >= 1 && k <= R.viewer.pagesCount && R.viewer.getPageView(k - 1);
+    if (pv && pv.renderingState !== 3) try { R.viewer.renderingQueue.renderView(pv); } catch {}
+  }
+  swipe = { x, y, t: Date.now(), sl: container.scrollLeft, lx: x, lt: Date.now(), vx: 0,
+    // en página por página la hoja se curva siguiendo el dedo
+    curl: curlMode() && !zoomedIn() && !!pr, corner: pr && y < pr.top + pr.height / 2 ? "top" : "bottom", st: null, wait: null };
 }, { passive: true });
+function curlFollow(s, x, y) {
+  const c = s.st?.c; if (!c) return;
+  const dx = x - s.x, dy = y - s.y;
+  c.set(s.st.dir > 0 ? [c.C[0] + dx, c.C[1] + dy] : [c.open[0] + dx * 2, c.C[1] + dy]);
+}
 container.addEventListener("touchmove", e => {
-  if (swipe && (e.touches.length > 1 || container.classList.contains("img-dragging"))) swipe = null;
-}, { passive: true });
+  const s = swipe; if (!s) return;
+  if (e.touches.length > 1 || container.classList.contains("img-dragging")) {
+    if (s.st) endCurl(s.st, false);
+    swipe = null; return;
+  }
+  const x = e.touches[0].clientX, y = e.touches[0].clientY, now = Date.now();
+  if (now > s.lt) { s.vx = (x - s.lx) / (now - s.lt); s.lx = x; s.lt = now; }
+  if (s.curl && !s.wait) {
+    const dx = x - s.x, dy = y - s.y;
+    if (Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(dy) * 1.2) {
+      s.wait = beginCurl(dx < 0 ? 1 : -1, s.corner).then(st => {
+        if (!st) { s.curl = false; flipping = false; return; }
+        s.st = st;
+        if (s.done) finishCurl(s); else curlFollow(s, s.lx, y);
+      });
+    }
+  }
+  if (s.wait) { e.preventDefault(); curlFollow(s, x, y); }
+}, { passive: false });
+function finishCurl(s) {
+  const c = s.st.c, dir = s.st.dir;
+  const prog = dir > 0 ? (c.C[0] - c.F[0]) / (2 * c.W) : (c.F[0] - c.open[0]) / (2 * c.W);
+  const flick = dir > 0 ? s.vx < -0.35 : s.vx > 0.35;
+  const back = dir > 0 ? s.vx > 0.35 : s.vx < -0.35;
+  endCurl(s.st, !back && (prog > 0.22 || flick), false);
+}
 container.addEventListener("touchend", e => {
-  const s = swipe; swipe = null;
+  const s = swipe;
   if (!s || !R.viewer || e.touches.length) return;
+  swipe = null;
+  if (s.wait) { s.done = true; if (s.st) finishCurl(s); return; }
   const t = e.changedTouches[0], dx = t.clientX - s.x, dy = t.clientY - s.y;
   // si la hoja está ampliada y se desplazó a los costados, era para mirar, no para pasar de hoja
   const panned = Math.abs(container.scrollLeft - s.sl) > 4;
@@ -898,7 +1058,10 @@ container.addEventListener("touchend", e => {
     turnPage(dx < 0 ? 1 : -1);
   }
 }, { passive: true });
-container.addEventListener("touchcancel", () => { swipe = null; }, { passive: true });
+container.addEventListener("touchcancel", () => {
+  const s = swipe; swipe = null;
+  if (s?.wait) { s.done = true; s.vx = 0; if (s.st) { s.st.c.set(s.st.dir > 0 ? s.st.c.C : s.st.c.open); finishCurl(s); } }
+}, { passive: true });
 /* hojas para tipear: con Enter pasas al renglón de abajo */
 container.addEventListener("keydown", e => {
   if (e.key !== "Enter" || e.shiftKey || e.isComposing) return;

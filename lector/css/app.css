@@ -76,6 +76,15 @@ svg:not(.pdfViewer *){width:22px;height:22px;fill:none;stroke:currentColor;strok
 .nb small{color:var(--muted);font-size:.8rem}
 .nb-menu{position:absolute;top:6px;right:6px;width:34px;height:34px;border-radius:50%;background:rgba(255,255,255,.92);color:#6B4D84;border:0;display:grid;place-items:center;box-shadow:0 1px 4px rgba(0,0,0,.15)}
 .empty{text-align:center;max-width:460px;margin:30px auto;display:flex;flex-direction:column;gap:12px;align-items:center}
+/* estanterías */
+.shelf-sec{margin:0 0 30px}
+.shelf-head{display:flex;align-items:center;gap:10px;margin:0 0 12px}
+.shelf-head h2,.shelf-title{font-family:var(--display);font-weight:600;font-size:1.25rem;margin:0}
+.shelf-head small{color:var(--muted);font-size:.82rem;flex:1}
+.shelf-title{margin:0 0 12px}
+.shelf-empty{color:var(--muted);font-size:.9rem;margin:4px 0 14px}
+.plank,.shelf.with-plank::after{height:12px;border-radius:4px;margin-top:10px;background:linear-gradient(#E9DFEF,#D7C9E0);box-shadow:0 6px 12px rgba(107,77,132,.18)}
+.shelf.with-plank::after{content:"";grid-column:1/-1;margin-top:-8px}
 .lib-foot{margin-top:28px;color:var(--muted);font-size:.82rem;text-align:center}
 
 /* ---------- Lector ---------- */
@@ -161,7 +170,7 @@ svg:not(.pdfViewer *){width:22px;height:22px;fill:none;stroke:currentColor;strok
 .field input,.field select{border:1px solid var(--line);border-radius:12px;padding:11px 14px;background:var(--bg);color:var(--ink);font-size:1rem}
 .row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
 .row.end{justify-content:flex-end}
-.papers{display:grid;grid-template-columns:repeat(5,1fr);gap:8px}
+.papers{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
 .paper{border:1.5px solid var(--line);border-radius:12px;background:#fff;padding:0;aspect-ratio:.75;position:relative;overflow:hidden;color:#6B4D84}
 .paper[aria-pressed="true"]{border-color:var(--deep);box-shadow:0 0 0 2px var(--acc)}
 .paper span{position:absolute;bottom:4px;left:0;right:0;text-align:center;font-size:.78rem;font-weight:700;background:rgba(255,255,255,.85)}
@@ -288,7 +297,11 @@ svg:not(.pdfViewer *){width:22px;height:22px;fill:none;stroke:currentColor;strok
 .zoom-pill .zp-fit{font-size:.82rem;padding:0 12px}
 .zoom-pill .zp-val{min-width:48px;text-align:center;font-size:.86rem;font-variant-numeric:tabular-nums;color:var(--ink)}
 .paper.tipeable{background-image:repeating-linear-gradient(#fff 0 13px,#DCD4DE 13px 14px)}
-.paper.tipeable::before{content:"Aa";position:absolute;top:6px;left:8px;font:700 .8rem/1 var(--body);color:var(--acc)}
+.paper.tipeable-cuadriculada{background-image:linear-gradient(#E1DAE3 1px,transparent 1px),linear-gradient(90deg,#E1DAE3 1px,transparent 1px);background-size:10px 10px}
+.paper.tipeable-punteada{background-image:radial-gradient(#B8AEBF 1px,transparent 1.3px);background-size:10px 10px}
+.paper[class*="tipeable"]::before{content:"Aa";position:absolute;top:6px;left:8px;font:700 .8rem/1 var(--body);color:var(--acc)}
+/* hojas para tipear: un solo cuadro por hoja, con cada línea apoyada en su renglón */
+.annotationLayer .textWidgetAnnotation textarea[name^="hoja_"]{line-height:calc(18px * var(--total-scale-factor))!important;padding:0 calc(2px * var(--total-scale-factor))!important;resize:none!important;overflow:hidden;background:transparent!important;border:0!important;box-shadow:none!important}
 .papers .paper span{font-size:.72rem}
 
 /* ---------- modo lectura ---------- */
@@ -298,14 +311,19 @@ svg:not(.pdfViewer *){width:22px;height:22px;fill:none;stroke:currentColor;strok
 #reader.lectura #undoBtn,#reader.lectura #redoBtn,#reader.lectura #addPagesBtn{display:none}
 #reader.lectura .annotationLayer :is(.textWidgetAnnotation,.choiceWidgetAnnotation,.buttonWidgetAnnotation:not(.pushButton)){pointer-events:none}
 /* ---------- hoja que pasa como en un libro ---------- */
-.leaf{position:fixed;z-index:24;pointer-events:none;perspective:1800px}
-.leaf-in{position:absolute;inset:0;transform-origin:left center;transition:transform .52s cubic-bezier(.45,.05,.55,.95);will-change:transform;background:#fff;overflow:hidden}
-.leaf-prev .leaf-in{transform-origin:right center}
-.leaf-shade{position:absolute;inset:0;opacity:0;transition:opacity .52s ease;background:linear-gradient(90deg,rgba(0,0,0,.25),rgba(0,0,0,0) 40%,rgba(255,255,255,.25) 70%,rgba(0,0,0,.35))}
-.leaf.go.leaf-next .leaf-in{transform:rotateY(-92deg)}
-.leaf.go.leaf-prev .leaf-in{transform:rotateY(92deg)}
-.leaf.go .leaf-shade{opacity:1}
+.curl{position:fixed;z-index:24;pointer-events:none;overflow:hidden}
+.curl-box{position:absolute;left:0;width:100%}
+.curl-under,.curl-front,.curl-castbox{position:absolute;inset:0}
+.curl-castbox{overflow:hidden}
+.curl-flap{position:absolute;left:0;top:0;width:100%;height:100%;transform-origin:0 0;will-change:transform}
+.curl-back{position:absolute;inset:0;background:#fbfaf7;overflow:hidden}
+.curl-ghost{position:absolute;inset:0;opacity:.1}
+.curl-fshade,.curl-cast{position:absolute;left:0;top:0;transform-origin:0 0}
+.curl-fshade{background:linear-gradient(to bottom,rgba(40,30,20,.28),rgba(40,30,20,.06) 45%,rgba(255,255,255,.35) 80%,rgba(255,255,255,0))}
+.curl-cast{background:linear-gradient(to bottom,rgba(0,0,0,.32),rgba(0,0,0,0))}
+.curl .curl-pv{position:absolute!important;inset:0;padding:0!important;margin:0;min-height:0!important;display:block!important}
+.curl .curl-pv>.page{box-shadow:none}
 /* la hoja centrada en la pantalla cuando entra entera (como en Acrobat) */
 .pdfViewer{min-height:100%;box-sizing:border-box;display:flex;flex-direction:column;justify-content:center}
 .pdfViewer>.page,.pdfViewer>.spread{flex:none}
-#reader.lectura .pdfViewer{padding-bottom:0}
+

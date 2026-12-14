@@ -1,0 +1,118 @@
+/* Hoja que se curva desde la esquina, como en un libro (vista página por página).
+   La parte doblada es un reflejo exacto de la hoja sobre la línea del doblez, así que
+   la imagen nunca se estira ni se deforma: solo se dobla. */
+
+// recorta el rectángulo de la hoja con un semiplano (Sutherland–Hodgman con una sola recta)
+function clipRect(W, H, M, n, keepPositive) {
+  const pts = [[0, 0], [W, 0], [W, H], [0, H]];
+  const side = p => ((p[0] - M[0]) * n[0] + (p[1] - M[1]) * n[1]) * (keepPositive ? 1 : -1);
+  const out = [];
+  for (let i = 0; i < pts.length; i++) {
+    const a = pts[i], b = pts[(i + 1) % pts.length], sa = side(a), sb = side(b);
+    if (sa >= 0) out.push(a);
+    if ((sa >= 0) !== (sb >= 0)) {
+      const t = sa / (sa - sb);
+      out.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
+    }
+  }
+  return out;
+}
+const poly = pts => pts.length < 3 ? "polygon(0 0,0 0,0 0)" : "polygon(" + pts.map(p => `${p[0].toFixed(1)}px ${p[1].toFixed(1)}px`).join(",") + ")";
+const mk = (cls, parent) => { const d = document.createElement("div"); d.className = cls; parent?.append(d); return d; };
+
+/* front: copia de la hoja que se dobla; under: copia de la hoja de abajo (o null si abajo
+   ya está la hoja real); rect: dónde está la hoja en pantalla; corner: "top" o "bottom" */
+export function makeCurl({ front, under, rect, corner = "bottom", host = document.body, bounds = null }) {
+  const W = rect.width, H = rect.height;
+  const root = mk("curl");
+  // la parte doblada puede asomar por arriba o por abajo de la hoja, pero no tapa las barras
+  const top = bounds ? Math.min(rect.top, bounds.top) : rect.top - H;
+  const bottom = bounds ? Math.max(rect.bottom, bounds.bottom) : rect.bottom + H;
+  Object.assign(root.style, { left: rect.left + "px", top: top + "px", width: W + "px", height: bottom - top + "px" });
+  const box = mk("curl-box", root);
+  box.style.height = H + "px"; box.style.top = rect.top - top + "px";
+  const pv = el => { const w = mk("pdfViewer curl-pv"); w.append(el); return w; };
+  if (under) { const u = mk("curl-under", box); u.append(pv(under)); }
+  const fr = mk("curl-front", box); fr.append(pv(front));
+  const castBox = mk("curl-castbox", box);
+  const cast = mk("curl-cast", castBox);
+  const flap = mk("curl-flap", box);
+  const back = mk("curl-back", flap);
+  const ghost = front.cloneNode(true);
+  front.querySelectorAll("canvas").forEach((c, i) => { try { ghost.querySelectorAll("canvas")[i].getContext("2d").drawImage(c, 0, 0); } catch {} });
+  const gh = mk("curl-ghost", back); gh.append(pv(ghost));
+  const fshade = mk("curl-fshade", back);
+  host.append(root);
+
+  const C = [W, corner === "top" ? 0 : H];             // esquina que se levanta
+  const S1 = [0, C[1]], S2 = [0, H - C[1]];            // lomo: la hoja no se puede "despegar"
+  const D = Math.hypot(W, H), L = D * 3;
+  let F = C.slice();
+
+  function constrain(p) {
+    let [x, y] = p;
+    let dx = x - S1[0], dy = y - S1[1], d = Math.hypot(dx, dy);
+    if (d > W) { x = S1[0] + dx * W / d; y = S1[1] + dy * W / d; }
+    dx = x - S2[0]; dy = y - S2[1]; d = Math.hypot(dx, dy);
+    if (d > D) { x = S2[0] + dx * D / d; y = S2[1] + dy * D / d; }
+    return [x, y];
+  }
+  function set(p) {
+    F = constrain(p);
+    const vx = C[0] - F[0], vy = C[1] - F[1], len = Math.hypot(vx, vy);
+    if (len < 0.5) {   // sin doblez
+      fr.style.clipPath = "none"; flap.style.display = "none"; cast.style.display = "none"; return;
+    }
+    const n = [vx / len, vy / len], M = [(C[0] + F[0]) / 2, (C[1] + F[1]) / 2];
+    const u = [-n[1], n[0]];
+    fr.style.clipPath = poly(clipRect(W, H, M, n, false));
+    const folded = clipRect(W, H, M, n, true);
+    flap.style.display = cast.style.display = "";
+    // reflejo sobre la recta del doblez: no estira la imagen
+    const k = 2 * (M[0] * n[0] + M[1] * n[1]);
+    const a = 1 - 2 * n[0] * n[0], b = -2 * n[0] * n[1], d = 1 - 2 * n[1] * n[1];
+    flap.style.transform = `matrix(${a},${b},${b},${d},${k * n[0]},${k * n[1]})`;
+    back.style.clipPath = poly(folded);
+    flap.style.opacity = Math.max(0, Math.min(1, (F[0] + W) / (W * 0.35))).toFixed(3);
+    // sombra en el dorso, junto al doblez
+    const wf = Math.max(14, Math.min(len * 0.45, 120));
+    Object.assign(fshade.style, { width: L + "px", height: wf + "px",
+      transform: `matrix(${u[0]},${u[1]},${n[0]},${n[1]},${M[0] - u[0] * L / 2},${M[1] - u[1] * L / 2})` });
+    // sombra que la hoja proyecta sobre la de abajo
+    const wc = Math.max(10, Math.min(len * 0.25, 46));
+    Object.assign(cast.style, { width: L + "px", height: wc + "px",
+      transform: `matrix(${u[0]},${u[1]},${n[0]},${n[1]},${M[0] - u[0] * L / 2},${M[1] - u[1] * L / 2})` });
+  }
+  set(F);
+  let raf = 0;
+  // va hasta "to" por una curva que pasa cerca de "via" (si se da), para que la esquina se levante
+  function animate(to, ms, done, via) {
+    cancelAnimationFrame(raf);
+    const P0 = F.slice(), P1 = via || [(P0[0] + to[0]) / 2, (P0[1] + to[1]) / 2], t0 = performance.now();
+    const step = now => {
+      const t = Math.min(1, (now - t0) / ms), e = t < .5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2, m = 1 - e;
+      set([m * m * P0[0] + 2 * m * e * P1[0] + e * e * to[0], m * m * P0[1] + 2 * m * e * P1[1] + e * e * to[1]]);
+      if (t < 1) raf = requestAnimationFrame(step); else done?.();
+    };
+    raf = requestAnimationFrame(step);
+  }
+  return {
+    W, H, C, root,
+    get F() { return F; },
+    set,
+    open: [-W, C[1]],                                  // hoja ya dada vuelta (fuera de la vista)
+    animate,
+    remove() { cancelAnimationFrame(raf); root.remove(); },
+  };
+}
+
+/* copia de una hoja del visor, con lo que tiene dibujado */
+export function snapPage(pageDiv) {
+  const snap = pageDiv.cloneNode(true);
+  snap.querySelectorAll("[id]").forEach(x => x.removeAttribute("id"));
+  const src = pageDiv.querySelectorAll("canvas"), dst = snap.querySelectorAll("canvas");
+  src.forEach((c, i) => { try { dst[i].getContext("2d").drawImage(c, 0, 0); } catch {} });
+  for (const [k, val] of Object.entries({ position: "absolute", left: "0", top: "0", margin: "0", width: "100%", height: "100%", border: "0" }))
+    snap.style.setProperty(k, val, "important");
+  return snap;
+}

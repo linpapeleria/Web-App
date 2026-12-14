@@ -16,12 +16,18 @@ async function save(doc) {
   return doc.save({ useObjectStreams: true, addDefaultPage: false, updateFieldAppearances: false });
 }
 
+// hojas para tipear: un solo cuadro de texto por hoja, con renglones cada TYPE_GAP puntos
+// (lo que se escribe cae sobre los renglones). TYPE_FONT * 1.35 = TYPE_GAP: así el PDF guardado
+// también deja cada línea sobre su renglón.
+export const TYPE_GAP = 18, TYPE_FONT = TYPE_GAP / 1.35;
+const TYPING = { tipeable: "rayada", "tipeable-punteada": "punteada", "tipeable-cuadriculada": "cuadriculada" };
+
 export function drawPaper(page, style, doc = null) {
   const { width: w, height: h } = page.getSize();
   const m = 36;
-  if (style === "rayada" || style === "tipeable") {
+  if (TYPING[style]) { typingPage(page, TYPING[style], doc, w, h, m); return; }
+  if (style === "rayada") {
     for (let y = h - 72; y > m; y -= 24) page.drawLine({ start: { x: m, y }, end: { x: w - m, y }, thickness: 0.6, color: LINE });
-    if (style === "tipeable" && doc) typingLines(doc, page, w, h, m);
   } else if (style === "cuadriculada") {
     const s = 18;
     for (let x = m; x <= w - m + 0.1; x += s) page.drawLine({ start: { x, y: m }, end: { x, y: h - m }, thickness: 0.4, color: LINE });
@@ -33,15 +39,35 @@ export function drawPaper(page, style, doc = null) {
   }
 }
 
-/** Hoja rayada para tipear: una casilla de texto sobre cada renglón, sin fondo ni borde. */
-function typingLines(doc, page, w, h, m) {
-  const form = doc.getForm(), id = tag();
-  let n = 0;
-  for (let y = h - 72; y > m; y -= 24) {
-    const f = form.createTextField(`linea_${id}_${String(++n).padStart(2, "0")}`);
-    f.addToPage(page, { x: m, y: y + 1, width: w - 2 * m, height: 19, borderWidth: 0, backgroundColor: undefined, borderColor: undefined, textColor: rgb(0.18, 0.16, 0.21) });
-    f.setFontSize(12);
+/** Hoja para tipear (rayada, punteada o cuadriculada): los renglones caen cada TYPE_GAP y
+    un único cuadro de texto ocupa toda la hoja, sin fondo ni borde. */
+function typingPage(page, kind, doc, w, h, m) {
+  const g = TYPE_GAP, top = h - 72;
+  const rows = [];
+  for (let y = top; y > m + 4; y -= g) rows.push(y);
+  const last = rows[rows.length - 1];
+  if (kind === "rayada") {
+    for (const y of rows) page.drawLine({ start: { x: m, y }, end: { x: w - m, y }, thickness: 0.6, color: LINE });
+  } else {
+    // la grilla va desde el borde izquierdo y por los mismos renglones (un renglón más arriba)
+    const ys = [top + g, ...rows];
+    const xs = []; for (let x = m; x <= w - m + 0.1; x += g) xs.push(x);
+    if (kind === "cuadriculada") {
+      for (const x of xs) page.drawLine({ start: { x, y: last }, end: { x, y: top + g }, thickness: 0.4, color: LINE });
+      for (const y of ys) page.drawLine({ start: { x: xs[0], y }, end: { x: xs[xs.length - 1], y }, thickness: 0.4, color: LINE });
+    } else {
+      for (const x of xs) for (const y of ys) page.drawCircle({ x, y, size: 0.9, color: DOT });
+    }
   }
+  if (!doc) return;
+  const form = doc.getForm();
+  const f = form.createTextField(`hoja_${tag()}`);
+  f.enableMultiline();
+  // la primera línea escrita apoya en el primer renglón; el cuadro termina bajo el último
+  const yTop = top + g - 5, yBot = last - 6;
+  f.addToPage(page, { x: m, y: yBot, width: w - 2 * m, height: yTop - yBot, borderWidth: 0,
+    backgroundColor: undefined, borderColor: undefined, textColor: rgb(0.18, 0.16, 0.21) });
+  f.setFontSize(TYPE_FONT);
 }
 
 /** Cuaderno nuevo con N hojas del estilo elegido. */
