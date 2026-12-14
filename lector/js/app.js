@@ -68,9 +68,9 @@ const menuItem = (ic, label, onclick, opts = {}) =>
     icon(ic), el("span", {}, label, opts.sub ? el("small", { text: opts.sub }) : null));
 const group = (title, ...items) => el("div", { class: "menu-group" }, el("h3", { text: title }), ...items);
 
-function ask(title, { label, value = "", type = "text", ok = "Aceptar", min, max } = {}) {
+function ask(title, { label, value = "", type = "text", ok = "Aceptar", min, max, inputmode = null } = {}) {
   return new Promise(resolve => {
-    const input = el("input", { type, value, min, max, inputmode: type === "number" ? "numeric" : null });
+    const input = el("input", { type, value, min, max, inputmode: inputmode || (type === "number" ? "numeric" : null), autocomplete: type === "password" ? "off" : null });
     let done = false;
     const finish = v => { if (done) return; done = true; resolve(v); closeSheet(); };
     const form = el("form", { onsubmit: e => { e.preventDefault(); finish(input.value); } },
@@ -136,9 +136,9 @@ async function newShelf() {
   return sh;
 }
 function nbCard(d) {
-  return el("div", { class: "nb" },
-    el("button", { class: "nb-cover", "aria-label": "Abrir " + d.name, onclick: () => openDoc(d.id) },
-      d.thumb ? el("img", { src: d.thumb, alt: "" }) : null),
+  return el("div", { class: "nb" + (d.lock ? " locked" : "") },
+    el("button", { class: "nb-cover", "aria-label": "Abrir " + d.name + (d.lock ? " (con candado)" : ""), onclick: () => openDoc(d.id) },
+      d.lock ? el("span", { class: "nb-lock" }, icon("i-lock")) : d.thumb ? el("img", { src: d.thumb, alt: "" }) : null),
     el("b", { text: d.name }),
     el("small", { text: `${d.pages === 1 ? "1 página" : `${d.pages || "?"} páginas`} · ${fmtDate(d.updated)}` }),
     el("button", { class: "nb-menu", "aria-label": "Opciones de " + d.name, onclick: () => docMenu(d) }, icon("i-dots")));
@@ -226,6 +226,8 @@ function docMenu(d) {
   openSheet(d.name, [
     menuItem("i-book", "Abrir", () => openDoc(d.id)),
     menuItem("i-up", "Mover a estantería", () => moveToShelf(d), { sub: "Agrupa tus agendas, libros y cuadernos" }),
+    d.lock ? menuItem("i-lock", "Quitar candado", () => removeLock(d), { sub: "Te pide el PIN" })
+      : menuItem("i-lock", "Poner candado", () => setLock(d), { sub: "Pide un PIN para abrirlo en esta app" }),
     menuItem("i-palette", "Portada y hojas", async () => { await openDoc(d.id); if (R.viewer) coverAndPagesSheet(); }, { sub: "Cambiar la portada y cuántas hojas tiene" }),
     menuItem("i-addpage", "Agregar hojas", async () => { await openDoc(d.id); if (R.viewer) addPagesSheet("end"); }, { sub: "Lisas, rayadas, para tipear, punteadas, cuadriculadas, de otro PDF o una imagen" }),
     menuItem("i-note", "Cambiar nombre", async () => {
@@ -233,6 +235,7 @@ function docMenu(d) {
       if (n && n.trim()) { d.name = n.trim(); await store.putDoc(d); renderLibrary(); }
     }),
     menuItem("i-file", "Duplicar", async () => {
+      if (d.lock && !await checkPin(d)) return;
       busy(true, "Duplicando…");
       const blob = await store.getFile(d.id);
       const copy = { ...d, id: store.newId(), name: d.name + " (copia)", created: Date.now(), updated: Date.now(), opened: Date.now() };
@@ -240,6 +243,7 @@ function docMenu(d) {
       busy(false); renderLibrary();
     }),
     menuItem("i-down", "Descargar PDF", async () => {
+      if (d.lock && !await checkPin(d)) return;
       const blob = await store.getFile(d.id);
       downloadBlob(blob, safeName(d.name));
     }),
@@ -762,7 +766,7 @@ document.addEventListener("drop", e => {
 const R = {
   meta: null, pdf: null, viewer: null, bus: null, link: null, find: null, ui: null,
   abort: null, dirty: false, saving: null, saveTimer: null, tool: "type",
-  view: { scroll: 0, spread: 0, scale: "auto", night: false, rot: 0, showFields: false },
+  view: { scroll: 0, spread: 0, scale: "auto", night: false, warm: false, rot: 0, showFields: false },
   toolPrefs: {
     pen: { color: "#2F2A36", size: 2 },
     marker: { color: "#FFF176", size: 14 },
@@ -774,7 +778,44 @@ const PEN_COLORS = ["#2F2A36", "#6B4D84", "#9A72B5", "#D9768F", "#C0504D", "#E39
 const MARK_COLORS = ["#FFF176", "#E3D0F0", "#F8C8D4", "#CDEBC5", "#C6E2F5", "#F7D9B5"];
 
 const CHECKS_FIX = 2;
+/* ---------- candado con PIN (solo dentro de la app: el archivo no queda cifrado) ---------- */
+const unlocked = new Set();
+async function pinHash(pin, salt) {
+  const b = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(salt + ":" + pin));
+  return [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, "0")).join("");
+}
+async function checkPin(d, title = "Cuaderno con candado") {
+  for (let tries = 0; tries < 5; tries++) {
+    const pin = await ask(title, { label: tries ? "Ese PIN no es. Prueba otra vez" : `Escribe el PIN de "${d.name}"`, type: "password", ok: "Abrir", inputmode: "numeric" });
+    if (pin === null) return false;
+    if (await pinHash(pin.trim(), d.lock.salt) === d.lock.hash) return true;
+  }
+  toast("Demasiados intentos. Espera un poco y prueba de nuevo.", 4000);
+  return false;
+}
+async function setLock(d) {
+  const pin = await ask("Poner candado", { label: "Elige un PIN de 4 a 8 números", type: "password", ok: "Siguiente", inputmode: "numeric" });
+  if (pin === null) return;
+  if (!/^\d{4,8}$/.test(pin.trim())) { toast("El PIN tiene que tener de 4 a 8 números"); return; }
+  const again = await ask("Poner candado", { label: "Escríbelo otra vez", type: "password", ok: "Poner candado", inputmode: "numeric" });
+  if (again === null) return;
+  if (again.trim() !== pin.trim()) { toast("Los dos PIN no coinciden. Prueba de nuevo."); return; }
+  const salt = store.newId();
+  d.lock = { salt, hash: await pinHash(pin.trim(), salt) };
+  await store.putDoc(d); unlocked.delete(d.id); renderLibrary();
+  toast("Listo. Este cuaderno pide el PIN para abrirse. Si te olvidas el PIN, no hay forma de recuperarlo.", 5000);
+}
+async function removeLock(d) {
+  if (!await checkPin(d, "Quitar candado")) return;
+  delete d.lock; await store.putDoc(d); renderLibrary(); toast("Candado quitado");
+}
+
 async function openDoc(id) {
+  const pre = await store.getDoc(id);
+  if (pre?.lock && !unlocked.has(id)) {
+    if (!await checkPin(pre)) return;
+    unlocked.add(id);
+  }
   busy(true, "Abriendo tu cuaderno…");
   try {
     // antes de abrir, trae la versión más nueva de Drive (si hay internet)
@@ -861,6 +902,7 @@ async function loadPdf(bytes, page = 1) {
     bus.on(ev, () => requestAnimationFrame(() => requestAnimationFrame(fitPad)));
   bus.on("pagechanging", ({ pageNumber }) => {
     $("#pageNum").textContent = pageNumber;
+    if (reading && reading.page !== pageNumber) stopReading();
     updateBookmarkBtn();
     highlightThumb(pageNumber);
     if (R.meta) { R.meta.lastPage = pageNumber; saveMetaSoon(); }
@@ -934,6 +976,7 @@ document.addEventListener("visibilitychange", () => { if (document.visibilitySta
 window.addEventListener("pagehide", () => saveNow());
 
 async function closeReader() {
+  stopReading(); unlocked.clear();
   await saveNow();
   // portada actualizada
   try {
@@ -1103,6 +1146,7 @@ async function beginCurl(dir, corner) {
 }
 function endCurl(st, complete, auto) {
   const { c, dir, target } = st;
+  if (complete) pageSound();
   const to = (dir > 0) === complete ? c.open : c.C;
   const d = Math.hypot(to[0] - c.F[0], to[1] - c.F[1]);
   // de forma automática, la esquina se levanta en curva (si no, sería un doblez recto)
@@ -1134,6 +1178,71 @@ async function turnPage(dir) {
   endCurl(st, true, true);
 }
 
+/* ---------- sonido de hoja: un soplido corto de papel hecho con ruido filtrado ---------- */
+R.sound = true;
+store.getPref("sound", true).then(v => { R.sound = v !== false; });
+let audioCtx = null;
+function pageSound() {
+  if (!R.sound) return;
+  try {
+    audioCtx ||= new (window.AudioContext || window.webkitAudioContext)();
+    if (audioCtx.state === "suspended") audioCtx.resume();
+    const a = audioCtx, len = 0.32, buf = a.createBuffer(1, Math.round(a.sampleRate * len), a.sampleRate), d = buf.getChannelData(0);
+    for (let i = 0; i < d.length; i++) { const t = i / d.length; d[i] = (Math.random() * 2 - 1) * Math.pow(Math.sin(Math.PI * Math.min(1, t * 1.6)), 2) * (1 - t); }
+    const src = a.createBufferSource(); src.buffer = buf;
+    const bp = a.createBiquadFilter(); bp.type = "bandpass"; bp.Q.value = 0.8;
+    bp.frequency.setValueAtTime(1800, a.currentTime); bp.frequency.exponentialRampToValueAtTime(4200, a.currentTime + len);
+    const g = a.createGain(); g.gain.value = 0.22;
+    src.connect(bp).connect(g).connect(a.destination); src.start();
+  } catch {}
+}
+async function toggleSound() {
+  R.sound = !R.sound; await store.setPref("sound", R.sound);
+  if (R.sound) pageSound();
+  toast(R.sound ? "Suena al pasar de hoja" : "Sin sonido al pasar de hoja");
+}
+
+/* ---------- leer en voz alta ---------- */
+let reading = null;
+async function readAloud() {
+  if (!("speechSynthesis" in window)) { toast("Este navegador no puede leer en voz alta"); return; }
+  stopReading();
+  const n = R.viewer.currentPageNumber;
+  const page = await R.pdf.getPage(n);
+  const tc = await page.getTextContent();
+  let text = "", lastY = null;
+  for (const it of tc.items) {
+    if (!("str" in it)) continue;
+    const y = it.transform?.[5];
+    if (lastY !== null && y !== undefined && Math.abs(y - lastY) > 2) text += ". ";
+    text += it.str + (it.hasEOL ? ". " : "");
+    if (y !== undefined) lastY = y;
+  }
+  // también lo tipeado en las casillas de esta hoja
+  const typed = [...document.querySelectorAll(`.page[data-page-number="${n}"] .annotationLayer input[type=text], .page[data-page-number="${n}"] .annotationLayer textarea`)].map(i => i.value.trim()).filter(Boolean);
+  text = [text, ...typed].join(". ").replace(/\s+/g, " ").replace(/(\.\s*){2,}/g, ". ").trim();
+  if (!text.replace(/[.\s]/g, "")) { toast("Esta hoja no tiene texto para leer"); return; }
+  const voices = speechSynthesis.getVoices();
+  const voice = voices.find(v => /^es-(AR|419|MX|US)/i.test(v.lang)) || voices.find(v => /^es/i.test(v.lang));
+  const chunks = text.match(/[^.!?]+[.!?]*/g) || [text];
+  const pill = el("div", { class: "zoom-pill read-pill", role: "group", "aria-label": "Lectura en voz alta" },
+    el("button", { class: "zp-fit", onclick: () => { if (speechSynthesis.paused) { speechSynthesis.resume(); pause.textContent = "Pausar"; } else { speechSynthesis.pause(); pause.textContent = "Seguir"; } }, text: "Pausar" }),
+    el("button", { class: "zp-fit", onclick: stopReading, text: "Detener" }));
+  const pause = pill.firstChild;
+  $("#reader").append(pill);
+  reading = { pill, page: n };
+  chunks.forEach((c, i) => {
+    const u = new SpeechSynthesisUtterance(c.trim());
+    u.lang = voice?.lang || "es-AR"; if (voice) u.voice = voice; u.rate = 1;
+    if (i === chunks.length - 1) u.onend = () => stopReading();
+    speechSynthesis.speak(u);
+  });
+}
+function stopReading() {
+  try { speechSynthesis.cancel(); } catch {}
+  reading?.pill.remove(); reading = null;
+}
+
 /* ---------- vista ---------- */
 function applyView() {
   const v = R.viewer; if (!v) return;
@@ -1143,6 +1252,7 @@ function applyView() {
   // en compu (pantalla más ancha que alta) arranca con la hoja entera a la vista
   v.currentScaleValue = R.view.scale === "auto" && innerWidth > innerHeight ? "page-fit" : R.view.scale;
   $("#viewer").classList.toggle("noche", !!R.view.night);
+  $("#viewer").classList.toggle("calido", !!R.view.warm && !R.view.night);
   $("#viewer").classList.toggle("campos-ocultos", !R.view.showFields);
 }
 async function setView(patch) {
@@ -2075,6 +2185,9 @@ $("#moreBtn").onclick = () => {
         el("button", { class: "btn ghost small", onclick: () => { closeSheet(); setView({ scale: "page-width" }); } }, "Al ancho"),
         el("button", { class: "btn ghost small", onclick: () => { closeSheet(); setView({ scale: "page-fit" }); } }, "Hoja entera")),
       menuItem("i-star", v.night ? "Páginas normales" : "Páginas en modo noche", () => setView({ night: !v.night })),
+      menuItem("i-palette", v.warm ? "Papel blanco" : "Papel cálido", () => setView({ warm: !v.warm }), { sub: v.warm ? "Vuelve al blanco de siempre" : "Un tono crema que cansa menos la vista" }),
+      menuItem("i-sound", R.sound ? "Sin sonido al pasar hoja" : "Sonido al pasar hoja", () => toggleSound(), { sub: "En Página por página y Revista o libro" }),
+      menuItem("i-type", "Leer en voz alta", () => readAloud(), { sub: "Lee el texto de esta hoja" }),
       menuItem("i-type", v.showFields ? "Ocultar las casillas para tipear" : "Mostrar las casillas para tipear", () => setView({ showFields: !v.showFields }),
         { sub: v.showFields ? "La agenda se ve más limpia" : "Marca en lila dónde puedes escribir" })),
     group("Insertar",
