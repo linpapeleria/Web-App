@@ -1409,30 +1409,41 @@ async function addStamp(file) {
   toast("Mueve o agranda la imagen. Toca Tipear para terminar. Después: mantenla apretada para moverla y tócala dos veces para editarla.", 5000);
 }
 
-/* ---------- mover y editar imágenes ----------
-   Mantener apretado (dedo o clic) sobre una imagen y arrastrar: se mueve.
-   Dos toques (o doble clic): se abre el editor de fotos para esa imagen. */
+/* ---------- mover lo agregado y editar imágenes ----------
+   Mantener apretado (dedo o clic) sobre una imagen, firma, nota, trazo o resaltado libre y
+   arrastrar: se mueve. Dos toques (o doble clic) sobre una imagen: se abre el editor de fotos. */
 const IMG = { press: null, drag: null, lastTap: null };
+// qué se puede mover: clase en la capa de anotaciones / del editor → tipo y modo de PDF.js
+const MOVABLE = [
+  { ann: "stampAnnotation", ed: "stampEditor", type: "stamp", mode: ED.STAMP },
+  { ann: "inkAnnotation", ed: "inkEditor", type: "ink", mode: ED.INK },
+  { ann: "freeTextAnnotation", ed: "freeTextEditor", type: "freetext", mode: ED.FREETEXT },
+  { ann: "highlightAnnotation", ed: "highlightEditor", type: "highlight", mode: ED.HIGHLIGHT },
+];
+const MOVABLE_SEL = MOVABLE.map(m => `.annotationLayer section.${m.ann}, .annotationEditorLayer .${m.ed}`).join(", ");
 function imageHit(x, y) {
   if (R.tool !== "type" || !R.viewer) return null;
   const pages = document.querySelectorAll("#viewer .page");
   for (const pg of pages) {
     const pr = pg.getBoundingClientRect();
     if (y < pr.top || y > pr.bottom || x < pr.left || x > pr.right) continue;
-    const els = pg.querySelectorAll(".annotationLayer section.stampAnnotation, .annotationEditorLayer .stampEditor");
+    const els = pg.querySelectorAll(MOVABLE_SEL);
     for (const n of [...els].reverse()) {
       if (n.hidden || n.closest("[hidden]")) continue;
       const r = n.getBoundingClientRect();
-      if (r.width && x >= r.left && x <= r.right && y >= r.top && y <= r.bottom)
-        return { page: +pg.dataset.pageNumber - 1, pageEl: pg, annotId: n.dataset.annotationId || null, edId: n.id?.startsWith("pdfjs_internal_editor_") ? n.id : null };
+      if (r.width && x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) {
+        const kind = MOVABLE.find(m => n.classList.contains(m.ann) || n.classList.contains(m.ed));
+        return { page: +pg.dataset.pageNumber - 1, pageEl: pg, kind, annotId: n.dataset.annotationId || null, edId: n.id?.startsWith("pdfjs_internal_editor_") ? n.id : null };
+      }
     }
   }
   return null;
 }
 async function editorForHit(hit) {
-  await setMode(ED.STAMP);
+  const kind = hit.kind || MOVABLE[0];
+  await setMode(kind.mode);
   for (let i = 0; i < 40; i++) {
-    const eds = [...(R.ui?.getEditors(hit.page) || [])].filter(e => e.constructor?._type === "stamp");
+    const eds = [...(R.ui?.getEditors(hit.page) || [])].filter(e => e.constructor?._type === kind.type);
     const ed = eds.find(e => (hit.edId && e.id === hit.edId) || (hit.annotId && e.annotationElementId === hit.annotId));
     if (ed?.div) return ed;
     await sleep(25);
@@ -1442,11 +1453,11 @@ async function editorForHit(hit) {
 async function backToType() { await setTool("type"); }
 container.addEventListener("pointerdown", e => {
   if (e.button > 0 || IMG.drag) return;
-  if (e.target.closest?.(".photo-slot, input, textarea, select, a")) return;
+  if (e.target.closest?.(".photo-slot, select, a")) return;
   const hit = imageHit(e.clientX, e.clientY);
   if (!hit) return;
   const now = Date.now(), lt = IMG.lastTap;
-  if (lt && now - lt.t < 350 && Math.hypot(e.clientX - lt.x, e.clientY - lt.y) < 30) {
+  if (hit.kind?.type === "stamp" && lt && now - lt.t < 350 && Math.hypot(e.clientX - lt.x, e.clientY - lt.y) < 30) {
     IMG.lastTap = null; clearTimeout(IMG.press?.timer); IMG.press = null;
     e.preventDefault(); editImage(hit);
     return;
@@ -1481,18 +1492,28 @@ async function startImageDrag(pr) {
   try { container.setPointerCapture(pr.id); } catch { }
   container.classList.add("img-dragging");
   const ed = await editorForHit(pr.hit);
-  if (!ed || ed.parentRotation) { IMG.drag = null; container.classList.remove("img-dragging"); await backToType(); return; }
+  // un resaltado sobre el texto no se mueve (quedaría corrido de la frase); uno dibujado libre sí
+  const fixed = ed && pr.hit.kind?.type === "highlight" && !ed._isDraggable;
+  if (!ed || ed.parentRotation || fixed) { IMG.drag = null; container.classList.remove("img-dragging"); await backToType(); return; }
   const r = pr.hit.pageEl.getBoundingClientRect();
   Object.assign(d, { ed, x0: ed.x, y0: ed.y, pw: r.width, ph: r.height });
   try { ed.drag(0, 0); } catch { } // PDF.js anota la posición inicial: así sabe que la imagen se movió
   ed.div.classList.add("img-moving");
   if (d.done) { moveDrag(pr.lx, pr.ly); finishDrag(); } else moveDrag(pr.lx, pr.ly);
 }
+// mueve con el mismo arrastre de PDF.js: en trazos y resaltados el dibujo vive en otra capa
+// y solo se corre (y se guarda bien) si se avisa del movimiento
+function moveEditor(ed, x, y, done = false) {
+  if (ed.constructor?._type === "stamp") { placeEditor(ed, x, y, ed.width, ed.height); return; }
+  const [pw, ph] = ed.parentDimensions || [0, 0];
+  if (pw && ph) ed.drag((x - ed.x) * pw, (y - ed.y) * ph);
+  if (done) ed.translationDone?.();
+}
 function moveDrag(cx, cy) {
   const d = IMG.drag; if (!d?.ed) return;
   const nx = Math.min(1 - d.ed.width, Math.max(0, d.x0 + (cx - d.x) / d.pw));
   const ny = Math.min(1 - d.ed.height, Math.max(0, d.y0 + (cy - d.y) / d.ph));
-  placeEditor(d.ed, nx, ny, d.ed.width, d.ed.height);
+  moveEditor(d.ed, nx, ny);
 }
 async function finishDrag() {
   const d = IMG.drag; if (!d) return;
@@ -1502,7 +1523,8 @@ async function finishDrag() {
   const { ed, x0, y0 } = d, x1 = ed.x, y1 = ed.y, w = ed.width, h = ed.height;
   ed.div?.classList.remove("img-moving");
   if (Math.abs(x1 - x0) + Math.abs(y1 - y0) > 0.001) {
-    R.ui.addCommands({ cmd: () => placeEditor(ed, x1, y1, w, h), undo: () => placeEditor(ed, x0, y0, w, h), mustExec: false });
+    ed.translationDone?.();
+    R.ui.addCommands({ cmd: () => moveEditor(ed, x1, y1, true), undo: () => moveEditor(ed, x0, y0, true), mustExec: false });
     markDirty();
   }
   R.ui.unselectAll?.();
