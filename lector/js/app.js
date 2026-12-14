@@ -1362,11 +1362,30 @@ function pageTurnBuffer(a) {
   for (let i = 0; i < n; i++) { const t = i / n; d[i] = d[i] / (peak || 1) * 0.9 * (t > 0.92 ? (1 - t) / 0.08 : 1); }
   return buf;
 }
+/* Sonido grabado de una hoja real (sonidos/pasar-hoja.mp3). Se carga una vez; mientras no está,
+   o si no se puede abrir, suena el que se arma con ruido. */
+let pageClip = null, pageClipLoading = null;
+function loadPageClip(a) {
+  pageClipLoading ||= fetch("sonidos/pasar-hoja.mp3").then(r => r.ok ? r.arrayBuffer() : Promise.reject())
+    .then(b => new Promise((ok, no) => a.decodeAudioData(b, ok, no))).then(buf => { pageClip = buf; }).catch(() => {});
+  return pageClipLoading;
+}
+// se prepara con el primer toque, así la primera hoja ya suena con la grabación
+addEventListener("pointerdown", () => {
+  try { audioCtx ||= new (window.AudioContext || window.webkitAudioContext)(); loadPageClip(audioCtx); } catch {}
+}, { once: true, capture: true });
 function pageSound() {
   if (!R.sound) return;
   try {
     audioCtx ||= new (window.AudioContext || window.webkitAudioContext)();
     if (audioCtx.state === "suspended") audioCtx.resume();
+    loadPageClip(audioCtx);
+    if (pageClip) {
+      const src = audioCtx.createBufferSource(); src.buffer = pageClip;
+      const g = audioCtx.createGain(); g.gain.value = 0.8;
+      src.connect(g).connect(audioCtx.destination); src.start();
+      return;
+    }
     const a = audioCtx, src = a.createBufferSource(); src.buffer = pageTurnBuffer(a);
     const hp = a.createBiquadFilter(); hp.type = "highpass"; hp.frequency.value = 140; // sin retumbe
     const g = a.createGain(); g.gain.value = 0.32;
