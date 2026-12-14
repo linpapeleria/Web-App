@@ -39,7 +39,7 @@ export function makeCurl({ front, under, rect, corner = "bottom", host = documen
   const flap = mk("curl-flap", box);
   const back = mk("curl-back", flap);
   const ghost = front.cloneNode(true);
-  front.querySelectorAll("canvas").forEach((c, i) => { try { ghost.querySelectorAll("canvas")[i].getContext("2d").drawImage(c, 0, 0); } catch {} });
+  copyState(front, ghost);
   const gh = mk("curl-ghost", back); gh.append(pv(ghost));
   const fshade = mk("curl-fshade", back);
   host.append(root);
@@ -106,12 +106,29 @@ export function makeCurl({ front, under, rect, corner = "bottom", host = documen
   };
 }
 
-/* copia de una hoja del visor, con lo que tiene dibujado */
+/* copia lo que no viaja con cloneNode: lo dibujado en los lienzos y lo escrito en los
+   cuadros de texto (sin esto, el texto tipeado desaparecía al doblar la hoja) */
+function copyState(from, to) {
+  const src = from.querySelectorAll("canvas"), dst = to.querySelectorAll("canvas");
+  src.forEach((c, i) => { try { dst[i].getContext("2d").drawImage(c, 0, 0); } catch {} });
+  const fi = from.querySelectorAll("input, textarea, select"), ti = to.querySelectorAll("input, textarea, select");
+  fi.forEach((f, i) => {
+    const t = ti[i]; if (!t) return;
+    if (f.type === "checkbox" || f.type === "radio") t.checked = f.checked;
+    else { t.value = f.value; if (t.tagName === "TEXTAREA") t.textContent = f.value; else t.setAttribute("value", f.value); }
+    t.scrollTop = f.scrollTop;
+    t.tabIndex = -1; t.setAttribute("aria-hidden", "true");
+  });
+}
+/* copia de una hoja del visor, con lo que tiene dibujado y escrito */
 export function snapPage(pageDiv) {
   const snap = pageDiv.cloneNode(true);
   snap.querySelectorAll("[id]").forEach(x => x.removeAttribute("id"));
-  const src = pageDiv.querySelectorAll("canvas"), dst = snap.querySelectorAll("canvas");
-  src.forEach((c, i) => { try { dst[i].getContext("2d").drawImage(c, 0, 0); } catch {} });
+  copyState(pageDiv, snap);
+  // las medidas de PDF.js (--total-scale-factor y compañía) se heredan del visor: la copia
+  // las necesita para que el texto quede del mismo tamaño y sobre los mismos renglones
+  const cs = getComputedStyle(pageDiv);
+  for (const name of cs) if (name.startsWith("--")) snap.style.setProperty(name, cs.getPropertyValue(name));
   for (const [k, val] of Object.entries({ position: "absolute", left: "0", top: "0", margin: "0", width: "100%", height: "100%", border: "0" }))
     snap.style.setProperty(k, val, "important");
   return snap;
