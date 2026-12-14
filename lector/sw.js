@@ -1,13 +1,14 @@
 // Funciona sin internet: guarda la app en el dispositivo la primera vez que se abre.
-const VERSION = "cuaderno-v16";
+const VERSION = "cuaderno-v17";
 const CORE = [
-  "./", "index.html", "css/app.css", "js/app.js", "js/store.js", "js/backup.js", "js/photo.js", "js/curl.js", "js/theme.js", "js/secciones.js", "js/sync.js", "js/sync-config.js", "js/pages.js", "js/pages-worker.js",
+  "./", "index.html", "css/app.css", "js/app.js", "js/store.js", "js/backup.js", "js/photo.js", "js/curl.js", "js/decorar.js", "js/theme.js", "js/secciones.js", "js/sync.js", "js/sync-config.js", "js/pages.js", "js/pages-worker.js",
   "manifest.webmanifest", "icons/estrella_lin.svg", "icons/icon-192.png", "icons/icon-512.png",
   "vendor/pdfjs/pdf.min.mjs", "vendor/pdfjs/pdf.worker.min.mjs", "vendor/pdfjs/pdf_viewer.mjs", "vendor/pdfjs/pdf_viewer.css",
   "vendor/pdf-lib.esm.min.js",
   "vendor/fonts/fraunces-latin-500-normal.woff2", "vendor/fonts/fraunces-latin-600-normal.woff2", "vendor/fonts/fraunces-latin-700-normal.woff2",
   "vendor/fonts/dm-sans-latin-400-normal.woff2", "vendor/fonts/dm-sans-latin-500-normal.woff2", "vendor/fonts/dm-sans-latin-700-normal.woff2",
   "vendor/fonts/caveat-latin-500-normal.woff2", "vendor/fonts/caveat-latin-700-normal.woff2",
+  "vendor/fonts/pacifico-latin-400-normal.woff2", "vendor/fonts/patrick-hand-latin-400-normal.woff2", "vendor/fonts/amatic-sc-latin-700-normal.woff2", "vendor/fonts/playfair-display-latin-700-normal.woff2", "vendor/fonts/dancing-script-latin-700-normal.woff2", "stickers/stickers.json",
 ];
 self.addEventListener("install", e => {
   e.waitUntil(caches.open(VERSION).then(c => c.addAll(CORE)).then(() => self.skipWaiting()));

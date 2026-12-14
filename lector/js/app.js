@@ -4,6 +4,7 @@ import * as pdfjsLib from "../vendor/pdfjs/pdf.min.mjs";
 import { createBackup, restoreBackup } from "./backup.js";
 import { editPhoto } from "./photo.js";
 import { makeCurl, snapPage } from "./curl.js";
+import { shapesSheet, textSheet, stickersSheet, lineFile } from "./decorar.js";
 import { applyAccent, colorDialog, colorWheel, wheelButton, pickColor, normHex } from "./theme.js";
 import * as store from "./store.js";
 import * as sync from "./sync.js";
@@ -1402,7 +1403,7 @@ $("#bookmarkBtn").onclick = () => R.viewer && toggleBookmark(R.viewer.currentPag
 const TOOL_MODE = { type: ED.NONE, pen: ED.INK, marker: ED.HIGHLIGHT, text: ED.FREETEXT, image: ED.STAMP, sign: ED.STAMP, eraser: ED.INK };
 document.querySelectorAll(".tool").forEach(b => b.onclick = () => {
   const t = b.dataset.tool;
-  if (t === "image") { $("#imageInput").click(); return; }
+  if (t === "image") { addMenu(); return; }
   if (t === "sign") { signatureDialog(); return; }
   if (t === R.tool && (t === "pen" || t === "marker" || t === "text")) { $("#toolOpts").hidden = !$("#toolOpts").hidden; return; }
   setTool(t);
@@ -1586,7 +1587,18 @@ async function fillSlot(pageIndex, slot, g, btn) {
   await setTool("type");
   toast(replaced ? "Foto cambiada" : "Foto lista. Para cambiarla, tócala de nuevo.", 3200);
 }
-async function addStamp(file) {
+/* ---------- agregar: foto, stickers, formas y texto con tipografía ---------- */
+const DECO_CTX = { openSheet, closeSheet, el, toast, colorWheel, store, icon: n => icon(n),
+  addImage: f => f && addStamp(f, "Muévelo o agrándalo. Toca Tipear para terminar. Después: mantenlo apretado para moverlo.") };
+function addMenu() {
+  openSheet("Agregar a la hoja", [
+    menuItem("i-image", "Foto o imagen", () => $("#imageInput").click(), { sub: "Con recorte, formas, filtros y borde" }),
+    menuItem("i-star", "Stickers", () => stickersSheet(DECO_CTX), { sub: "Los de Lin y los tuyos" }),
+    menuItem("i-palette", "Formas", () => shapesSheet(DECO_CTX), { sub: "Líneas, flechas, rectángulos, círculos, corazones" }),
+    menuItem("i-type", "Texto con tipografía", () => textSheet(DECO_CTX), { sub: "Letras lindas para títulos" }),
+  ]);
+}
+async function addStamp(file, msg) {
   if (!R.viewer) return;
   await setTool("image");
   const layer = R.ui?.currentLayer || R.ui?.getLayer?.(R.viewer.currentPageNumber - 1);
@@ -1599,7 +1611,194 @@ async function addStamp(file) {
     placeEditor(ed, ed.x + (ed.width - w) / 2, ed.y + (ed.height - h) / 2, w, h);
   }
   markDirty();
-  toast("Mueve o agranda la imagen. Toca Tipear para terminar. Después: mantenla apretada para moverla y tócala dos veces para editarla.", 5000);
+  toast(msg || "Mueve o agranda la imagen. Toca Tipear para terminar. Después: mantenla apretada para moverla y tócala dos veces para editarla.", 5000);
+}
+/* pone una imagen en un lugar exacto de la hoja (x, y, ancho y alto, de 0 a 1) */
+async function addStampAt(file, pageIndex, x, y, w, h) {
+  await setMode(ED.STAMP);
+  const layer = R.ui?.getLayer?.(pageIndex);
+  if (!layer) return null;
+  const before = new Set([...R.ui.getEditors(pageIndex)].map(e => e.id));
+  layer.addNewEditor({ bitmapFile: file });
+  const ed = await waitNewEditor(pageIndex, before);
+  if (ed) placeEditor(ed, x, y, w, h);
+  return ed;
+}
+
+/* ---------- subrayar y tachar texto del PDF ----------
+   En Tipear, al seleccionar texto aparece una barrita: la línea se agrega como una imagen fina
+   del color del lápiz, una por renglón. */
+let selPill = null;
+function textSelectionRects() {
+  const sel = getSelection();
+  if (!sel || sel.isCollapsed || !sel.rangeCount) return [];
+  const lines = new Map();
+  for (const r of sel.getRangeAt(0).getClientRects()) {
+    if (r.width < 2 || r.height < 2) continue;
+    const pg = [...document.querySelectorAll("#viewer .page")].find(p => { const b = p.getBoundingClientRect(); return r.top + r.height / 2 >= b.top && r.top + r.height / 2 <= b.bottom && r.left + 1 >= b.left && r.left <= b.right; });
+    if (!pg) continue;
+    const key = pg.dataset.pageNumber + ":" + Math.round((r.top + r.bottom) / 2 / 4);
+    const L = lines.get(key);
+    if (L) { L.left = Math.min(L.left, r.left); L.right = Math.max(L.right, r.right); L.top = Math.min(L.top, r.top); L.bottom = Math.max(L.bottom, r.bottom); }
+    else lines.set(key, { pg, left: r.left, right: r.right, top: r.top, bottom: r.bottom });
+  }
+  return [...lines.values()];
+}
+async function markSelection(kind) {
+  const rects = textSelectionRects();
+  hideSelPill();
+  if (!rects.length) return;
+  getSelection()?.removeAllRanges();
+  const color = R.toolPrefs?.pen?.color || "#2F2A36";
+  busy(true, kind === "under" ? "Subrayando…" : "Tachando…");
+  try {
+    for (const r of rects) {
+      const b = r.pg.getBoundingClientRect(), hgt = r.bottom - r.top;
+      const th = Math.max(1.2, hgt * 0.08);
+      // la imagen tiene la línea en el cuarto del medio y el recuadro del editor come 2px por lado
+      const mid = kind === "under" ? r.bottom + th * 1.2 : r.top + hgt * 0.53, boxH = th * 4 + 4;
+      await addStampAt(await lineFile(color), +r.pg.dataset.pageNumber - 1,
+        (r.left - 2 - b.left) / b.width, (mid - boxH / 2 - b.top) / b.height, (r.right - r.left + 4) / b.width, boxH / b.height);
+    }
+    markDirty();
+  } finally { busy(false); await setTool("type"); }
+}
+function hideSelPill() { if (selPill) selPill.hidden = true; }
+document.addEventListener("selectionchange", () => {
+  if (!R.viewer || R.tool !== "type" || $("#reader").hidden || R.lectura) return hideSelPill();
+  const sel = getSelection();
+  const node = sel?.anchorNode?.nodeType === 3 ? sel.anchorNode.parentElement : sel?.anchorNode;
+  if (!sel || sel.isCollapsed || !node?.closest?.("#viewer .textLayer")) return hideSelPill();
+  if (!selPill) {
+    selPill = el("div", { class: "zoom-pill sel-pill", role: "group", "aria-label": "Texto seleccionado" },
+      el("button", { class: "zp-fit", onmousedown: e => e.preventDefault(), onclick: () => markSelection("under"), text: "Subrayar" }),
+      el("button", { class: "zp-fit", onmousedown: e => e.preventDefault(), onclick: () => markSelection("strike"), text: "Tachar" }));
+    $("#reader").append(selPill);
+  }
+  selPill.hidden = false;
+});
+
+/* ---------- seleccionar varias cosas: mover juntas, copiar, pegar, borrar ---------- */
+const MS = { on: false, overlay: null, pill: null, items: [], clip: null, band: null, drag: null };
+async function startMultiSelect() {
+  if (!R.viewer || MS.on) return;
+  await setTool("type");
+  await setMode(ED.STAMP); // en modo edición PDF.js trae como editables todos los agregados de la hoja
+  MS.on = true; MS.items = [];
+  const cr = container.getBoundingClientRect();
+  MS.overlay = el("div", { class: "msel-overlay", style: `left:${cr.left}px;top:${cr.top}px;width:${cr.width}px;height:${cr.height}px` });
+  MS.pill = el("div", { class: "zoom-pill msel-pill", role: "group", "aria-label": "Selección" },
+    el("button", { class: "zp-fit", onclick: msCopy, text: "Copiar" }),
+    el("button", { class: "zp-fit", onclick: msPaste, text: "Pegar" }),
+    el("button", { class: "zp-fit", onclick: msDelete, text: "Borrar" }),
+    el("button", { class: "zp-fit msel-done", onclick: stopMultiSelect, text: "Listo" }));
+  $("#reader").append(MS.overlay, MS.pill);
+  MS.overlay.addEventListener("pointerdown", msDown);
+  MS.overlay.addEventListener("pointermove", msMove);
+  MS.overlay.addEventListener("pointerup", msUp);
+  MS.overlay.addEventListener("pointercancel", msUp);
+  MS.overlay.addEventListener("wheel", e => { container.scrollTop += e.deltaY; }, { passive: true });
+  toast("Arrastra el dedo para rodear lo que quieras. Después arrástralo para moverlo todo junto.", 4200);
+}
+function msEditors() {
+  const out = [];
+  for (const pg of document.querySelectorAll("#viewer .page")) {
+    const i = +pg.dataset.pageNumber - 1;
+    for (const ed of R.ui?.getEditors?.(i) || []) if (ed.div?.isConnected) out.push(ed);
+  }
+  return out;
+}
+const msBox = () => {
+  let b = null;
+  for (const ed of MS.items) { const r = ed.div.getBoundingClientRect(); b = b ? { l: Math.min(b.l, r.left), t: Math.min(b.t, r.top), r: Math.max(b.r, r.right), b: Math.max(b.b, r.bottom) } : { l: r.left, t: r.top, r: r.right, b: r.bottom }; }
+  return b;
+};
+function msMark() { for (const ed of msEditors()) ed.div.classList.toggle("msel-on", MS.items.includes(ed)); }
+function msDown(e) {
+  MS.overlay.setPointerCapture(e.pointerId);
+  const b = msBox();
+  if (b && e.clientX >= b.l - 10 && e.clientX <= b.r + 10 && e.clientY >= b.t - 10 && e.clientY <= b.b + 10) {
+    MS.drag = { x: e.clientX, y: e.clientY, list: MS.items.map(ed => { const pr = ed.parent?.div?.getBoundingClientRect(); return { ed, x0: ed.x, y0: ed.y, pw: pr?.width || 1, ph: pr?.height || 1 }; }) };
+    for (const d of MS.drag.list) try { d.ed.drag(0, 0); } catch {}
+    return;
+  }
+  MS.band = { x: e.clientX, y: e.clientY, node: el("div", { class: "msel-band" }) };
+  MS.overlay.append(MS.band.node);
+  msMove(e);
+}
+function msMove(e) {
+  if (MS.drag) {
+    for (const d of MS.drag.list) {
+      const nx = Math.min(1 - d.ed.width, Math.max(0, d.x0 + (e.clientX - MS.drag.x) / d.pw));
+      const ny = Math.min(1 - d.ed.height, Math.max(0, d.y0 + (e.clientY - MS.drag.y) / d.ph));
+      moveEditor(d.ed, nx, ny);
+    }
+    return;
+  }
+  if (!MS.band) return;
+  const o = MS.overlay.getBoundingClientRect(), x = Math.min(MS.band.x, e.clientX), y = Math.min(MS.band.y, e.clientY);
+  Object.assign(MS.band.node.style, { left: x - o.left + "px", top: y - o.top + "px", width: Math.abs(e.clientX - MS.band.x) + "px", height: Math.abs(e.clientY - MS.band.y) + "px" });
+}
+function msUp(e) {
+  if (MS.drag) {
+    const list = MS.drag.list; MS.drag = null;
+    const moved = list.filter(d => Math.abs(d.ed.x - d.x0) + Math.abs(d.ed.y - d.y0) > 0.001).map(d => ({ ...d, x1: d.ed.x, y1: d.ed.y }));
+    for (const d of moved) d.ed.translationDone?.();
+    if (moved.length) {
+      R.ui.addCommands({ cmd: () => moved.forEach(d => moveEditor(d.ed, d.x1, d.y1, true)), undo: () => moved.forEach(d => moveEditor(d.ed, d.x0, d.y0, true)), mustExec: false });
+      markDirty();
+    }
+    return;
+  }
+  if (!MS.band) return;
+  const r = MS.band.node.getBoundingClientRect(); MS.band.node.remove(); MS.band = null;
+  const tap = r.width < 6 && r.height < 6;
+  MS.items = msEditors().filter(ed => {
+    const b = ed.div.getBoundingClientRect();
+    return tap ? (e.clientX >= b.left && e.clientX <= b.right && e.clientY >= b.top && e.clientY <= b.bottom)
+      : b.right > r.left && b.left < r.right && b.bottom > r.top && b.top < r.bottom;
+  });
+  msMark();
+  if (!MS.items.length && !tap) toast("No quedó nada adentro. Prueba rodeando un poco más grande.");
+}
+function msSelectInUi() {
+  R.ui.unselectAll?.();
+  for (const ed of MS.items) R.ui.toggleSelected?.(ed);
+}
+function msCopy() {
+  if (!MS.items.length) { toast("Primero rodea lo que quieras copiar"); return; }
+  msSelectInUi();
+  const dt = new DataTransfer();
+  R.ui.copy(new ClipboardEvent("copy", { clipboardData: dt }));
+  MS.clip = dt.getData("application/pdfjs") || null;
+  R.ui.unselectAll?.();
+  toast(MS.clip ? `Copiado (${MS.items.length}). Ve a otra hoja y toca Pegar.` : "No pude copiar esto");
+}
+async function msPaste() {
+  if (!MS.clip) { toast("Primero copia algo"); return; }
+  const page = R.viewer.currentPageNumber - 1, before = new Set([...R.ui.getEditors(page)].map(e => e.id));
+  const dt = new DataTransfer(); dt.setData("application/pdfjs", MS.clip);
+  await R.ui.paste(new ClipboardEvent("paste", { clipboardData: dt }));
+  await sleep(120);
+  const added = [...R.ui.getEditors(page)].filter(e => !before.has(e.id));
+  // si cae justo encima de lo copiado, se corre un poquito para que se vea
+  for (const ed of added) try { moveEditor(ed, Math.min(1 - ed.width, ed.x + 0.03), Math.min(1 - ed.height, ed.y + 0.03), true); } catch {}
+  R.ui.unselectAll?.();
+  MS.items = added; msMark(); markDirty();
+  toast(added.length ? "Pegado. Arrástralo para acomodarlo." : "No pude pegar acá");
+}
+function msDelete() {
+  if (!MS.items.length) { toast("Primero rodea lo que quieras borrar"); return; }
+  msSelectInUi();
+  R.ui.delete();
+  MS.items = []; msMark(); markDirty();
+}
+async function stopMultiSelect() {
+  if (!MS.on) return;
+  MS.on = false; MS.items = []; msMark();
+  MS.overlay?.remove(); MS.pill?.remove(); MS.overlay = MS.pill = null;
+  R.ui?.unselectAll?.();
+  await setTool("type");
 }
 
 /* ---------- mover lo agregado y editar imágenes ----------
@@ -1872,7 +2071,8 @@ $("#moreBtn").onclick = () => {
     group("Insertar",
       menuItem("i-addpage", "Agregar hojas", () => addPagesSheet(), { sub: "Lisas, rayadas, para tipear, punteadas, cuadriculadas, de otro PDF o una imagen" }),
       menuItem("i-palette", "Portada y hojas", () => coverAndPagesSheet(), { sub: "Cambiar la portada y cuántas hojas tiene" }),
-      menuItem("i-image", "Imagen sobre esta página", () => $("#imageInput").click())),
+      menuItem("i-image", "Imagen, sticker, forma o texto", () => addMenu()),
+      menuItem("i-pen", "Seleccionar varias cosas", () => startMultiSelect(), { sub: "Para moverlas juntas, copiarlas, pegarlas o borrarlas" })),
     group(`Página ${n}`,
       menuItem("i-file", "Duplicar en blanco", () => runPageOp("duplicateBlank", [], n + 1, "Copia en blanco lista"), { sub: "Una copia vacía para seguir escribiendo" }),
       menuItem("i-redo", "Girar", () => runPageOp("rotatePage", [90], n, "Página girada")),

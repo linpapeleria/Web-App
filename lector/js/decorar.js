@@ -1,0 +1,215 @@
+// Decorar: stickers, formas y texto con tipografías. Todo se agrega a la hoja como imagen
+// (se mueve con pulsación larga y se agranda como cualquier imagen).
+
+export const DECO_COLORS = ["#6B4D84", "#9A72B5", "#E06C5A", "#E3C157", "#6E9E6A", "#4F8DBF", "#2F2A36", "#FFFFFF"];
+export const FONTS = [
+  { name: "Fraunces", css: '600 {s}px "Fraunces", Georgia, serif' },
+  { name: "Playfair", css: '700 {s}px "Playfair Display", Georgia, serif' },
+  { name: "DM Sans", css: '500 {s}px "DM Sans", system-ui, sans-serif' },
+  { name: "Caveat", css: '700 {s}px "Caveat", cursive' },
+  { name: "Patrick Hand", css: '400 {s}px "Patrick Hand", cursive' },
+  { name: "Dancing", css: '700 {s}px "Dancing Script", cursive' },
+  { name: "Pacifico", css: '400 {s}px "Pacifico", cursive' },
+  { name: "Amatic", css: '700 {s}px "Amatic SC", cursive' },
+];
+export const SHAPES = [
+  ["linea", "Línea"], ["flecha", "Flecha"], ["rect", "Rectángulo"], ["redondeado", "Redondeado"],
+  ["circulo", "Círculo"], ["estrella", "Estrella"], ["corazon", "Corazón"], ["burbuja", "Globo de diálogo"],
+];
+
+const toFile = (canvas, name) => new Promise(r => canvas.toBlob(b => r(b ? new File([b], name, { type: "image/png" }) : null), "image/png"));
+
+/* ---------- formas ---------- */
+export function drawShape(canvas, { shape, color, stroke = 8, fill = false }) {
+  const line = shape === "linea" || shape === "flecha";
+  const W = line ? 900 : 600, H = line ? 120 : (shape === "burbuja" ? 480 : 600);
+  canvas.width = W; canvas.height = H;
+  const g = canvas.getContext("2d");
+  g.clearRect(0, 0, W, H);
+  g.strokeStyle = g.fillStyle = color;
+  g.lineWidth = stroke; g.lineCap = "round"; g.lineJoin = "round";
+  const p = stroke / 2 + 6;
+  const done = () => { if (fill && !line) g.fill(); g.stroke(); };
+  g.beginPath();
+  if (shape === "linea") { g.moveTo(p, H / 2); g.lineTo(W - p, H / 2); g.stroke(); return canvas; }
+  if (shape === "flecha") {
+    const head = Math.max(34, stroke * 3.4);
+    g.moveTo(p, H / 2); g.lineTo(W - p - 2, H / 2); g.stroke();
+    g.beginPath(); g.moveTo(W - p - head, H / 2 - head * 0.7); g.lineTo(W - p, H / 2); g.lineTo(W - p - head, H / 2 + head * 0.7); g.stroke();
+    return canvas;
+  }
+  if (shape === "rect") g.rect(p, p, W - 2 * p, H - 2 * p);
+  else if (shape === "redondeado") rr(g, p, p, W - 2 * p, H - 2 * p, 70);
+  else if (shape === "circulo") g.ellipse(W / 2, H / 2, W / 2 - p, H / 2 - p, 0, 0, Math.PI * 2);
+  else if (shape === "estrella") {
+    for (let i = 0; i < 10; i++) {
+      const a = -Math.PI / 2 + i * Math.PI / 5, r = i % 2 ? (W / 2 - p) * 0.42 : W / 2 - p;
+      g.lineTo(W / 2 + Math.cos(a) * r, H / 2 + Math.sin(a) * r * 0.98 + 18);
+    }
+    g.closePath();
+  } else if (shape === "corazon") {
+    const x = W / 2, t = p + 60, b = H - p;
+    g.moveTo(x, b); g.bezierCurveTo(x - 330, t + 200, x - 180, t - 110, x, t + 70);
+    g.bezierCurveTo(x + 180, t - 110, x + 330, t + 200, x, b); g.closePath();
+  } else if (shape === "burbuja") {
+    rr(g, p, p, W - 2 * p, H - 2 * p - 90, 60);
+    g.stroke(); if (fill) g.fill();
+    g.beginPath(); g.moveTo(W * 0.28, H - 90 - p); g.lineTo(W * 0.22, H - p); g.lineTo(W * 0.42, H - 90 - p);
+    if (fill) { g.fill(); g.beginPath(); g.moveTo(W * 0.28, H - 90 - p); g.lineTo(W * 0.22, H - p); g.lineTo(W * 0.42, H - 90 - p); }
+    g.stroke(); return canvas;
+  }
+  done();
+  return canvas;
+}
+function rr(g, x, y, w, h, r) {
+  g.moveTo(x + r, y); g.arcTo(x + w, y, x + w, y + h, r); g.arcTo(x + w, y + h, x, y + h, r);
+  g.arcTo(x, y + h, x, y, r); g.arcTo(x, y, x + w, y, r); g.closePath();
+}
+
+/* ---------- texto con tipografía ---------- */
+export async function drawText(canvas, { text, font, color, align = "center" }) {
+  const f = FONTS.find(x => x.name === font) || FONTS[0];
+  const size = 120, css = f.css.replace("{s}", size);
+  await document.fonts.load(css).catch(() => {});
+  const g = canvas.getContext("2d");
+  g.font = css;
+  const lines = (text || "Tu texto").split("\n");
+  const widths = lines.map(l => g.measureText(l || " ").width);
+  const lh = size * 1.25, pad = 30;
+  const W = Math.ceil(Math.max(...widths) + pad * 2), H = Math.ceil(lines.length * lh + pad * 2);
+  canvas.width = Math.min(W, 4000); canvas.height = Math.min(H, 4000);
+  g.font = css; g.fillStyle = color; g.textBaseline = "middle";
+  g.textAlign = align;
+  const x = align === "left" ? pad : align === "right" ? canvas.width - pad : canvas.width / 2;
+  lines.forEach((l, i) => g.fillText(l, x, pad + lh * i + lh / 2));
+  return canvas;
+}
+
+/* línea fina de un color, para subrayar o tachar texto del PDF */
+export function lineFile(color) {
+  const c = document.createElement("canvas"); c.width = 64; c.height = 32;
+  const g = c.getContext("2d"); g.fillStyle = color; g.fillRect(0, 12, 64, 8);
+  return toFile(c, "linea.png");
+}
+
+/* ---------- hojas para elegir ---------- */
+// ctx: { openSheet, closeSheet, el, toast, colorWheel, addImage(file), store, icon }
+function colorRow(ctx, get, set) {
+  const { el } = ctx;
+  let wheel = null;
+  const panel = el("div", { class: "cw-inline", hidden: true });
+  const row = el("div", { class: "covers" },
+    ...DECO_COLORS.map(c => el("button", { class: "cv", "data-c": c, "aria-label": "Color " + c, style: `background:${c}`,
+      onclick: () => { panel.hidden = true; set(c); mark(); } })),
+    el("button", { class: "cv sw-wheel", "aria-label": "Otro color: rueda y código", onclick: () => {
+      panel.hidden = !panel.hidden;
+      if (!wheel) { wheel = ctx.colorWheel(el, { value: get(), presets: DECO_COLORS.map(c => [c, c]), onChange: hex => { set(hex); mark(); } }); panel.append(wheel.node); }
+    } }));
+  const mark = () => { for (const b of row.children) b.setAttribute("aria-pressed", String(!!b.dataset.c && b.dataset.c.toLowerCase() === get().toLowerCase())); };
+  mark();
+  return el("div", {}, row, panel);
+}
+
+export function shapesSheet(ctx) {
+  const { el } = ctx;
+  const st = { shape: "rect", color: DECO_COLORS[0], stroke: 10, fill: false };
+  const cv = el("canvas", { class: "deco-preview" });
+  const paint = () => drawShape(cv, st);
+  const chips = el("div", { class: "chips" }, ...SHAPES.map(([k, t]) => el("button", { class: "chip", "data-k": k, text: t, onclick: () => { st.shape = k; mark(); paint(); } })));
+  const mark = () => { for (const b of chips.children) b.setAttribute("aria-pressed", String(b.dataset.k === st.shape)); };
+  const stroke = el("input", { type: "range", min: "2", max: "40", step: "1", value: String(st.stroke), "aria-label": "Grosor" });
+  stroke.oninput = () => { st.stroke = +stroke.value; paint(); };
+  const fill = el("input", { type: "checkbox" }); fill.onchange = () => { st.fill = fill.checked; paint(); };
+  mark(); paint();
+  ctx.openSheet("Formas", [
+    el("div", { class: "deco-stage" }, cv),
+    chips,
+    el("div", { class: "field" }, "Color", colorRow(ctx, () => st.color, c => { st.color = c; paint(); })),
+    el("label", { class: "field" }, "Grosor", stroke),
+    el("label", { class: "check-row" }, fill, el("span", { text: "Rellena" })),
+    el("div", { class: "row end" }, el("button", { class: "btn small", onclick: async () => {
+      ctx.closeSheet(); ctx.addImage(await toFile(drawShape(document.createElement("canvas"), st), "forma.png"));
+    } }, "Agregar a la hoja")),
+  ]);
+}
+
+export function textSheet(ctx) {
+  const { el } = ctx;
+  const st = { text: "", font: "Caveat", color: DECO_COLORS[0], align: "center" };
+  const cv = el("canvas", { class: "deco-preview" });
+  let t = 0;
+  const paint = () => { clearTimeout(t); t = setTimeout(() => drawText(cv, st), 80); };
+  const ta = el("textarea", { rows: "3", placeholder: "Escribe algo lindo…", class: "deco-text" });
+  ta.oninput = () => { st.text = ta.value; paint(); };
+  const fonts = el("div", { class: "chips" }, ...FONTS.map(f => el("button", { class: "chip", "data-k": f.name, text: f.name,
+    style: `font:${f.css.replace("{s}", "15")}`, onclick: () => { st.font = f.name; mark(); paint(); } })));
+  const aligns = el("div", { class: "chips" }, ...[["left", "Izquierda"], ["center", "Centro"], ["right", "Derecha"]].map(([k, l]) =>
+    el("button", { class: "chip", "data-a": k, text: l, onclick: () => { st.align = k; mark(); paint(); } })));
+  const mark = () => {
+    for (const b of fonts.children) b.setAttribute("aria-pressed", String(b.dataset.k === st.font));
+    for (const b of aligns.children) b.setAttribute("aria-pressed", String(b.dataset.a === st.align));
+  };
+  mark(); paint();
+  ctx.openSheet("Texto con tipografía", [
+    el("div", { class: "deco-stage" }, cv),
+    el("label", { class: "field" }, "Texto", ta),
+    el("div", { class: "field" }, "Tipografía", fonts),
+    el("div", { class: "field" }, "Color", colorRow(ctx, () => st.color, c => { st.color = c; paint(); })),
+    el("div", { class: "field" }, "Alineación", aligns),
+    el("p", { class: "muted small-hint", text: "Se agrega como imagen: la mueves y la agrandas como las fotos. Las notas comunes siguen con la letra de siempre." }),
+    el("div", { class: "row end" }, el("button", { class: "btn small", onclick: async () => {
+      if (!st.text.trim()) { ctx.toast("Escribe el texto primero"); return; }
+      ctx.closeSheet(); ctx.addImage(await toFile(await drawText(document.createElement("canvas"), st), "texto.png"));
+    } }, "Agregar a la hoja")),
+  ]);
+}
+
+// Stickers: los de Lin (carpeta stickers/, listados en stickers.json) y los que sube cada persona
+let linStickers = null;
+async function loadLinStickers() {
+  if (linStickers) return linStickers;
+  try {
+    const r = await fetch("stickers/stickers.json", { cache: "no-cache" });
+    const list = r.ok ? await r.json() : [];
+    linStickers = list.filter(x => x && x.archivo).map(x => ({ name: x.nombre || "Sticker", url: "stickers/" + x.archivo }));
+  } catch { linStickers = []; }
+  return linStickers;
+}
+export async function stickersSheet(ctx) {
+  const { el, store } = ctx;
+  const lin = await loadLinStickers();
+  let mine = await store.getPref("stickers", []);
+  const input = el("input", { type: "file", accept: "image/png,image/webp,image/jpeg,image/gif", multiple: true, hidden: true });
+  const use = async url => { ctx.closeSheet(); const b = await (await fetch(url)).blob(); ctx.addImage(new File([b], "sticker.png", { type: b.type || "image/png" })); };
+  const grid = el("div", { class: "stickers" });
+  const render = () => {
+    grid.replaceChildren(
+      ...lin.map(s => el("button", { class: "stk", "aria-label": "Sticker " + s.name, onclick: () => use(s.url) }, el("img", { src: s.url, alt: "" }))),
+      ...mine.map((u, i) => el("div", { class: "stk-wrap" },
+        el("button", { class: "stk", "aria-label": "Mi sticker " + (i + 1), onclick: () => use(u) }, el("img", { src: u, alt: "" })),
+        el("button", { class: "x", "aria-label": "Quitar este sticker", onclick: async () => { mine.splice(i, 1); await store.setPref("stickers", mine); render(); } }, "✕"))),
+      el("button", { class: "stk stk-add", "aria-label": "Agregar mis stickers", onclick: () => input.click() }, ctx.icon("i-plus")));
+  };
+  input.onchange = async () => {
+    for (const f of input.files) {
+      const url = await shrinkToDataUrl(f, 512);
+      if (url) mine.unshift(url);
+    }
+    input.value = ""; mine = mine.slice(0, 60);
+    await store.setPref("stickers", mine); render();
+  };
+  render();
+  ctx.openSheet("Stickers", [
+    el("p", { class: "muted small-hint", text: lin.length ? "Toca un sticker para pegarlo en la hoja. Con + sumas los tuyos (mejor en PNG con fondo transparente)." : "Toca + para sumar tus stickers (mejor en PNG con fondo transparente). Quedan guardados para usarlos cuando quieras." }),
+    grid, input,
+  ]);
+}
+async function shrinkToDataUrl(file, max) {
+  try {
+    const bmp = await createImageBitmap(file);
+    const s = Math.min(1, max / Math.max(bmp.width, bmp.height));
+    const c = document.createElement("canvas"); c.width = Math.round(bmp.width * s); c.height = Math.round(bmp.height * s);
+    c.getContext("2d").drawImage(bmp, 0, 0, c.width, c.height); bmp.close?.();
+    return c.toDataURL("image/png");
+  } catch { return null; }
+}
