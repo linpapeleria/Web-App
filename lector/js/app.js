@@ -873,7 +873,57 @@ function showBars() {
 /* ---------- pasar hojas como en un libro (vista página por página) ----------
    La hoja se curva desde la esquina y sigue el dedo, como en Play Libros (ver curl.js). */
 let flipping = false;
-const curlMode = () => R.view.scroll === 3 && !R.view.spread && !matchMedia("(prefers-reduced-motion: reduce)").matches;
+const curlMode = () => R.view.scroll === 3 && (R.view.spread === 0 || R.view.spread === 2) && !matchMedia("(prefers-reduced-motion: reduce)").matches;
+/* modo revista o libro: página por página a doble página, con la portada y la contraportada solas
+   (en PDF.js, spread 2 deja la primera hoja sola y después 2-3, 4-5…) */
+const bookMode = () => R.view.scroll === 3 && R.view.spread === 2;
+function spreadOf(p, N) {
+  if (p <= 1) return [1];
+  const a = p % 2 === 0 ? p : p - 1;
+  return a + 1 <= N ? [a, a + 1] : [a];
+}
+const slide = (node, from, to, ms = 280) => node.animate(
+  [{ transform: `translateX(${from}px)` }, { transform: `translateX(${to}px)` }],
+  { duration: ms, easing: "cubic-bezier(.45,.05,.55,.95)", fill: "forwards" }).finished.catch(() => {});
+/* la hoja derecha pasa hacia la izquierda (o vuelve). Con la portada la revista se abre:
+   primero se corre a la derecha y después se da vuelta; con la contraportada se cierra. */
+async function beginSpreadCurl(dir, corner) {
+  const v = R.viewer, N = v.pagesCount, cur = v.currentPageNumber;
+  const now = spreadOf(cur, N);
+  const start = dir > 0 ? now[now.length - 1] + 1 : now[0] - 1;
+  if (start < 1 || start > N) return null;
+  const tgt = spreadOf(start, N);
+  const els = now.map(pageEl);
+  if (els.some(e => !e)) return null;
+  const rs = els.map(e => e.getBoundingClientRect());
+  const W = rs[0].width, H = rs[0].height, top = rs[0].top;
+  if (!W) return null;
+  const spine = rs.length === 2 ? (rs[0].right + rs[1].left) / 2 : rs[0].left + W / 2;
+  const right = { left: spine, top, width: W, height: H, right: spine + W, bottom: top + H };
+  // cada vista tiene hoja izquierda y derecha; la portada no tiene izquierda y la contraportada no tiene derecha
+  const sides = list => list.length === 2 ? [list[0], list[1]] : list[0] === 1 ? [null, 1] : [list[0], null];
+  const [curL, curR] = sides(now), [tgtL, tgtR] = sides(tgt);
+  const leaf = dir > 0 ? curR : tgtR, backP = dir > 0 ? tgtL : curL;
+  if (!leaf || !backP) return null;
+  flipping = true;
+  for (const p of tgt) if (!(await waitRendered(p, 1500))) { flipping = false; return null; }
+  if (v.currentPageNumber !== cur) { flipping = false; return null; }
+  const snap = p => p ? snapPage(now.includes(p) ? pageEl(p) : v.getPageView(p - 1).div) : null;
+  const c = makeCurl({ front: snap(leaf), backPage: snap(backP),
+    under: snap(dir > 0 ? tgtR : curR), underLeft: snap(dir > 0 ? curL : tgtL),
+    rect: right, corner, host: $("#reader"), bounds: container.getBoundingClientRect(), spread: true });
+  if (dir < 0) c.set(c.open);
+  const viewer = $("#viewer");
+  viewer.style.visibility = "hidden";
+  // una sola hoja a la vista (portada o contraportada): está centrada; se corre a su lado del lomo
+  const off0 = now.length === 1 ? (curR ? -W / 2 : W / 2) : 0;
+  const off1 = tgt.length === 1 ? (tgtR ? -W / 2 : W / 2) : 0;
+  if (off0) await slide(c.root, off0, 0);
+  return { c, dir, n: cur, target: tgt[0], pages: tgt,
+    post: off1 ? () => slide(c.root, 0, off1) : null,
+    unslide: off0 ? () => slide(c.root, 0, off0) : null,
+    restore: () => { viewer.style.visibility = ""; } };
+}
 const zoomedIn = () => container.scrollWidth > container.clientWidth + 4;
 const pageEl = n => container.querySelector(`.page[data-page-number="${n}"]`);
 /* espera a que una hoja esté dibujada; si no lo está, la manda a dibujar aunque no esté a la vista
@@ -894,6 +944,7 @@ function waitRendered(n, ms = 1500) {
    está apoyado, deja de recibir el deslizamiento): hacia adelante la hoja actual se levanta
    sobre una copia de la siguiente; hacia atrás la anterior vuelve desde el lomo, encima */
 async function beginCurl(dir, corner) {
+  if (bookMode()) return beginSpreadCurl(dir, corner);
   const v = R.viewer, n = v.currentPageNumber, target = n + dir;
   if (target < 1 || target > v.pagesCount) return null;
   const pd = pageEl(n), r = pd?.getBoundingClientRect();
@@ -916,14 +967,25 @@ function endCurl(st, complete, auto) {
   // de forma automática, la esquina se levanta en curva (si no, sería un doblez recto)
   const via = auto ? [c.W * 0.25, c.C[1] === 0 ? c.H * 0.32 : c.H * 0.68] : null;
   c.animate(to, auto ? 640 : Math.max(170, Math.min(480, d * 0.8)), async () => {
-    if (complete) { R.viewer.currentPageNumber = target; await waitRendered(target, 800); }
-    requestAnimationFrame(() => { c.remove(); flipping = false; });
+    if (complete && st.post) await st.post();
+    if (!complete && st.unslide) await st.unslide();
+    if (complete) {
+      R.viewer.currentPageNumber = target;
+      for (const p of st.pages || [target]) await waitRendered(p, 800);
+    }
+    st.restore?.();
+    requestAnimationFrame(() => requestAnimationFrame(() => { c.remove(); flipping = false; }));
   }, via);
 }
 async function turnPage(dir) {
   const v = R.viewer; if (!v || flipping) return;
   const n = v.currentPageNumber, target = n + dir;
   if (target < 1 || target > v.pagesCount) return;
+  if (bookMode() && !zoomedIn()) {
+    const st = await beginSpreadCurl(dir, "bottom");
+    if (!st) { flipping = false; dir > 0 ? v.nextPage() : v.previousPage(); return; }
+    endCurl(st, true, true); return;
+  }
   const go = () => (dir > 0 ? v.nextPage() : v.previousPage());
   if (!curlMode() || zoomedIn()) { go(); return; }
   const st = await beginCurl(dir, "bottom");
@@ -1006,7 +1068,7 @@ container.addEventListener("touchstart", e => {
   if (!(R.viewer && e.touches.length === 1 && !drawing && !flipping && !e.target.closest?.(SWIPE_SKIP))) { swipe = null; return; }
   const x = e.touches[0].clientX, y = e.touches[0].clientY;
   const cur = R.viewer.currentPageNumber, pr = pageEl(cur)?.getBoundingClientRect();
-  if (curlMode()) for (const k of [cur + 1, cur - 1]) {
+  if (curlMode()) for (const k of bookMode() ? [cur - 2, cur - 1, cur + 1, cur + 2, cur + 3] : [cur + 1, cur - 1]) {
     const pv = k >= 1 && k <= R.viewer.pagesCount && R.viewer.getPageView(k - 1);
     if (pv && pv.renderingState !== 3) try { R.viewer.renderingQueue.renderView(pv); } catch {}
   }
@@ -1665,8 +1727,9 @@ $("#moreBtn").onclick = () => {
     group("Vista",
       matchMedia("(max-width:520px)").matches ? menuItem("i-rotate", "Orientación y tamaño", () => viewSheet()) : null,
       menuItem("i-book", "Continua (deslizar hacia abajo)", () => setView({ scroll: 0, spread: 0 }), { on: v.scroll === 0 && v.spread === 0 }),
-      menuItem("i-book", "Página por página", () => setView({ scroll: 3, spread: 0, scale: "page-fit" }), { on: v.scroll === 3, sub: "Desliza a los costados para pasar de hoja" }),
-      menuItem("i-book", "Doble página", () => setView({ scroll: 0, spread: 1, scale: "page-fit" }), { on: v.spread === 1 }),
+      menuItem("i-book", "Página por página", () => setView({ scroll: 3, spread: 0, scale: "page-fit" }), { on: v.scroll === 3 && v.spread === 0, sub: "Desliza a los costados para pasar de hoja" }),
+      menuItem("i-book", "Revista o libro", () => setView({ scroll: 3, spread: 2, scale: "page-fit" }), { on: v.scroll === 3 && v.spread === 2, sub: "A doble página, con portada y contraportada solas: la hoja pasa como en una revista" }),
+      menuItem("i-book", "Doble página", () => setView({ scroll: 0, spread: 1, scale: "page-fit" }), { on: v.scroll === 0 && v.spread === 1 }),
       el("div", { class: "row", style: "padding:6px 10px;flex-wrap:wrap" },
         el("button", { class: "btn ghost small", onclick: () => { closeSheet(); zoomBy(1 / 1.2); } }, "− Zoom"),
         el("button", { class: "btn ghost small", onclick: () => { closeSheet(); zoomBy(1.2); } }, "+ Zoom"),
