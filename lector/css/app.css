@@ -401,3 +401,35 @@ svg:not(.pdfViewer *){width:22px;height:22px;fill:none;stroke:currentColor;strok
 /* candado */
 .nb-lock{position:absolute;inset:0;display:grid;place-items:center;background:var(--deep);color:#fff}
 .nb-lock svg{width:34px;height:34px;fill:none;stroke:currentColor;stroke-width:1.8}
+
+/* seleccionar y stickers en la barra de arriba */
+#selectBtn[aria-pressed="true"]{background:var(--soft);color:var(--deep)}
+#reader.lectura #selectBtn,#reader.lectura #stickerBtn{display:none}
+@media (max-width:440px){
+  .rd-top .icon-btn{width:31px}
+  .pager{padding:6px 7px;font-size:.82rem}
+}
+@media (max-width:380px){
+  .rd-top{gap:0}
+  .rd-top .icon-btn{width:29px}
+  .rd-top .icon-btn svg{width:20px;height:20px}
+  .pager{padding:5px 6px;font-size:.78rem}
+}
+
+.nb b .name-lock{display:inline-flex;vertical-align:-2px;margin-right:4px;color:var(--deep)}
+.nb b .name-lock svg{width:15px;height:15px}
+
+/* varios adornos en la portada */
+.deco-chips .chip{gap:6px}
+.deco-chips .chip-x{display:none;width:18px;height:18px;border-radius:50%;place-items:center;font-size:.7rem;background:var(--card);color:var(--deep);border:1px solid var(--line)}
+.deco-chips .chip[aria-pressed="true"] .chip-x{display:inline-grid}
+.deco-chips .chip.is-target{box-shadow:0 0 0 2px var(--acc)}
+
+/* PDF que se suman al crear un cuaderno */
+.pdf-list{display:flex;flex-direction:column;gap:6px;margin-bottom:8px}
+.pdf-list:empty{display:none}
+.pdf-item{display:flex;align-items:center;gap:8px;padding:6px 10px;border:1px solid var(--line);border-radius:10px;background:var(--card);font-size:.88rem}
+.pdf-item span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pdf-item svg{width:18px;height:18px;color:var(--deep)}
+.pdf-item .x{border:0;background:none;color:var(--deep);font-size:.85rem;padding:4px}
+.paper.rutina{background-image:linear-gradient(#F3EEF5 0 9px,transparent 9px),repeating-linear-gradient(#fff 0 11px,#DCD4DE 11px 12px);background-size:100% 33%,100% 100%}

@@ -187,16 +187,28 @@ export async function editPhoto(file, ui, opts = {}) {
     view.addEventListener("pointerup", up); view.addEventListener("pointercancel", up);
     view.addEventListener("wheel", e => { e.preventDefault(); st.zoom = Math.min(4, Math.max(1, st.zoom * (e.deltaY < 0 ? 1.08 : 1 / 1.08))); zoom.value = st.zoom; paint(); }, { passive: false });
 
+    // un solo toque cuenta: en celus lentos armar la imagen tarda, y un segundo toque
+    // cerraba la hoja que se abre después (por ejemplo las opciones del cuaderno)
+    let working = false;
     const ok = async () => {
+      if (working || done) return;
+      working = true;
+      okBtn.disabled = true; cancelBtn.disabled = true; okBtn.textContent = "Un momento…";
+      await new Promise(r => requestAnimationFrame(() => setTimeout(r, 0)));
       const a = aspect(), L = opts.outW ? Math.max(opts.outW, opts.outW / a) : 1400;
       let W = a >= 1 ? L : Math.round(L * a), H = a >= 1 ? Math.round(L / a) : L;
       if (opts.outW) { W = Math.round(opts.outW); H = Math.round(opts.outW / a); }
       const c = document.createElement("canvas");
       drawPhoto(c, { ...st }, W, H);
-      const blob = await new Promise(r => c.toBlob(r, "image/png"));
-      finish(blob ? new File([blob], "foto.png", { type: "image/png" }) : null);
+      // portada (proporción fija y sin forma recortada): JPG, mucho más rápido que PNG en el celu
+      const jpg = locked && st.shape === "recta";
+      const blob = await new Promise(r => c.toBlob(r, jpg ? "image/jpeg" : "image/png", 0.92));
+      if (done) return;
+      finish(blob ? new File([blob], jpg ? "foto.jpg" : "foto.png", { type: jpg ? "image/jpeg" : "image/png" }) : null);
       closeSheet();
     };
+    const okBtn = el("button", { class: "btn small pe-ok", onclick: ok }, "Listo");
+    const cancelBtn = el("button", { class: "btn ghost small", onclick: () => { if (working || done) return; finish(null); closeSheet(); } }, "Cancelar");
 
     const body = [
       stage,
@@ -207,10 +219,9 @@ export async function editPhoto(file, ui, opts = {}) {
       el("div", { class: "field" }, "Borde", borders, borderPanel),
       el("p", { class: "muted small-hint", text: "Arrastra la foto para elegir qué parte se ve. Con dos dedos la acercas." }),
       el("div", { class: "row end" },
-        el("button", { class: "btn ghost small", onclick: () => { finish(null); closeSheet(); } }, "Cancelar"),
-        el("button", { class: "btn small pe-ok", onclick: ok }, "Listo")),
+        cancelBtn, okBtn),
     ].filter(Boolean);
-    openSheet(opts.title || "Tu foto", body, () => finish(null));
+    openSheet(opts.title || "Tu foto", body, () => { if (!working) finish(null); });
     mark(shapes, st.shape); mark(ratios, st.ratio); mark(filters, "original"); mark(borders, "none");
     ratios.classList.toggle("dim", SQUARE_SHAPES.has(st.shape));
     requestAnimationFrame(paint);

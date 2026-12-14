@@ -86,8 +86,11 @@ function field(doc, page, x, y, w, h, { multi = false, size = 11, name = "campo"
   return f;
 }
 function check(doc, page, x, y, s) {
+  // el cuadrito va dibujado en la hoja; la casilla no lleva borde propio, así no se ven dos cuadros encimados
+  page.drawRectangle({ x, y, width: s, height: s, borderWidth: 1, borderColor: PLUM_C });
   const c = doc.getForm().createCheckBox(`tilde_${tag()}`);
-  c.addToPage(page, { x, y, width: s, height: s, borderWidth: 1, borderColor: PLUM_C, backgroundColor: rgb(1, 1, 1), textColor: PLUM_C });
+  // pdf-lib dibuja igual un borde finito aunque el grosor sea 0: va en blanco para que no se vea
+  c.addToPage(page, { x: x + 2.5, y: y + 2.5, width: s - 5, height: s - 5, borderWidth: 0, borderColor: rgb(1, 1, 1), backgroundColor: rgb(1, 1, 1), textColor: PLUM_C });
   return c;
 }
 async function heading(page, doc, text, x, y, size = 22) {
@@ -152,6 +155,30 @@ const TEMPLATES = {
     page.drawLine({ start: { x: m, y: m + 20 }, end: { x: w - m, y: m + 20 }, thickness: 0.5, color: LINE });
     page.drawLine({ start: { x: m, y: m + 2 }, end: { x: w - m, y: m + 2 }, thickness: 0.5, color: LINE });
     field(doc, page, m, m + 2, w - 2 * m, 36, { multi: true, size: 11, name: "resumen" });
+  },
+  async rutina(page, doc, w, h, m) {
+    const F = await labelFont(doc);
+    await heading(page, doc, "Mi rutina", m, h - 70);
+    page.drawText("Día", { x: w - m - 160, y: h - 66, size: 11, font: F.reg, color: PLUM_C });
+    page.drawLine({ start: { x: w - m - 136, y: h - 68 }, end: { x: w - m, y: h - 68 }, thickness: 0.6, color: LINE });
+    field(doc, page, w - m - 134, h - 70, 134, 18, { name: "dia" });
+    const parts = ["Mañana", "Tarde", "Noche"], rows = 6, rh = 24, head = 24, gap = 14;
+    let y = h - 96;
+    for (const name of parts) {
+      page.drawRectangle({ x: m, y: y - head, width: w - 2 * m, height: head, color: SOFT });
+      page.drawText(name, { x: m + 10, y: y - 16, size: 12, font: F.bold, color: PLUM_C });
+      y -= head;
+      for (let r = 0; r < rows; r++) {
+        y -= rh;
+        check(doc, page, m + 4, y + 5, 14);
+        page.drawLine({ start: { x: m + 28, y: y + 2 }, end: { x: w - m, y: y + 2 }, thickness: 0.5, color: LINE });
+        field(doc, page, m + 30, y + 4, w - 2 * m - 32, rh - 8, { size: 12, name: "rutina" });
+      }
+      y -= gap;
+    }
+    page.drawText("Notas", { x: m, y: y - 14, size: 11, font: F.bold, color: PLUM_C });
+    for (let ly = y - 34; ly > m; ly -= 18) page.drawLine({ start: { x: m, y: ly }, end: { x: w - m, y: ly }, thickness: 0.5, color: LINE });
+    field(doc, page, m, m + 2, w - 2 * m, y - 24 - m, { multi: true, size: 11, name: "notas" });
   },
   async pendientes(page, doc, w, h, m) {
     const F = await labelFont(doc);
@@ -405,6 +432,53 @@ export async function extractPages(bytes, from, to) {
   const fields = acroFields(doc);
   for (let i = fields.size() - 1; i >= 0; i--) if (gone.has(fields.get(i).toString())) fields.remove(i);
   return save(doc);
+}
+
+/* ---------- sangrado (bleed): los bordes de más que se dejan para la imprenta ----------
+   Si el PDF los trae, en doble página se ven repetidos en el lomo. Se recorta cambiando el
+   CropBox (lo que se ve) y se guarda el original en /LinCropOrig para poder volver atrás.
+   Las anotaciones no se mueven: sus coordenadas no dependen del CropBox. */
+const box4 = b => [b.x, b.y, b.width, b.height];
+function trimOf(page) {
+  if (!page.node.get(PDFName.of("TrimBox"))) return null;
+  const t = page.getTrimBox(), c = page.getCropBox();
+  const smaller = t.width < c.width - 1 || t.height < c.height - 1;
+  return smaller ? t : null;
+}
+/** Cuántas hojas traen un TrimBox más chico que lo que se ve (count), y si ya está recortado. */
+export async function bleedInfo(bytes) {
+  const doc = await load(bytes);
+  let n = 0, trimmed = 0;
+  for (const p of doc.getPages()) { if (trimOf(p)) n++; if (p.node.get(PDFName.of("LinCropOrig"))) trimmed++; }
+  return { bytes, count: trimmed ? -trimmed : n };
+}
+/** Recorta el sangrado: al TrimBox del PDF, o mm milímetros de cada borde si no lo trae. */
+export async function trimBleed(bytes, mm = null) {
+  const doc = await load(bytes);
+  let done = 0;
+  for (const p of doc.getPages()) {
+    const c = p.getCropBox();
+    let t = mm == null ? trimOf(p) : null;
+    if (!t && mm != null) { const d = mm * 72 / 25.4; if (c.width > 4 * d && c.height > 4 * d) t = { x: c.x + d, y: c.y + d, width: c.width - 2 * d, height: c.height - 2 * d }; }
+    if (!t) continue;
+    if (!p.node.get(PDFName.of("LinCropOrig"))) p.node.set(PDFName.of("LinCropOrig"), doc.context.obj(box4(c)));
+    p.setCropBox(t.x, t.y, t.width, t.height);
+    done++;
+  }
+  if (!done) throw new Error(mm == null ? "Este PDF no trae marcado el sangrado." : "Las hojas son muy chicas para recortar eso.");
+  return { bytes: await save(doc), count: done };
+}
+/** Vuelve a mostrar el sangrado que se había recortado. */
+export async function restoreBleed(bytes) {
+  const doc = await load(bytes);
+  let done = 0;
+  for (const p of doc.getPages()) {
+    const o = p.node.lookup(PDFName.of("LinCropOrig"));
+    if (!(o instanceof PDFArray)) continue;
+    const [x, y, w, h] = o.asArray().map(n => n.asNumber());
+    p.setCropBox(x, y, w, h); p.node.delete(PDFName.of("LinCropOrig")); done++;
+  }
+  return { bytes: await save(doc), count: done };
 }
 
 /** Convierte una imagen (png/jpg) en un PDF de una página, para insertarla como hoja. */

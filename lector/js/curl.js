@@ -139,8 +139,13 @@ export function snapPage(pageDiv) {
   copyState(pageDiv, snap);
   // las medidas de PDF.js (--total-scale-factor y compañía) se heredan del visor: la copia
   // las necesita para que el texto quede del mismo tamaño y sobre los mismos renglones
-  const cs = getComputedStyle(pageDiv);
+  // en "Página por página" la hoja siguiente no está dentro del visor (PDF.js la saca), y sin
+  // el visor su escala vuelve a 1: el texto salía más grande. Se toman las medidas de una hoja
+  // que sí está a la vista y después las propias de la hoja.
+  const src = pageDiv.isConnected ? pageDiv : (document.querySelector("#viewer .page") || document.querySelector("#viewer") || pageDiv);
+  const cs = getComputedStyle(src);
   for (const name of cs) if (name.startsWith("--")) snap.style.setProperty(name, cs.getPropertyValue(name));
+  for (const name of pageDiv.style) if (name.startsWith("--")) snap.style.setProperty(name, pageDiv.style.getPropertyValue(name));
   for (const [k, val] of Object.entries({ position: "absolute", left: "0", top: "0", margin: "0", width: "100%", height: "100%", border: "0" }))
     snap.style.setProperty(k, val, "important");
   return snap;
