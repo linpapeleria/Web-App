@@ -13,6 +13,7 @@
    ================================================================ */
 :root{color-scheme:light;
   --bg:#FAF6F2;--card:#fff;--ink:#2F2A36;--muted:#77707D;--line:#E6DDE4;
+  --ultraFondo:#6B4D84;--ultraLetra:#F8D7E6; /* botón de Ultra: violeta fuerte y letras rosas */
   --a:#9A72B5;--d:#694E7B;--l:#F2ECF5;--m:#D9C9E3;
   --display:"Fraunces",Georgia,serif;--body:"DM Sans",system-ui,-apple-system,"Segoe UI",sans-serif;--hand:"Caveat","Segoe Print",cursive}
 *{box-sizing:border-box;min-width:0}
@@ -48,6 +49,9 @@ form{display:grid;gap:16px}
 .tier b{display:block;font-family:var(--display);font-weight:600;font-size:20px}
 .tier span{font-size:14px;color:var(--muted)}
 .tier[aria-pressed=true]{border-color:var(--a);background:var(--l);box-shadow:0 0 0 2px var(--a) inset}
+.tier[data-t=ultra]{background:var(--ultraFondo);border-color:var(--ultraFondo);color:var(--ultraLetra)}
+.tier[data-t=ultra] span{color:var(--ultraLetra);opacity:.9}
+.tier[data-t=ultra][aria-pressed=true]{background:var(--ultraFondo);box-shadow:0 0 0 3px var(--ultraLetra) inset,0 0 0 2px var(--ultraFondo)}
 label.check{display:flex;gap:10px;align-items:flex-start;margin-top:12px;font-size:15px;cursor:pointer}
 input[type=checkbox]{width:22px;height:22px;accent-color:var(--a);flex:none;margin:1px 0 0}
 .colortop{display:flex;gap:14px;align-items:center;margin-bottom:14px}
