@@ -22,25 +22,37 @@ const mk = (cls, parent) => { const d = document.createElement("div"); d.classNa
 
 /* front: copia de la hoja que se dobla; under: copia de la hoja de abajo (o null si abajo
    ya está la hoja real); rect: dónde está la hoja en pantalla; corner: "top" o "bottom" */
-export function makeCurl({ front, under, rect, corner = "bottom", host = document.body, bounds = null }) {
+/* spread: revista a doble página. rect es la hoja derecha; la parte doblada pasa por encima
+   de la izquierda y, al terminar, es la nueva hoja izquierda (backPage: su contenido).
+   underLeft: lo que queda debajo en la mitad izquierda. */
+export function makeCurl({ front, under, rect, corner = "bottom", host = document.body, bounds = null,
+  spread = false, backPage = null, underLeft = null }) {
   const W = rect.width, H = rect.height;
-  const root = mk("curl");
+  const root = mk("curl" + (spread ? " curl-spread" : ""));
   // la parte doblada puede asomar por arriba o por abajo de la hoja, pero no tapa las barras
   const top = bounds ? Math.min(rect.top, bounds.top) : rect.top - H;
   const bottom = bounds ? Math.max(rect.bottom, bounds.bottom) : rect.bottom + H;
-  Object.assign(root.style, { left: rect.left + "px", top: top + "px", width: W + "px", height: bottom - top + "px" });
+  const left0 = spread ? rect.left - W : rect.left;
+  Object.assign(root.style, { left: left0 + "px", top: top + "px", width: (spread ? 2 * W : W) + "px", height: bottom - top + "px" });
   const box = mk("curl-box", root);
   box.style.height = H + "px"; box.style.top = rect.top - top + "px";
+  if (spread) { box.style.left = W + "px"; box.style.width = W + "px"; }
   const pv = el => { const w = mk("pdfViewer curl-pv"); w.append(el); return w; };
+  if (underLeft) { const u = mk("curl-under curl-under-left", box); u.style.left = -W + "px"; u.append(pv(underLeft)); }
   if (under) { const u = mk("curl-under", box); u.append(pv(under)); }
   const fr = mk("curl-front", box); fr.append(pv(front));
   const castBox = mk("curl-castbox", box);
   const cast = mk("curl-cast", castBox);
   const flap = mk("curl-flap", box);
   const back = mk("curl-back", flap);
-  const ghost = front.cloneNode(true);
-  copyState(front, ghost);
-  const gh = mk("curl-ghost", back); gh.append(pv(ghost));
+  if (backPage) {
+    // el dorso es la hoja siguiente: se espeja de antemano para que, doblada, se lea derecha
+    const bp = mk("curl-backpage", back); bp.append(pv(backPage));
+  } else {
+    const ghost = front.cloneNode(true);
+    copyState(front, ghost);
+    const gh = mk("curl-ghost", back); gh.append(pv(ghost));
+  }
   const fshade = mk("curl-fshade", back);
   host.append(root);
 
@@ -73,7 +85,7 @@ export function makeCurl({ front, under, rect, corner = "bottom", host = documen
     const a = 1 - 2 * n[0] * n[0], b = -2 * n[0] * n[1], d = 1 - 2 * n[1] * n[1];
     flap.style.transform = `matrix(${a},${b},${b},${d},${k * n[0]},${k * n[1]})`;
     back.style.clipPath = poly(folded);
-    flap.style.opacity = Math.max(0, Math.min(1, (F[0] + W) / (W * 0.35))).toFixed(3);
+    if (!spread) flap.style.opacity = Math.max(0, Math.min(1, (F[0] + W) / (W * 0.35))).toFixed(3);
     // sombra en el dorso, junto al doblez
     const wf = Math.max(14, Math.min(len * 0.45, 120));
     Object.assign(fshade.style, { width: L + "px", height: wf + "px",

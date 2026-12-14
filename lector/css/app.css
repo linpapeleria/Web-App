@@ -322,7 +322,16 @@ svg:not(.pdfViewer *){width:22px;height:22px;fill:none;stroke:currentColor;strok
 .curl-fshade{background:linear-gradient(to bottom,rgba(40,30,20,.28),rgba(40,30,20,.06) 45%,rgba(255,255,255,.35) 80%,rgba(255,255,255,0))}
 .curl-cast{background:linear-gradient(to bottom,rgba(0,0,0,.32),rgba(0,0,0,0))}
 .curl .curl-pv{position:absolute!important;inset:0;padding:0!important;margin:0;min-height:0!important;display:block!important}
-.curl .curl-pv>.page{box-shadow:none}
+.curl .curl-pv>.page{box-shadow:none;overflow:hidden}
+.curl-under-left{width:100%;height:100%}
+.curl-backpage{position:absolute;inset:0;transform:scaleX(-1)}
+.curl-spread .curl-back{background:#fff}
+/* en la hoja que se dobla no se ven los campos ni los marcos de edición, solo lo escrito */
+.curl .annotationLayer :is(input,textarea,select){background:none!important;border-color:transparent!important;box-shadow:none!important;outline:none!important}
+.curl .annotationLayer .buttonWidgetAnnotation,.curl .photo-slots,.curl .annotationLayer .linkAnnotation{background:none!important;border:0!important;box-shadow:none!important}
+.curl .annotationEditorLayer *{outline:none!important;box-shadow:none!important}
+.curl .photo-slots{display:none!important}
+.curl .annotationEditorLayer .resizers,.curl .annotationEditorLayer .editToolbar{display:none!important}
 /* la hoja centrada en la pantalla cuando entra entera (como en Acrobat) */
 .pdfViewer{min-height:100%;box-sizing:border-box;display:flex;flex-direction:column;justify-content:center}
 .pdfViewer>.page,.pdfViewer>.spread{flex:none}
