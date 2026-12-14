@@ -1261,12 +1261,20 @@ async function toggleSound() {
   toast(R.sound ? "Suena al pasar de hoja" : "Sin sonido al pasar de hoja");
 }
 
-/* ---------- leer en voz alta ---------- */
+/* ---------- leer en voz alta ----------
+   En la app de Android se usa la voz del propio Android (el navegador interno no trae voz);
+   en el navegador, la voz del sistema. Lee de a frases cortas, así se puede pausar y seguir. */
 let reading = null;
-async function readAloud() {
-  if (!("speechSynthesis" in window)) { toast("Este navegador no puede leer en voz alta"); return; }
-  stopReading();
-  const n = R.viewer.currentPageNumber;
+const nativeTTS = () => (globalThis.Capacitor?.isNativePlatform?.() && globalThis.Capacitor.Plugins?.TextToSpeech) || null;
+function webVoices() {
+  return new Promise(res => {
+    const v = speechSynthesis.getVoices();
+    if (v.length) return res(v);
+    const t = setTimeout(() => res(speechSynthesis.getVoices()), 1200);
+    speechSynthesis.addEventListener("voiceschanged", () => { clearTimeout(t); res(speechSynthesis.getVoices()); }, { once: true });
+  });
+}
+async function pageTextFor(n) {
   const page = await R.pdf.getPage(n);
   const tc = await page.getTextContent();
   let text = "", lastY = null;
@@ -1279,27 +1287,65 @@ async function readAloud() {
   }
   // también lo tipeado en las casillas de esta hoja
   const typed = [...document.querySelectorAll(`.page[data-page-number="${n}"] .annotationLayer input[type=text], .page[data-page-number="${n}"] .annotationLayer textarea`)].map(i => i.value.trim()).filter(Boolean);
-  text = [text, ...typed].join(". ").replace(/\s+/g, " ").replace(/(\.\s*){2,}/g, ". ").trim();
-  if (!text.replace(/[.\s]/g, "")) { toast("Esta hoja no tiene texto para leer"); return; }
-  const voices = speechSynthesis.getVoices();
-  const voice = voices.find(v => /^es-(AR|419|MX|US)/i.test(v.lang)) || voices.find(v => /^es/i.test(v.lang));
-  const chunks = text.match(/[^.!?]+[.!?]*/g) || [text];
+  return [text, ...typed].join(". ").replace(/\s+/g, " ").replace(/(\.\s*){2,}/g, ". ").trim();
+}
+async function readAloud() {
+  const native = nativeTTS();
+  if (!native && !("speechSynthesis" in window)) { toast("Este navegador no puede leer en voz alta"); return; }
+  stopReading();
+  // en el navegador, una frase vacía dentro del toque deja habilitada la voz (Chrome la pide)
+  if (!native) { try { speechSynthesis.cancel(); speechSynthesis.speak(new SpeechSynthesisUtterance(" ")); } catch {} }
+  const n = R.viewer.currentPageNumber;
+  const text = await pageTextFor(n);
+  if (!text.replace(/[.\s]/g, "")) { toast("Esta hoja no tiene texto para leer. Si es una imagen o un escaneo, no hay letras para leer."); return; }
+  const chunks = (text.match(/[^.!?;]+[.!?;]*/g) || [text]).map(c => c.trim()).filter(c => c.replace(/[.\s]/g, ""));
+  let voice = null, lang = "es-AR";
+  if (!native) {
+    const voices = await webVoices();
+    voice = voices.find(v => /^es[-_](AR|419|US|MX)/i.test(v.lang)) || voices.find(v => /^es/i.test(v.lang)) || null;
+    lang = voice?.lang || "es-ES";
+  }
+  const pause = el("button", { class: "zp-fit", text: "Pausar" });
   const pill = el("div", { class: "zoom-pill read-pill", role: "group", "aria-label": "Lectura en voz alta" },
-    el("button", { class: "zp-fit", onclick: () => { if (speechSynthesis.paused) { speechSynthesis.resume(); pause.textContent = "Pausar"; } else { speechSynthesis.pause(); pause.textContent = "Seguir"; } }, text: "Pausar" }),
-    el("button", { class: "zp-fit", onclick: stopReading, text: "Detener" }));
-  const pause = pill.firstChild;
+    pause, el("button", { class: "zp-fit", onclick: () => stopReading(), text: "Detener" }));
   $("#reader").append(pill);
-  reading = { pill, page: n };
-  chunks.forEach((c, i) => {
-    const u = new SpeechSynthesisUtterance(c.trim());
-    u.lang = voice?.lang || "es-AR"; if (voice) u.voice = voice; u.rate = 1;
-    if (i === chunks.length - 1) u.onend = () => stopReading();
-    speechSynthesis.speak(u);
-  });
+  const st = { pill, page: n, idx: 0, paused: false, stopped: false };
+  reading = st;
+  const speakOne = c => native
+    ? native.speak({ text: c, lang: "es-AR", rate: 1, queueStrategy: 0 }).catch(() => native.speak({ text: c, lang: "es-ES", rate: 1, queueStrategy: 0 }))
+    : new Promise(res => {
+        const u = new SpeechSynthesisUtterance(c);
+        u.lang = lang; if (voice) u.voice = voice; u.rate = 1;
+        u.onend = u.onerror = () => res();
+        speechSynthesis.speak(u);
+        // por si el navegador se queda callado sin avisar
+        setTimeout(res, 2000 + c.length * 120);
+      });
+  const run = async () => {
+    let spoke = false;
+    while (st.idx < chunks.length && !st.paused && !st.stopped && reading === st) {
+      const i = st.idx, t0 = Date.now();
+      await speakOne(chunks[i]);
+      if (st.paused || st.stopped || reading !== st) return;
+      if (Date.now() - t0 > 250) spoke = true;
+      st.idx = i + 1;
+    }
+    if (reading === st && !st.paused) {
+      if (!spoke && !native) toast("Tu navegador no tiene una voz en español disponible. Prueba desde la app de Android o con otro navegador.", 5000);
+      stopReading();
+    }
+  };
+  pause.onclick = () => {
+    if (!st.paused) { st.paused = true; pause.textContent = "Seguir"; native ? native.stop().catch(() => {}) : speechSynthesis.cancel(); }
+    else { st.paused = false; pause.textContent = "Pausar"; run(); }
+  };
+  run();
 }
 function stopReading() {
-  try { speechSynthesis.cancel(); } catch {}
-  reading?.pill.remove(); reading = null;
+  if (reading) { reading.stopped = true; reading.pill.remove(); }
+  reading = null;
+  const native = nativeTTS();
+  try { native ? native.stop().catch(() => {}) : window.speechSynthesis?.cancel(); } catch {}
 }
 
 /* ---------- vista ---------- */
