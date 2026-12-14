@@ -86,8 +86,11 @@ function field(doc, page, x, y, w, h, { multi = false, size = 11, name = "campo"
   return f;
 }
 function check(doc, page, x, y, s) {
+  // el cuadrito va dibujado en la hoja; la casilla no lleva borde propio, así no se ven dos cuadros encimados
+  page.drawRectangle({ x, y, width: s, height: s, borderWidth: 1, borderColor: PLUM_C });
   const c = doc.getForm().createCheckBox(`tilde_${tag()}`);
-  c.addToPage(page, { x, y, width: s, height: s, borderWidth: 1, borderColor: PLUM_C, backgroundColor: rgb(1, 1, 1), textColor: PLUM_C });
+  // pdf-lib dibuja igual un borde finito aunque el grosor sea 0: va en blanco para que no se vea
+  c.addToPage(page, { x: x + 2.5, y: y + 2.5, width: s - 5, height: s - 5, borderWidth: 0, borderColor: rgb(1, 1, 1), backgroundColor: rgb(1, 1, 1), textColor: PLUM_C });
   return c;
 }
 async function heading(page, doc, text, x, y, size = 22) {

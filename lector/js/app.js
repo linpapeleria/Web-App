@@ -138,8 +138,8 @@ async function newShelf() {
 function nbCard(d) {
   return el("div", { class: "nb" + (d.lock ? " locked" : "") },
     el("button", { class: "nb-cover", "aria-label": "Abrir " + d.name + (d.lock ? " (con candado)" : ""), onclick: () => openDoc(d.id) },
-      d.lock ? el("span", { class: "nb-lock" }, icon("i-lock")) : d.thumb ? el("img", { src: d.thumb, alt: "" }) : null),
-    el("b", { text: d.name }),
+      d.thumb ? el("img", { src: d.thumb, alt: "" }) : null),
+    el("b", {}, d.lock ? el("span", { class: "name-lock", title: "Con candado" }, icon("i-lock")) : null, d.name),
     el("small", { text: `${d.pages === 1 ? "1 página" : `${d.pages || "?"} páginas`} · ${fmtDate(d.updated)}` }),
     el("button", { class: "nb-menu", "aria-label": "Opciones de " + d.name, onclick: () => docMenu(d) }, icon("i-dots")));
 }
@@ -315,6 +315,7 @@ function inkFor(hex) {
   return (0.299 * r + 0.587 * g + 0.114 * b) < 150 ? "#FAF6F2" : "#4A3A57";
 }
 const COVER_STYLES = ["Liso", "Rayas", "Lunares", "Estrellas", "Marco"];
+const DECO_KINDS = COVER_STYLES.filter(d => d !== "Liso");
 const PAPER_NAME = { lisa: "liso", rayada: "rayado", punteada: "punteado", cuadriculada: "cuadriculado",
   tipeable: "para tipear", "tipeable-punteada": "punteado para tipear", "tipeable-cuadriculada": "cuadriculado para tipear" };
 const PAPERS = ["lisa", "rayada", "punteada", "cuadriculada", "tipeable", "tipeable-punteada", "tipeable-cuadriculada", "semanal", "mensual", "habitos", "pendientes"];
@@ -339,24 +340,23 @@ async function loadLinCovers() {
    cambian solo lo elegido en "Color de": el fondo o los adornos. */
 async function coverPicker({ initial = null, title, reopen }) {
   const designs = await loadLinCovers();
-  const st = { kind: "color", color: COVER_COLORS[0], deco: "Liso", decoColor: null, ...(initial || {}) };
+  const st = { kind: "color", color: COVER_COLORS[0], ...(initial || {}) };
+  st.decos = decoList(st);
+  delete st.deco; delete st.decoColor;
   if (st.kind === "lin" && !designs[st.i]) Object.assign(st, { kind: "color" });
-  let target = "bg";   // qué cambia de color: "bg" (fondo) o "deco" (adornos)
+  let target = "bg";   // qué cambia de color: "bg" (fondo) o el nombre de un adorno puesto
   let own = null;      // { file: imagen ya editada, orig: imagen original }
   const ownInput = el("input", { type: "file", accept: "image/png,image/jpeg,image/webp,application/pdf,.pdf", hidden: true });
   const preview = el("div", { class: "cover-preview", role: "button", tabindex: "0", "aria-label": "Vista previa de la portada" });
   const editBtn = el("button", { class: "btn ghost small", hidden: true, onclick: () => editCoverImage() }, icon("i-image"), "Editar imagen");
   const swatch = (k, attrs, ...kids) => el("button", { class: "cv", "data-k": k, ...attrs }, ...kids);
-  const targets = el("div", { class: "chips" }, ...[["bg", "Fondo"], ["deco", "Adornos"]].map(([k, t]) =>
-    el("button", { class: "chip", "data-k": k, text: t, onclick: () => { target = k; paint(); } })));
+  const targets = el("div", { class: "chips" });
+  const decoOf = k => st.decos.find(d => d.k === k);
   let customWheel = null;
   const customPanel = el("div", { class: "cw-inline", hidden: true });
   const applyColor = (hex, name) => {
     if (target === "bg") Object.assign(st, { kind: "color", color: { name, bg: hex, ink: inkFor(hex) } });
-    else {
-      st.decoColor = hex;
-      if (st.deco === "Liso") toast("Elige un adorno: estrellas, lunares, rayas o marco", 2600);
-    }
+    else { const d = decoOf(target); if (d) d.color = hex; }
     paint();
   };
   const colors = el("div", { class: "covers" },
@@ -365,15 +365,20 @@ async function coverPicker({ initial = null, title, reopen }) {
     swatch("c:#ffffff", { "aria-label": "Color blanco", style: "background:#FFFFFF", onclick: () => { customPanel.hidden = true; applyColor("#FFFFFF", "Blanco"); } }),
     swatch("c:wheel", { class: "cv sw-wheel", "aria-label": "Otro color: rueda y código", onclick: () => {
       customPanel.hidden = !customPanel.hidden;
-      const cur = target === "bg" ? st.color.bg : (st.decoColor || "#FAF6F2");
+      const cur = target === "bg" ? st.color.bg : (decoOf(target)?.color || "#FAF6F2");
       if (!customWheel) {
         customWheel = colorWheel(el, { value: cur, presets: COVER_COLORS.map(c => [c.name, c.bg]),
           onChange: hex => { colors.querySelector('[data-k="c:wheel"]')?.style.setProperty("--picked", hex); applyColor(hex, "Tu color"); } });
         customPanel.append(customWheel.node);
       } else if (!customPanel.hidden) customWheel.set?.(cur);
     } }));
-  const decos = el("div", { class: "chips" }, ...COVER_STYLES.map(d => el("button", { class: "chip", "data-k": "d:" + d, text: d,
-    onclick: () => { st.deco = d; paint(); } })));
+  // adornos: se pueden poner varios; tocar uno lo suma (y lo elige para el color), la ✕ lo quita
+  const decos = el("div", { class: "chips deco-chips" }, ...DECO_KINDS.map(d => el("button", { class: "chip", "data-k": "d:" + d,
+    onclick: e => {
+      if (e.target.closest(".chip-x")) { st.decos = st.decos.filter(x => x.k !== d); if (target === d) target = "bg"; paint(); return; }
+      if (!decoOf(d)) st.decos.push({ k: d, color: null });
+      target = d; paint();
+    } }, el("span", { text: d }), el("span", { class: "chip-x", role: "button", "aria-label": "Quitar " + d, text: "✕" }))));
   const others = el("div", { class: "covers" },
     ...designs.map((d, i) => swatch("l:" + i, { class: "cv cv-design", "aria-label": "Diseño " + d.name, style: `background-image:url("${d.url}")`,
       onclick: () => { Object.assign(st, { kind: "lin", design: d, i }); paint(); } })),
@@ -385,16 +390,18 @@ async function coverPicker({ initial = null, title, reopen }) {
   async function paint() {
     const key = st.kind === "lin" ? "l:" + st.i : st.kind;
     for (const b of others.children) b.setAttribute("aria-pressed", String(b.dataset.k === key));
-    const sel = target === "bg" ? (st.kind === "color" ? st.color.bg : "") : (st.decoColor || "");
+    if (target !== "bg" && !decoOf(target)) target = "bg";
+    targets.replaceChildren(...[["bg", "Fondo"], ...st.decos.map(d => [d.k, d.k])].map(([k, t]) =>
+      el("button", { class: "chip", "data-k": k, text: t, "aria-pressed": String(k === target), onclick: () => { target = k; paint(); } })));
+    const sel = target === "bg" ? (st.kind === "color" ? st.color.bg : "") : (decoOf(target)?.color || "");
     for (const b of colors.children) b.setAttribute("aria-pressed", String(b.dataset.k === "c:" + sel.toLowerCase() || (b.dataset.k === "c:wheel" && !!sel && !colors.querySelector(`[data-k="c:${sel.toLowerCase()}"]`))));
-    for (const b of targets.children) b.setAttribute("aria-pressed", String(b.dataset.k === target));
-    for (const b of decos.children) b.setAttribute("aria-pressed", String(b.dataset.k === "d:" + st.deco));
+    for (const b of decos.children) { const on = !!decoOf(b.dataset.k.slice(2)); b.setAttribute("aria-pressed", String(on)); b.classList.toggle("is-target", on && "d:" + target === b.dataset.k); }
     const none = st.kind === "none";
     decos.classList.toggle("dim", none); targets.classList.toggle("dim", none);
     editBtn.hidden = !(st.kind === "own" || st.kind === "lin");
     hint.textContent = none ? "Tu cuaderno empieza directo en la primera hoja."
-      : st.kind === "color" ? "Toca Fondo o Adornos y después un color: cambia solo lo elegido."
-      : "Toca dos veces la vista previa (o Editar imagen) para recortarla, darle forma o ponerle filtros. Los adornos van encima.";
+      : st.kind === "color" ? "Puedes poner varios adornos; con la ✕ quitas uno. En \"Color de\" eliges qué pintas: el fondo o un adorno."
+      : "Toca dos veces la vista previa (o Editar imagen) para recortarla, darle forma o ponerle filtros. Puedes poner varios adornos encima; con la ✕ quitas uno.";
     const my = ++painting;
     const c = document.createElement("canvas"); c.width = 168; c.height = 238;
     if (none) { preview.replaceChildren(el("span", { class: "cp-none", text: "Sin portada" })); return; }
@@ -415,7 +422,7 @@ async function coverPicker({ initial = null, title, reopen }) {
     if (!out) { paint(); return; }
     own = { file: out, orig: src };
     st.kind = "own";
-    if (target === "bg") target = "deco";
+    if (target === "bg" && st.decos.length) target = st.decos[st.decos.length - 1].k;
     paint();
   }
   ownInput.onchange = () => { const f = ownInput.files?.[0]; ownInput.value = ""; if (f) editCoverImage(f); };
@@ -433,8 +440,12 @@ async function coverPicker({ initial = null, title, reopen }) {
   paint();
   return { node, paint, state: () => ({ cover: { ...st }, own }) };
 }
-const coverMeta = c => c.kind === "color" ? { kind: "color", color: c.color, deco: c.deco, decoColor: c.decoColor || null }
-  : c.kind === "lin" ? { kind: "lin", i: c.i, deco: c.deco, decoColor: c.decoColor || null } : { kind: c.kind, deco: c.deco, decoColor: c.decoColor || null };
+const coverMeta = c => ({ kind: c.kind, ...(c.kind === "color" ? { color: c.color } : c.kind === "lin" ? { i: c.i } : {}), decos: decoList(c).map(d => ({ ...d })) });
+/** Adornos de una portada, también de las guardadas antes (un solo adorno en "deco"). */
+function decoList(c) {
+  if (Array.isArray(c?.decos)) return c.decos.filter(d => d && DECO_KINDS.includes(d.k)).map(d => ({ k: d.k, color: d.color || null }));
+  return c?.deco && c.deco !== "Liso" ? [{ k: c.deco, color: c.decoColor || null }] : [];
+}
 
 async function newNotebookSheet() {
   let style = "rayada";
@@ -546,9 +557,9 @@ async function drawCover(g, W, H, cover, own, text) {
     const blob = await (await fetch(cover.design.url)).blob();
     await drawOwn(g, W, H, { file: blob, isPdf: /pdf/i.test(blob.type) || /\.pdf$/i.test(cover.design.url) });
   } else { g.fillStyle = cover.color.bg; g.fillRect(0, 0, W, H); }
-  const onColor = cover.kind === "color";
-  drawDeco(g, W, H, cover.deco, cover.decoColor || (onColor ? cover.color.ink : "#FFFFFF"), cover.decoColor ? 0.9 : onColor ? 0.16 : 0.85);
-  if (onColor) await drawCoverTitle(g, W, H, cover.color, cover.deco, text);
+  const onColor = cover.kind === "color", list = decoList(cover);
+  for (const d of list) drawDeco(g, W, H, d.k, d.color || (onColor ? cover.color.ink : "#FFFFFF"), d.color ? 0.9 : onColor ? 0.16 : 0.85);
+  if (onColor) await drawCoverTitle(g, W, H, cover.color, list.length ? "con" : "Liso", text);
 }
 function drawDeco(g, W, H, deco, color, alpha) {
   const u = W / 1240; // escala respecto de la hoja grande

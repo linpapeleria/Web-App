@@ -415,3 +415,12 @@ svg:not(.pdfViewer *){width:22px;height:22px;fill:none;stroke:currentColor;strok
   .rd-top .icon-btn svg{width:20px;height:20px}
   .pager{padding:5px 6px;font-size:.78rem}
 }
+
+.nb b .name-lock{display:inline-flex;vertical-align:-2px;margin-right:4px;color:var(--deep)}
+.nb b .name-lock svg{width:15px;height:15px}
+
+/* varios adornos en la portada */
+.deco-chips .chip{gap:6px}
+.deco-chips .chip-x{display:none;width:18px;height:18px;border-radius:50%;place-items:center;font-size:.7rem;background:var(--card);color:var(--deep);border:1px solid var(--line)}
+.deco-chips .chip[aria-pressed="true"] .chip-x{display:inline-grid}
+.deco-chips .chip.is-target{box-shadow:0 0 0 2px var(--acc)}
