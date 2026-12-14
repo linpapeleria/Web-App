@@ -486,39 +486,16 @@ async function newNotebookSheet() {
   const picker = await coverPicker({ title, reopen });
   let t; name.oninput = () => { clearTimeout(t); t = setTimeout(picker.paint, 150); };
   const papers = paperChips(() => style, s => { style = s; picker.paint(); syncPdfOpts(); }, { withNone: true });
-  // hojas de otros PDF que se suman al final del cuaderno nuevo
-  const pdfs = [];
-  const pdfInput = el("input", { type: "file", accept: "application/pdf,.pdf", multiple: true, hidden: true });
-  const pdfList = el("div", { class: "pdf-list" });
-  const pdfBtn = el("button", { class: "btn ghost small", onclick: () => pdfInput.click() }, icon("i-file"), "Agregar un PDF");
-  const onlyPdf = el("input", { type: "checkbox" });
-  const onlyRow = el("label", { class: "check-row", hidden: true }, onlyPdf, el("span", { text: "Usar solo las páginas de los PDF subidos" }));
-  const fillHint = el("p", { class: "muted small-hint", hidden: true });
-  function syncPdfOpts() {
-    const has = pdfs.length > 0;
-    onlyRow.hidden = !has; papers.showNone(has);
-    if (!has) onlyPdf.checked = false;
-    count.disabled = onlyPdf.checked;
-    countLabel.classList.toggle("dim", onlyPdf.checked);
-    fillHint.hidden = !has || onlyPdf.checked;
-    fillHint.textContent = style === "ninguna"
-      ? "Las hojas se arman con tus PDF, uno detrás del otro y volviendo a empezar, hasta llegar a la cantidad."
-      : "Primero van las hojas en blanco que elegiste y al final las de tus PDF.";
-  }
-  onlyPdf.onchange = syncPdfOpts;
-  const renderPdfs = () => {
-    pdfList.replaceChildren(...pdfs.map((f, i) => el("div", { class: "pdf-item" }, icon("i-file"), el("span", { text: f.name }),
-      el("button", { class: "x", "aria-label": "Quitar " + f.name, onclick: () => { pdfs.splice(i, 1); renderPdfs(); } }, "✕"))));
-    count.min = pdfs.length ? "0" : "1";
-    pdfBtn.lastChild.textContent = pdfs.length ? "Agregar otro PDF" : "Agregar un PDF";
-    syncPdfOpts();
-  };
-  pdfInput.onchange = () => { for (const f of pdfInput.files) pdfs.push(f); pdfInput.value = ""; renderPdfs(); };
+  // hojas de otros PDF que se suman al cuaderno nuevo
+  const pdf = pdfSources({ papers, count, countLabel, getStyle: () => style, fewer: true,
+    hintCycle: "Las hojas se arman con tus PDF, uno detrás del otro y volviendo a empezar, hasta llegar a la cantidad.",
+    hintAppend: "Primero van las hojas en blanco que elegiste y al final las de tus PDF." });
+  const { pdfs, onlyPdf, fillHint } = pdf; function syncPdfOpts() { pdf.sync(); }
   body = [
     el("label", { class: "field" }, "Nombre", name),
     picker.node,
     el("div", { class: "field" }, "Hojas", papers),
-    el("div", { class: "field" }, "Hojas de otro PDF (si quieres)", pdfList, pdfBtn, pdfInput, onlyRow),
+    pdf.node,
     countLabel,
     fillHint,
     el("div", { class: "row end" }, el("button", { class: "btn small", onclick: oneTap(async () => {
@@ -554,6 +531,39 @@ async function newNotebookSheet() {
   ];
   reopen();
 }
+/* Elegir PDF para sumar como hojas (cuaderno nuevo y "Portada y hojas"): lista con ✕,
+   "Usar solo las páginas de los PDF subidos" (bloquea la cantidad) y la opción "Ninguna" en las hojas,
+   que arma las hojas repitiendo los PDF en orden hasta la cantidad. */
+function pdfSources({ papers, count, countLabel, getStyle, hintCycle, hintAppend, fewer = false }) {
+  const pdfs = [];
+  const pdfInput = el("input", { type: "file", accept: "application/pdf,.pdf", multiple: true, hidden: true });
+  const pdfList = el("div", { class: "pdf-list" });
+  const pdfBtn = el("button", { class: "btn ghost small", onclick: () => pdfInput.click() }, icon("i-file"), "Agregar un PDF");
+  const onlyPdf = el("input", { type: "checkbox" });
+  const onlyRow = el("label", { class: "check-row", hidden: true }, onlyPdf, el("span", { text: "Usar solo las páginas de los PDF subidos" }));
+  const fillHint = el("p", { class: "muted small-hint", hidden: true });
+  const minCount = count.min;
+  function sync() {
+    const has = pdfs.length > 0;
+    onlyRow.hidden = !has; papers.showNone(has);
+    if (!has) onlyPdf.checked = false;
+    count.disabled = onlyPdf.checked;
+    countLabel.classList.toggle("dim", onlyPdf.checked);
+    fillHint.hidden = !has || onlyPdf.checked;
+    fillHint.textContent = getStyle() === "ninguna" ? hintCycle : hintAppend;
+  }
+  onlyPdf.onchange = sync;
+  const render = () => {
+    pdfList.replaceChildren(...pdfs.map((f, i) => el("div", { class: "pdf-item" }, icon("i-file"), el("span", { text: f.name }),
+      el("button", { class: "x", "aria-label": "Quitar " + f.name, onclick: () => { pdfs.splice(i, 1); render(); } }, "✕"))));
+    if (fewer) count.min = pdfs.length ? "0" : minCount;
+    pdfBtn.lastChild.textContent = pdfs.length ? "Agregar otro PDF" : "Agregar un PDF";
+    sync();
+  };
+  pdfInput.onchange = () => { for (const f of pdfInput.files) pdfs.push(f); pdfInput.value = ""; render(); };
+  const node = el("div", { class: "field" }, "Hojas de otro PDF (si quieres)", pdfList, pdfBtn, pdfInput, onlyRow);
+  return { node, pdfs, onlyPdf, fillHint, sync, bytesList: () => Promise.all(pdfs.map(async f => new Uint8Array(await f.arrayBuffer()))) };
+}
 const paperClass = s => "paper " + s.replace(/-lapiz$/, "") + (s.endsWith("-lapiz") ? " lapiz" : "");
 function paperChips(get, set, { withNone = false } = {}) {
   const list = withNone ? ["ninguna", ...PAPERS] : PAPERS;
@@ -582,14 +592,20 @@ async function coverAndPagesSheet() {
   const keep = el("input", { type: "checkbox" }); keep.checked = true;
   const replace = el("input", { type: "checkbox" }); replace.checked = !!m.coverMade;
   const count = el("input", { type: "number", value: String(total), min: "1", max: "1000", inputmode: "numeric" });
-  const papers = paperChips(() => style, s => { style = s; });
+  const papers = paperChips(() => style, s => { style = s; pdf.sync(); }, { withNone: true });
+  const countLabel = el("label", { class: "field" }, `Hojas en total (ahora tiene ${total})`, count);
+  const pdf = pdfSources({ papers, count, countLabel, getStyle: () => style,
+    hintCycle: "Las hojas que se agregan se arman con tus PDF, uno detrás del otro y volviendo a empezar, hasta llegar al total.",
+    hintAppend: "Primero se completan las hojas que elegiste y al final se suman las de tus PDF." });
   body = [
     el("label", { class: "check-row" }, keep, el("span", { text: "Dejar la portada como está" })),
     picker.node,
     el("label", { class: "check-row" }, replace, el("span", { text: m.coverMade ? "Reemplazar la portada actual" : "Reemplazar la primera hoja (si ya es una portada)" })),
     el("p", { class: "muted small-hint", text: "Si no reemplazas, la portada nueva se agrega como primera hoja." }),
-    el("label", { class: "field" }, `Hojas en total (ahora tiene ${total})`, count),
+    countLabel,
     el("div", { class: "field" }, "Si agregas hojas, de qué tipo", papers),
+    pdf.node,
+    pdf.fillHint,
     el("div", { class: "row end" }, el("button", { class: "btn small", onclick: oneTap(() => applyCoverAndPages()) }, "Guardar")),
   ];
   const sync = () => { picker.node.classList.toggle("dim", keep.checked); replace.closest("label").classList.toggle("dim", keep.checked); };
@@ -602,7 +618,8 @@ async function coverAndPagesSheet() {
     const { cover, own } = picker.state();
     const changeCover = !keep.checked;
     const removing = !changeCover ? 0 : cover.kind === "none" && replace.checked ? 1 : 0;
-    const cut = total - removing - want + (changeCover && cover.kind !== "none" && !replace.checked ? 1 : 0);
+    const onlyPdfs = pdf.pdfs.length > 0 && pdf.onlyPdf.checked, cycle = pdf.pdfs.length > 0 && !onlyPdfs && style === "ninguna";
+    const cut = onlyPdfs ? 0 : total - removing - want + (changeCover && cover.kind !== "none" && !replace.checked ? 1 : 0);
     if (cut > 0 && !(await confirmBox("¿Quitar hojas del final?", `Se borran las últimas ${cut} hoja${cut === 1 ? "" : "s"}, con lo que tengan escrito.`, "Quitar", true))) { reopen(); return; }
     closeSheet();
     busy(true, "Acomodando tu cuaderno…");
@@ -618,12 +635,34 @@ async function coverAndPagesSheet() {
       }
       const pc = await pageOp("pageCount", bytes); // los bytes viajan al proceso de páginas y vuelven
       bytes = pc.bytes; const now = pc.count;
-      for (let have = now; have < want; have += Math.min(200, want - have))
-        bytes = (await pageOp("insertBlank", bytes, have - 1, style, Math.min(200, want - have))).bytes;
-      if (want < now) bytes = (await pageOp("removeFrom", bytes, want)).bytes;
+      if (onlyPdfs) {
+        // la cantidad no cuenta: se suman las hojas de los PDF al final, una vez cada uno
+        let have = now;
+        for (const f of pdf.pdfs) {
+          $("#busyText").textContent = `Sumando las hojas de "${f.name}"…`;
+          const res = await pageOp("insertPdf", bytes, new Uint8Array(await f.arrayBuffer()), have - 1);
+          bytes = res.bytes; have += res.count || 0;
+        }
+      } else {
+        if (cycle && want > now) {
+          $("#busyText").textContent = `Armando ${want - now} hojas con tus PDF…`;
+          bytes = (await pageOp("fillWithPdfs", bytes, await pdf.bytesList(), want - now, now)).bytes;
+        } else if (!cycle) for (let have = now; have < want; have += Math.min(200, want - have))
+          bytes = (await pageOp("insertBlank", bytes, have - 1, style, Math.min(200, want - have))).bytes;
+        if (want < now) bytes = (await pageOp("removeFrom", bytes, want)).bytes;
+        if (!cycle) {
+          let have = want;
+          for (const f of pdf.pdfs) {
+            $("#busyText").textContent = `Sumando las hojas de "${f.name}"…`;
+            const res = await pageOp("insertPdf", bytes, new Uint8Array(await f.arrayBuffer()), have - 1);
+            bytes = res.bytes; have += res.count || 0;
+          }
+        }
+      }
       await store.putFile(m.id, bytes);
       if (changeCover) Object.assign(m, { coverMade: cover.kind !== "none", coverDesign: cover.kind === "none" ? null : coverMeta(cover) });
-      m.paper = style; m.updated = Date.now();
+      if (style !== "ninguna") m.paper = style;
+      m.updated = Date.now();
       await store.putDoc(m);
       await loadPdf(new Uint8Array(await (await store.getFile(m.id)).arrayBuffer()), 1);
       busy(false); toast("Listo");
@@ -1283,22 +1322,55 @@ async function turnPage(dir) {
   endCurl(st, true, true);
 }
 
-/* ---------- sonido de hoja: un soplido corto de papel hecho con ruido filtrado ---------- */
+/* ---------- sonido de hoja: se arma con ruido, como una hoja real que se da vuelta una sola vez ----------
+   1) el roce al levantarla (un soplido que sube y baja), 2) crujidos sueltos del papel en el medio
+   y 3) un golpecito suave y grave cuando la hoja cae del otro lado. */
 R.sound = true;
 store.getPref("sound", true).then(v => { R.sound = v !== false; });
 let audioCtx = null;
+function pageTurnBuffer(a) {
+  const sr = a.sampleRate, len = 0.62, n = Math.round(sr * len);
+  const buf = a.createBuffer(1, n, sr), d = buf.getChannelData(0);
+  let seed = (Math.random() * 1e6) | 0; const rnd = () => ((seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff) * 2 - 1;
+  // 1) roce: ruido suavizado (más grave) con una curva que sube rápido y se apaga despacio
+  let lp = 0;
+  for (let i = 0; i < n; i++) {
+    const t = i / sr;
+    const env = t < 0.09 ? Math.pow(t / 0.09, 1.6) : Math.exp(-(t - 0.09) * 5.2);
+    const k = 0.18 + 0.5 * Math.min(1, t / 0.3); // se vuelve más brillante mientras la hoja sube
+    lp += k * (rnd() - lp);
+    d[i] = lp * env * 0.55;
+  }
+  // 2) crujidos: chasquidos cortos y agudos, más seguidos en la mitad del giro
+  for (let c = 0; c < 26; c++) {
+    const at = 0.04 + Math.pow(Math.random(), 0.8) * 0.36, start = Math.round(at * sr);
+    const dur = Math.round(sr * (0.002 + Math.random() * 0.006)), amp = 0.12 + Math.random() * 0.22;
+    let prev = 0;
+    for (let j = 0; j < dur && start + j < n; j++) {
+      const v = rnd(), hp = v - prev; prev = v; // solo lo agudo
+      d[start + j] += hp * amp * Math.exp(-j / (dur / 3));
+    }
+  }
+  // 3) caída: golpecito grave y corto al final
+  const land = Math.round(0.47 * sr); let lp2 = 0;
+  for (let j = 0; j < Math.round(0.09 * sr) && land + j < n; j++) {
+    lp2 += 0.08 * (rnd() - lp2);
+    d[land + j] += lp2 * 2.6 * Math.exp(-j / (0.022 * sr));
+  }
+  // fundido final y sin picos
+  let peak = 0; for (let i = 0; i < n; i++) peak = Math.max(peak, Math.abs(d[i]));
+  for (let i = 0; i < n; i++) { const t = i / n; d[i] = d[i] / (peak || 1) * 0.9 * (t > 0.92 ? (1 - t) / 0.08 : 1); }
+  return buf;
+}
 function pageSound() {
   if (!R.sound) return;
   try {
     audioCtx ||= new (window.AudioContext || window.webkitAudioContext)();
     if (audioCtx.state === "suspended") audioCtx.resume();
-    const a = audioCtx, len = 0.32, buf = a.createBuffer(1, Math.round(a.sampleRate * len), a.sampleRate), d = buf.getChannelData(0);
-    for (let i = 0; i < d.length; i++) { const t = i / d.length; d[i] = (Math.random() * 2 - 1) * Math.pow(Math.sin(Math.PI * Math.min(1, t * 1.6)), 2) * (1 - t); }
-    const src = a.createBufferSource(); src.buffer = buf;
-    const bp = a.createBiquadFilter(); bp.type = "bandpass"; bp.Q.value = 0.8;
-    bp.frequency.setValueAtTime(1800, a.currentTime); bp.frequency.exponentialRampToValueAtTime(4200, a.currentTime + len);
-    const g = a.createGain(); g.gain.value = 0.22;
-    src.connect(bp).connect(g).connect(a.destination); src.start();
+    const a = audioCtx, src = a.createBufferSource(); src.buffer = pageTurnBuffer(a);
+    const hp = a.createBiquadFilter(); hp.type = "highpass"; hp.frequency.value = 140; // sin retumbe
+    const g = a.createGain(); g.gain.value = 0.32;
+    src.connect(hp).connect(g).connect(a.destination); src.start();
   } catch {}
 }
 async function toggleSound() {
