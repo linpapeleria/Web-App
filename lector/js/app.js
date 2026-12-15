@@ -1534,21 +1534,35 @@ function applyView() {
 function applyFitScale() {
   const v = R.viewer;
   const fitting = R.view.scale === "auto" || R.view.scale === "page-fit";
-  if (!v || !fitting || R.view.spread !== 0 || innerWidth > innerHeight) return false;
+  const cols = R.view.spread ? 2 : 1;
+  // una hoja sola en compu queda como antes (entera a la vista); a doble página se ajusta siempre
+  if (!v || !fitting || (cols === 1 && innerWidth > innerHeight)) return false;
   const pv = v.getPageView((v.currentPageNumber || 1) - 1);
-  if (!pv?.pdfPage) return false;
+  if (!pv?.pdfPage || !pv.div) return false;
   const vp = pv.pdfPage.getViewport({ scale: 1, rotation: v.pagesRotation || 0 });
   const W = container.clientWidth, H = container.clientHeight;
   if (!W || !H) return false;
   const crop = R.view.crop ? (R.meta?.cropFrac ?? 0) : 0;
-  const CSS = 96 / 72;
-  const sW = (W - 6) / (vp.width * (1 - 2 * crop) * CSS), sH = (H - 24) / (vp.height * CSS);
+  const CSS = 96 / 72, unit = vp.width * CSS;
+  // lo que ocupan bordes y márgenes alrededor de cada hoja de la doble página (no cambia con el zoom)
+  let perPage = 0, around = 6;
+  // se miden los márgenes de PDF.js, sin el corrimiento del recorte anterior
+  $("#viewer").classList.remove("recorte");
+  if (cols === 2) {
+    const cs = getComputedStyle(pv.div), sp = pv.div.parentElement;
+    perPage = ["borderLeftWidth", "borderRightWidth", "marginLeft", "marginRight"].reduce((t, k) => t + (parseFloat(cs[k]) || 0), 0);
+    if (sp?.classList.contains("spread")) { const ss = getComputedStyle(sp); around += (parseFloat(ss.marginLeft) || 0) + (parseFloat(ss.marginRight) || 0); }
+  }
+  // al recortar se esconde el blanco de los costados de afuera: los dos de una hoja sola, o el
+  // izquierdo de la hoja izquierda y el derecho de la derecha en la doble página
+  const content = cols * unit - 2 * crop * unit;
+  const sW = (W - around - cols * perPage) / content, sH = (H - 24) / (vp.height * CSS);
   const sc = Math.min(sW, sH);
   v.currentScale = sc; R.fitScale = sc;
-  const pageW = vp.width * sc * CSS;
-  const on = crop > 0 && pageW > W;
+  const fullW = cols * (unit * sc + perPage);
+  const on = crop > 0 && fullW > W;
   $("#viewer").classList.toggle("recorte", on); container.classList.toggle("recorte", on);
-  $("#viewer").style.setProperty("--crop-ml", Math.round((W - pageW) / 2) + "px");
+  $("#viewer").style.setProperty("--crop-ml", Math.round((W - fullW) / 2) + "px");
   return true;
 }
 let fitTimer = 0;
@@ -2580,9 +2594,9 @@ $("#moreBtn").onclick = () => {
       matchMedia("(max-width:520px)").matches ? menuItem("i-rotate", "Orientación y tamaño", () => viewSheet()) : null,
       menuItem("i-book", "Continua (deslizar hacia abajo)", () => setView({ scroll: 0, spread: 0 }), { on: v.scroll === 0 && v.spread === 0 }),
       menuItem("i-book", "Página por página", () => setView({ scroll: 3, spread: 0, scale: "page-fit" }), { on: v.scroll === 3 && v.spread === 0, sub: "Desliza a los costados para pasar de hoja" }),
-      menuItem("i-book", "Recortar márgenes", () => toggleCrop(), { on: !!v.crop, sub: "Esconde el blanco de los costados y agranda la hoja (el PDF no cambia)" }),
       menuItem("i-book", "Revista o libro", async () => { await setView({ scroll: 3, spread: 2, scale: "page-fit" }); checkBleed(); }, { on: v.scroll === 3 && v.spread === 2, sub: "A doble página, con portada y contraportada solas: la hoja pasa como en una revista" }),
       menuItem("i-book", "Doble página", () => setView({ scroll: 0, spread: 1, scale: "page-fit" }), { on: v.scroll === 0 && v.spread === 1 }),
+      menuItem("i-book", "Recortar márgenes", () => toggleCrop(), { on: !!v.crop, sub: "Esconde el blanco de los costados y agranda la hoja, en cualquier vista (el PDF no cambia)" }),
       el("div", { class: "row", style: "padding:6px 10px;flex-wrap:wrap" },
         el("button", { class: "btn ghost small", onclick: () => { closeSheet(); zoomBy(1 / 1.2); } }, "− Zoom"),
         el("button", { class: "btn ghost small", onclick: () => { closeSheet(); zoomBy(1.2); } }, "+ Zoom"),
