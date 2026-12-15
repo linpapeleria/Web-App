@@ -635,7 +635,9 @@ new ResizeObserver(paintWheel).observe(wheel);
 /* ---------- controles ---------- */
 const P = AJUSTES.precios;
 const priceOf = k => S.format === "kit" ? P["kit" + TIERS[k].name] : S.format === "ambos" ? P[k] + P.kitConDigital : P[k];
-function tierButtons() { $("tiers").innerHTML = Object.keys(TIERS).map(k => `<button type="button" class="tier" data-t="${k}" aria-pressed="${S.tierOn && k === S.tier}"><b>${TIERS[k].name}</b><span>${S.owned ? "la que tengo" : fmt(priceOf(k))}</span></button>`).join(""); }
+function tierButtons() { $("tiers").innerHTML = Object.keys(TIERS).map(k => `<button type="button" class="tier" data-t="${k}" aria-pressed="${S.tierOn && k === S.tier}"><b>${TIERS[k].name}</b><span>${S.owned ? "la que tengo" : fmt(priceOf(k))}</span></button>`).join("");
+  if (S.owned) $("kitTxt").textContent = S.tierOn ? `+${fmt(P["kit" + TIERS[S.tier].name])}` : "";
+}
 $("ambosTxt").textContent = `+${fmt(P.kitConDigital)} por el kit.`;
 tierButtons();
 $("tiers").addEventListener("click", e => { const b = e.target.closest(".tier"); if (!b) return; if (S.tierOn && S.tier === b.dataset.t) S.tierOn = false; else { S.tierOn = true; S.tier = b.dataset.t; } tierButtons(); catButtons(); redraw(); });
@@ -645,7 +647,7 @@ function ownedLabels() {
   // y solo queda el botón del kit, que se puede marcar y desmarcar
   const k = document.querySelector('.fmt[data-f="kit"] b');
   k.textContent = S.owned ? "Sumar el kit para imprimir" : "Kit para imprimir";
-  $("kitTxt").textContent = S.owned ? `+${fmt(P.kitConDigital)}` : "Una hoja por sección, con tu nombre en la portada.";
+  $("kitTxt").textContent = S.owned ? "" : "Una hoja por sección, con tu nombre en la portada.";
   $("fmtLbl").textContent = S.owned ? "¿Quieres sumar el kit para imprimir?" : "¿Cómo la quieres?";
   document.querySelector('.fmt[data-f="ambos"]').hidden = S.owned;
   document.querySelector('.fmt[data-f="digital"]').hidden = S.owned;
@@ -736,7 +738,7 @@ function items() {
   const L = [];
   const t = TIERS[S.tier].name;
   if (!S.tierOn) {}
-  else if (S.owned) { if (hasKit()) L.push([`Kit para imprimir ${t} (ya tienes la digital)`, P.kitConDigital]); }
+  else if (S.owned) { if (hasKit()) L.push([`Kit para imprimir ${t}`, P["kit" + t]]); }
   else if (S.format === "kit") L.push([`Kit para imprimir ${t}`, P["kit" + t]]);
   else if (S.format) { L.push([`Agenda digital ${t}`, P[S.tier]]); if (S.format === "ambos") L.push([`Kit para imprimir ${t} (con tu digital)`, P.kitConDigital]); }
   if (S.hex !== ORIG) L.push([`Color ${colorName()} ${S.hex}`, P.color]);
@@ -765,7 +767,7 @@ function message() {
   const L = items(), tot = L.reduce((a, b) => a + b[1], 0), t = TIERS[S.tier].name;
   const m = ["Hola Lin 💜 Quiero personalizar mi agenda.", ""];
   const kit = `kit para imprimir ${t} (${S.size})`;
-  if (S.owned) m.push(`• Ya tengo la agenda digital ${t}` + (hasKit() ? `, sumo el ${kit} (${fmt(P.kitConDigital)})` : ""));
+  if (S.owned) m.push(`• Ya tengo la agenda digital ${t}` + (hasKit() ? `, sumo el ${kit} (${fmt(P["kit" + t])})` : ""));
   else if (S.format === "kit") m.push(`• Solo el ${kit} (${fmt(P["kit" + t])})`);
   else m.push(`• Agenda digital ${t} (${fmt(P[S.tier])})` + (S.format === "ambos" ? ` + ${kit} (${fmt(P.kitConDigital)})` : ""));
   m.push(S.hex === ORIG ? "• Color: lila original" : `• Color: ${colorName()} ${S.hex}`);
