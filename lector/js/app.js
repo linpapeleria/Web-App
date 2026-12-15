@@ -1252,7 +1252,9 @@ async function beginSpreadCurl(dir, corner) {
     unslide: off0 ? () => slide(c.root, 0, off0) : null,
     restore: () => { viewer.style.visibility = ""; } };
 }
-const zoomedIn = () => container.scrollWidth > container.clientWidth + 4;
+const zoomedIn = () => container.classList.contains("recorte")
+  ? R.viewer?.currentScale > R.fitScale * 1.02
+  : container.scrollWidth > container.clientWidth + 4;
 const pageEl = n => container.querySelector(`.page[data-page-number="${n}"]`);
 /* espera a que una hoja esté dibujada; si no lo está, la manda a dibujar aunque no esté a la vista
    (en página por página el visor tiene las demás hojas fuera de la pantalla) */
@@ -1518,10 +1520,64 @@ function applyView() {
   v.spreadMode = R.view.spread;
   if (v.pagesRotation !== (R.view.rot || 0)) v.pagesRotation = R.view.rot || 0;
   // en compu (pantalla más ancha que alta) arranca con la hoja entera a la vista
-  v.currentScaleValue = R.view.scale === "auto" && innerWidth > innerHeight ? "page-fit" : R.view.scale;
+  if (!applyFitScale()) {
+    $("#viewer").classList.remove("recorte"); container.classList.remove("recorte"); R.fitScale = 0;
+    v.currentScaleValue = R.view.scale === "auto" && innerWidth > innerHeight ? "page-fit" : R.view.scale;
+  }
   $("#viewer").classList.toggle("noche", !!R.view.night);
   $("#viewer").classList.toggle("calido", !!R.view.warm && !R.view.night);
   $("#viewer").classList.toggle("campos-ocultos", !R.view.showFields);
+}
+/* En el celu parado, una hoja sola ocupa todo el ancho de borde a borde (PDF.js deja un margen
+   de 20 px a cada lado). Con "Recortar márgenes" además se esconde el blanco de los costados de la
+   hoja y se agranda lo escrito para que llene el ancho; el PDF no cambia. */
+function applyFitScale() {
+  const v = R.viewer;
+  const fitting = R.view.scale === "auto" || R.view.scale === "page-fit";
+  if (!v || !fitting || R.view.spread !== 0 || innerWidth > innerHeight) return false;
+  const pv = v.getPageView((v.currentPageNumber || 1) - 1);
+  if (!pv?.pdfPage) return false;
+  const vp = pv.pdfPage.getViewport({ scale: 1, rotation: v.pagesRotation || 0 });
+  const W = container.clientWidth, H = container.clientHeight;
+  if (!W || !H) return false;
+  const crop = R.view.crop ? (R.meta?.cropFrac ?? 0) : 0;
+  const CSS = 96 / 72;
+  const sW = (W - 6) / (vp.width * (1 - 2 * crop) * CSS), sH = (H - 24) / (vp.height * CSS);
+  const sc = Math.min(sW, sH);
+  v.currentScale = sc; R.fitScale = sc;
+  const pageW = vp.width * sc * CSS;
+  const on = crop > 0 && pageW > W;
+  $("#viewer").classList.toggle("recorte", on); container.classList.toggle("recorte", on);
+  $("#viewer").style.setProperty("--crop-ml", Math.round((W - pageW) / 2) + "px");
+  return true;
+}
+let fitTimer = 0;
+addEventListener("resize", () => { clearTimeout(fitTimer); fitTimer = setTimeout(() => { if (R.viewer && applyFitScale()) requestAnimationFrame(fitPad); }, 150); });
+/* cuánto blanco tiene la hoja a los costados: se mira lo dibujado de la hoja actual */
+function measureCrop() {
+  const pv = R.viewer?.getPageView(R.viewer.currentPageNumber - 1);
+  const cv = pv?.div?.querySelector(".canvasWrapper canvas");
+  if (!cv || !cv.width) return null;
+  const w = 240, h = Math.round(cv.height * w / cv.width);
+  const t = document.createElement("canvas"); t.width = w; t.height = h;
+  const g = t.getContext("2d", { willReadFrequently: true });
+  g.drawImage(cv, 0, 0, w, h);
+  const d = g.getImageData(0, 0, w, h).data;
+  const ink = x => { for (let y = 0; y < h; y += 2) { const i = (y * w + x) * 4; if (d[i] + d[i + 1] + d[i + 2] < 735) return true; } return false; };
+  let L = 0; while (L < w / 2 && !ink(L)) L++;
+  let Rr = 0; while (Rr < w / 2 && !ink(w - 1 - Rr)) Rr++;
+  // se deja un poquito de aire y nunca se recorta más de un 18 % por lado
+  return Math.max(0, Math.min(0.18, Math.min(L, Rr) / w - 0.015));
+}
+async function toggleCrop() {
+  if (!R.view.crop) {
+    const f = measureCrop();
+    if (f === null) { toast("Espera a que la hoja termine de cargar"); return; }
+    if (f < 0.01) { toast("Esta hoja casi no tiene márgenes blancos para recortar"); return; }
+    R.meta.cropFrac = f; await store.putDoc(R.meta);
+  }
+  await setView({ crop: !R.view.crop, scale: R.view.scale === "page-width" ? "page-fit" : R.view.scale });
+  toast(R.view.crop ? "Márgenes recortados" : "Márgenes como en el PDF");
 }
 async function setView(patch) {
   const page = R.viewer?.currentPageNumber;
@@ -2509,6 +2565,7 @@ function viewSheet() {
     group("Tamaño",
       menuItem("i-book", "Hoja entera", () => setView({ scale: "page-fit" }), { on: v.scale === "page-fit" || (v.scale === "auto" && innerWidth > innerHeight), sub: "Ves toda la página de una vez" }),
       menuItem("i-book", "Al ancho", () => setView({ scale: "page-width" }), { on: v.scale === "page-width", sub: "La hoja ocupa todo el ancho; deslizas para ver abajo" }),
+      menuItem("i-book", "Recortar márgenes", () => toggleCrop(), { on: !!v.crop, sub: "Esconde el blanco de los costados y agranda la hoja (el PDF no cambia)" }),
       menuItem("i-book", "Doble página", () => setView({ scroll: 0, spread: 1, scale: "page-fit" }), { on: v.spread === 1, sub: "Dos hojas una al lado de la otra, como un cuaderno abierto" }),
       zoomBtns()),
   ]);
@@ -2523,6 +2580,7 @@ $("#moreBtn").onclick = () => {
       matchMedia("(max-width:520px)").matches ? menuItem("i-rotate", "Orientación y tamaño", () => viewSheet()) : null,
       menuItem("i-book", "Continua (deslizar hacia abajo)", () => setView({ scroll: 0, spread: 0 }), { on: v.scroll === 0 && v.spread === 0 }),
       menuItem("i-book", "Página por página", () => setView({ scroll: 3, spread: 0, scale: "page-fit" }), { on: v.scroll === 3 && v.spread === 0, sub: "Desliza a los costados para pasar de hoja" }),
+      menuItem("i-book", "Recortar márgenes", () => toggleCrop(), { on: !!v.crop, sub: "Esconde el blanco de los costados y agranda la hoja (el PDF no cambia)" }),
       menuItem("i-book", "Revista o libro", async () => { await setView({ scroll: 3, spread: 2, scale: "page-fit" }); checkBleed(); }, { on: v.scroll === 3 && v.spread === 2, sub: "A doble página, con portada y contraportada solas: la hoja pasa como en una revista" }),
       menuItem("i-book", "Doble página", () => setView({ scroll: 0, spread: 1, scale: "page-fit" }), { on: v.scroll === 0 && v.spread === 1 }),
       el("div", { class: "row", style: "padding:6px 10px;flex-wrap:wrap" },

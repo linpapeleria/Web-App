@@ -114,7 +114,7 @@ function check(doc, page, x, y, s) {
   if (HAND) return null;
   const c = doc.getForm().createCheckBox(`tilde_${tag()}`);
   // pdf-lib dibuja igual un borde finito aunque el grosor sea 0: va en blanco para que no se vea
-  c.addToPage(page, { x: x + 1.5, y: y + 1.5, width: s - 3, height: s - 3, borderWidth: 0, borderColor: rgb(1, 1, 1), backgroundColor: rgb(1, 1, 1), textColor: PLUM_C });
+  c.addToPage(page, { x: x + 2.5, y: y + 2.5, width: s - 5, height: s - 5, borderWidth: 0, borderColor: rgb(1, 1, 1), backgroundColor: rgb(1, 1, 1), textColor: PLUM_C });
   return c;
 }
 async function heading(page, doc, text, x, y, size = 22) {

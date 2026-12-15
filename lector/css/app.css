@@ -461,3 +461,7 @@ svg:not(.pdfViewer *){width:22px;height:22px;fill:none;stroke:currentColor;strok
 #reader:has(.pdfViewer.noche) .stage{background:#211D27}
 /* casillas: el área que se puede tocar es más grande que el cuadrito dibujado */
 .annotationLayer .buttonWidgetAnnotation.checkBox input{position:absolute;left:calc(-4px * var(--total-scale-factor,1));top:calc(-4px * var(--total-scale-factor,1));width:calc(100% + 8px * var(--total-scale-factor,1))!important;height:calc(100% + 8px * var(--total-scale-factor,1))!important;border:0!important;background:transparent!important;cursor:pointer}
+
+/* hoja con márgenes recortados: más ancha que la pantalla y centrada, sin barra para moverse a los costados */
+.viewer-container.recorte{overflow-x:hidden}
+.pdfViewer.recorte .page{margin-left:var(--crop-ml)!important;margin-right:0!important}
