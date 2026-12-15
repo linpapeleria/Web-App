@@ -53,7 +53,7 @@ function busy(on, text = "Un momento…") {
 let sheetOnClose = null;
 function openSheet(title, body, onClose) {
   $("#sheetTitle").textContent = title;
-  const b = $("#sheetBody"); b.replaceChildren(...[].concat(body));
+  const b = $("#sheetBody"); b.replaceChildren(...[].concat(body).filter(x => x != null));
   $("#sheet").hidden = false; $("#sheetBack").hidden = false;
   sheetOnClose = onClose || null;
 }
@@ -291,7 +291,7 @@ async function importFiles(files) {
   }
   busy(false);
   await renderLibrary();
-  if (last && files.length === 1) openDoc(last);
+  if (last && files.length === 1) { R.askOpenView = last; openDoc(last); }
 }
 
 async function createDoc(name, bytes) {
@@ -491,6 +491,8 @@ async function newNotebookSheet() {
     hintCycle: "Las hojas se arman con tus PDF, uno detrás del otro y volviendo a empezar, hasta llegar a la cantidad.",
     hintAppend: "Primero van las hojas en blanco que elegiste y al final las de tus PDF." });
   const { pdfs, onlyPdf, fillHint } = pdf; function syncPdfOpts() { pdf.sync(); }
+  let openView = "";
+  const viewRow = el("div", { class: "field" }, "Se abre en", openViewChips(() => openView, k => { openView = k; }));
   body = [
     el("label", { class: "field" }, "Nombre", name),
     picker.node,
@@ -498,6 +500,7 @@ async function newNotebookSheet() {
     pdf.node,
     countLabel,
     fillHint,
+    viewRow,
     el("div", { class: "row end" }, el("button", { class: "btn small", onclick: oneTap(async () => {
       const label = title();
       const raw = parseInt(count.value);
@@ -523,7 +526,7 @@ async function newNotebookSheet() {
           bytes = res.bytes; total += res.count || 0;
         }
         const meta = await createDoc(label, bytes);
-        Object.assign(meta, { coverMade: !!jpg, coverDesign: jpg ? coverMeta(cover) : null, paper: style });
+        Object.assign(meta, { coverMade: !!jpg, coverDesign: jpg ? coverMeta(cover) : null, paper: style, openView: openView || undefined });
         await store.putDoc(meta);
         busy(false); await renderLibrary(); openDoc(meta.id);
       } catch (e) { console.error(e); busy(false); toast("No pude crear el cuaderno: " + e.message, 4000); }
@@ -565,6 +568,39 @@ function pdfSources({ papers, count, countLabel, getStyle, hintCycle, hintAppend
   return { node, pdfs, onlyPdf, fillHint, sync, bytesList: () => Promise.all(pdfs.map(async f => new Uint8Array(await f.arrayBuffer()))) };
 }
 const paperClass = s => "paper " + s.replace(/-lapiz$/, "") + (s.endsWith("-lapiz") ? " lapiz" : "");
+/* vista con la que se abre siempre un cuaderno ("" = la última que usaste) */
+const OPEN_VIEWS = [
+  ["", "La última que usé", null],
+  ["continua", "Continua", { scroll: 0, spread: 0 }],
+  ["pagina", "Página por página", { scroll: 3, spread: 0, scale: "page-fit" }],
+  ["revista", "Revista o libro", { scroll: 3, spread: 2, scale: "page-fit" }],
+  ["doble", "Doble página", { scroll: 0, spread: 1, scale: "page-fit" }],
+];
+const openViewOf = k => OPEN_VIEWS.find(v => v[0] === k)?.[2] || null;
+function openViewChips(get, set) {
+  const row = el("div", { class: "chips" }, ...OPEN_VIEWS.map(([k, label]) =>
+    el("button", { class: "chip", type: "button", "data-k": k, "aria-pressed": String(k === get()), onclick: e => {
+      set(k); row.querySelectorAll(".chip").forEach(c => c.setAttribute("aria-pressed", String(c === e.currentTarget)));
+    } }, label)));
+  return row;
+}
+/* hoja para elegir la vista con la que se abre este cuaderno; la cambia también ahora */
+function openViewSheet(meta, { firstTime = false } = {}) {
+  let pick = meta.openView || "";
+  openSheet(firstTime ? "¿En qué vista se abre siempre?" : "Abrir siempre en", [
+    firstTime ? el("p", { class: "muted", text: "Lo puedes cambiar desde ⋯." }) : null,
+    openViewChips(() => pick, k => { pick = k; }),
+    el("div", { class: "row end" },
+      firstTime ? el("button", { class: "btn ghost small", onclick: () => closeSheet() }, "Ahora no") : null,
+      el("button", { class: "btn small", onclick: oneTap(async () => {
+        meta.openView = pick || undefined; await store.putDoc(meta);
+        closeSheet();
+        const v = openViewOf(pick);
+        if (v && R.meta?.id === meta.id) { await setView(v); if (pick === "revista") checkBleed(); }
+        toast(pick ? `Este cuaderno se abre siempre en "${OPEN_VIEWS.find(x => x[0] === pick)[1]}"` : "Se abre con la última vista que usaste");
+      }) }, "Guardar")),
+  ]);
+}
 function paperChips(get, set, { withNone = false } = {}) {
   const list = withNone ? ["ninguna", ...PAPERS] : PAPERS;
   const papers = el("div", { class: "papers" }, ...list.map(s =>
@@ -962,7 +998,7 @@ async function openDoc(id) {
     meta.opened = Date.now();
     await store.putDoc(meta);
     R.meta = meta;
-    R.view = { ...R.view, ...(await store.getPref("view", {})) };
+    R.view = { ...R.view, ...(await store.getPref("view", {})), ...(openViewOf(meta.openView) || {}) };
     R.toolPrefs = { ...R.toolPrefs, ...(await store.getPref("tools", {})) };
     R.lectura = await store.getPref("lectura", false);
     $("#library").hidden = true; $("#reader").hidden = false;
@@ -983,6 +1019,8 @@ async function openDoc(id) {
     await loadPdf(bytes, meta.lastPage || 1);
     if (!meta.secciones) { meta.secciones = await outlineTitles(R.pdf); saveMetaSoon(); }
     if (R.pendingSeccion) await jumpToSection(R.pendingSeccion);
+    // recién importado: se pregunta una vez con qué vista se abre siempre
+    if (R.askOpenView === id) { R.askOpenView = null; setTimeout(() => { if (R.meta?.id === id && $("#sheet").hidden) openViewSheet(meta, { firstTime: true }); }, 600); }
   } catch (e) {
     console.error(e); toast("No pude abrir el cuaderno: " + e.message, 4000);
     showLibrary();
@@ -2597,6 +2635,7 @@ $("#moreBtn").onclick = () => {
       menuItem("i-book", "Revista o libro", async () => { await setView({ scroll: 3, spread: 2, scale: "page-fit" }); checkBleed(); }, { on: v.scroll === 3 && v.spread === 2, sub: "A doble página, con portada y contraportada solas: la hoja pasa como en una revista" }),
       menuItem("i-book", "Doble página", () => setView({ scroll: 0, spread: 1, scale: "page-fit" }), { on: v.scroll === 0 && v.spread === 1 }),
       menuItem("i-book", "Recortar márgenes", () => toggleCrop(), { on: !!v.crop, sub: "Esconde el blanco de los costados y agranda la hoja, en cualquier vista (el PDF no cambia)" }),
+      menuItem("i-book", "Abrir siempre en…", () => openViewSheet(R.meta), { sub: R.meta?.openView ? OPEN_VIEWS.find(x => x[0] === R.meta.openView)[1] : "La última vista que usaste" }),
       el("div", { class: "row", style: "padding:6px 10px;flex-wrap:wrap" },
         el("button", { class: "btn ghost small", onclick: () => { closeSheet(); zoomBy(1 / 1.2); } }, "− Zoom"),
         el("button", { class: "btn ghost small", onclick: () => { closeSheet(); zoomBy(1.2); } }, "+ Zoom"),
