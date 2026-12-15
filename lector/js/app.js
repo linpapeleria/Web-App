@@ -1252,7 +1252,9 @@ async function beginSpreadCurl(dir, corner) {
     unslide: off0 ? () => slide(c.root, 0, off0) : null,
     restore: () => { viewer.style.visibility = ""; } };
 }
-const zoomedIn = () => container.scrollWidth > container.clientWidth + 4;
+const zoomedIn = () => container.classList.contains("recorte")
+  ? R.viewer?.currentScale > R.fitScale * 1.02
+  : container.scrollWidth > container.clientWidth + 4;
 const pageEl = n => container.querySelector(`.page[data-page-number="${n}"]`);
 /* espera a que una hoja esté dibujada; si no lo está, la manda a dibujar aunque no esté a la vista
    (en página por página el visor tiene las demás hojas fuera de la pantalla) */
@@ -1295,15 +1297,29 @@ function endCurl(st, complete, auto) {
   const d = Math.hypot(to[0] - c.F[0], to[1] - c.F[1]);
   // de forma automática, la esquina se levanta en curva (si no, sería un doblez recto)
   const via = auto ? [c.W * 0.25, c.C[1] === 0 ? c.H * 0.32 : c.H * 0.68] : null;
-  c.animate(to, auto ? 640 : Math.max(170, Math.min(480, d * 0.8)), async () => {
-    if (complete && st.post) await st.post();
-    if (!complete && st.unslide) await st.unslide();
-    if (complete) {
-      R.viewer.currentPageNumber = target;
-      for (const p of st.pages || [target]) await waitRendered(p, 800);
-    }
-    st.restore?.();
+  const ms = auto ? 640 : Math.max(170, Math.min(480, d * 0.8));
+  let finished = false;
+  const cleanup = () => {
+    if (finished) return; finished = true; clearTimeout(guard);
+    try { st.restore?.(); } catch {}
     requestAnimationFrame(() => requestAnimationFrame(() => { c.remove(); flipping = false; }));
+  };
+  // si el celu pausa la animación o algo se traba, la hoja no queda a mitad de camino
+  const guard = setTimeout(() => {
+    if (finished) return;
+    if (complete && R.viewer && R.viewer.currentPageNumber !== target) R.viewer.currentPageNumber = target;
+    cleanup();
+  }, ms + 2600);
+  c.animate(to, ms, async () => {
+    try {
+      if (complete && st.post) await st.post();
+      if (!complete && st.unslide) await st.unslide();
+      if (complete) {
+        R.viewer.currentPageNumber = target;
+        for (const p of st.pages || [target]) await waitRendered(p, 800);
+      }
+    } catch (e) { console.error(e); }
+    cleanup();
   }, via);
 }
 async function turnPage(dir) {
@@ -1370,15 +1386,27 @@ function loadPageClip(a) {
     .then(b => new Promise((ok, no) => a.decodeAudioData(b, ok, no))).then(buf => { pageClip = buf; }).catch(() => {});
   return pageClipLoading;
 }
-// se prepara con el primer toque, así la primera hoja ya suena con la grabación
-addEventListener("pointerdown", () => {
-  try { audioCtx ||= new (window.AudioContext || window.webkitAudioContext)(); loadPageClip(audioCtx); } catch {}
-}, { once: true, capture: true });
+// El sonido se prepara con el primer toque, así la primera hoja ya suena con la grabación.
+// Android pausa el audio cuando la app pasa a segundo plano o la pantalla se apaga, y solo deja
+// reanudarlo durante un toque: por eso se reanuda en cada toque, y no solo al pasar la hoja.
+function wakeAudio() {
+  if (!R.sound) return;
+  try {
+    if (!audioCtx || audioCtx.state === "closed") { audioCtx = new (window.AudioContext || window.webkitAudioContext)(); pageClipLoading = null; pageClip = null; }
+    if (audioCtx.state !== "running") audioCtx.resume().catch(() => {});
+    loadPageClip(audioCtx);
+  } catch {}
+}
+for (const ev of ["pointerdown", "touchend", "keydown"]) addEventListener(ev, wakeAudio, { capture: true, passive: true });
 function pageSound() {
   if (!R.sound) return;
   try {
-    audioCtx ||= new (window.AudioContext || window.webkitAudioContext)();
-    if (audioCtx.state === "suspended") audioCtx.resume();
+    if (!audioCtx || audioCtx.state === "closed") wakeAudio();
+    if (audioCtx.state !== "running") {
+      // si estaba pausado, se reanuda y la hoja suena apenas se pueda (sin quedar en silencio para siempre)
+      audioCtx.resume().then(() => { if (audioCtx.state === "running") pageSound(); }).catch(() => {});
+      return;
+    }
     loadPageClip(audioCtx);
     if (pageClip) {
       const src = audioCtx.createBufferSource(); src.buffer = pageClip;
@@ -1492,10 +1520,64 @@ function applyView() {
   v.spreadMode = R.view.spread;
   if (v.pagesRotation !== (R.view.rot || 0)) v.pagesRotation = R.view.rot || 0;
   // en compu (pantalla más ancha que alta) arranca con la hoja entera a la vista
-  v.currentScaleValue = R.view.scale === "auto" && innerWidth > innerHeight ? "page-fit" : R.view.scale;
+  if (!applyFitScale()) {
+    $("#viewer").classList.remove("recorte"); container.classList.remove("recorte"); R.fitScale = 0;
+    v.currentScaleValue = R.view.scale === "auto" && innerWidth > innerHeight ? "page-fit" : R.view.scale;
+  }
   $("#viewer").classList.toggle("noche", !!R.view.night);
   $("#viewer").classList.toggle("calido", !!R.view.warm && !R.view.night);
   $("#viewer").classList.toggle("campos-ocultos", !R.view.showFields);
+}
+/* En el celu parado, una hoja sola ocupa todo el ancho de borde a borde (PDF.js deja un margen
+   de 20 px a cada lado). Con "Recortar márgenes" además se esconde el blanco de los costados de la
+   hoja y se agranda lo escrito para que llene el ancho; el PDF no cambia. */
+function applyFitScale() {
+  const v = R.viewer;
+  const fitting = R.view.scale === "auto" || R.view.scale === "page-fit";
+  if (!v || !fitting || R.view.spread !== 0 || innerWidth > innerHeight) return false;
+  const pv = v.getPageView((v.currentPageNumber || 1) - 1);
+  if (!pv?.pdfPage) return false;
+  const vp = pv.pdfPage.getViewport({ scale: 1, rotation: v.pagesRotation || 0 });
+  const W = container.clientWidth, H = container.clientHeight;
+  if (!W || !H) return false;
+  const crop = R.view.crop ? (R.meta?.cropFrac ?? 0) : 0;
+  const CSS = 96 / 72;
+  const sW = (W - 6) / (vp.width * (1 - 2 * crop) * CSS), sH = (H - 24) / (vp.height * CSS);
+  const sc = Math.min(sW, sH);
+  v.currentScale = sc; R.fitScale = sc;
+  const pageW = vp.width * sc * CSS;
+  const on = crop > 0 && pageW > W;
+  $("#viewer").classList.toggle("recorte", on); container.classList.toggle("recorte", on);
+  $("#viewer").style.setProperty("--crop-ml", Math.round((W - pageW) / 2) + "px");
+  return true;
+}
+let fitTimer = 0;
+addEventListener("resize", () => { clearTimeout(fitTimer); fitTimer = setTimeout(() => { if (R.viewer && applyFitScale()) requestAnimationFrame(fitPad); }, 150); });
+/* cuánto blanco tiene la hoja a los costados: se mira lo dibujado de la hoja actual */
+function measureCrop() {
+  const pv = R.viewer?.getPageView(R.viewer.currentPageNumber - 1);
+  const cv = pv?.div?.querySelector(".canvasWrapper canvas");
+  if (!cv || !cv.width) return null;
+  const w = 240, h = Math.round(cv.height * w / cv.width);
+  const t = document.createElement("canvas"); t.width = w; t.height = h;
+  const g = t.getContext("2d", { willReadFrequently: true });
+  g.drawImage(cv, 0, 0, w, h);
+  const d = g.getImageData(0, 0, w, h).data;
+  const ink = x => { for (let y = 0; y < h; y += 2) { const i = (y * w + x) * 4; if (d[i] + d[i + 1] + d[i + 2] < 735) return true; } return false; };
+  let L = 0; while (L < w / 2 && !ink(L)) L++;
+  let Rr = 0; while (Rr < w / 2 && !ink(w - 1 - Rr)) Rr++;
+  // se deja un poquito de aire y nunca se recorta más de un 18 % por lado
+  return Math.max(0, Math.min(0.18, Math.min(L, Rr) / w - 0.015));
+}
+async function toggleCrop() {
+  if (!R.view.crop) {
+    const f = measureCrop();
+    if (f === null) { toast("Espera a que la hoja termine de cargar"); return; }
+    if (f < 0.01) { toast("Esta hoja casi no tiene márgenes blancos para recortar"); return; }
+    R.meta.cropFrac = f; await store.putDoc(R.meta);
+  }
+  await setView({ crop: !R.view.crop, scale: R.view.scale === "page-width" ? "page-fit" : R.view.scale });
+  toast(R.view.crop ? "Márgenes recortados" : "Márgenes como en el PDF");
 }
 async function setView(patch) {
   const page = R.viewer?.currentPageNumber;
@@ -1556,7 +1638,15 @@ container.addEventListener("wheel", e => {
    cancela los de puntero cuando empieza a desplazar, por eso antes no respondía) */
 let swipe = null;
 const SWIPE_SKIP = ".annotationEditorLayer .editor, .annotationEditorLayer [id^='pdfjs_internal_editor_']";
+/* si llega otro dedo (o la palma) con un doblez empezado, el doblez vuelve atrás:
+   antes quedaba esperando un final que nunca llegaba y la hoja se trababa a mitad de camino */
+function abortSwipe(s) {
+  if (!s) return;
+  if (s.st) { s.done = true; endCurl(s.st, false); }
+  else if (s.wait) { s.done = true; s.abort = true; }
+}
 container.addEventListener("touchstart", e => {
+  if (swipe && e.touches.length > 1) { abortSwipe(swipe); swipe = null; return; }
   const drawing = R.tool === "pen" || R.tool === "marker" || R.tool === "eraser";
   if (!(R.viewer && e.touches.length === 1 && !drawing && !flipping && !e.target.closest?.(SWIPE_SKIP))) { swipe = null; return; }
   const x = e.touches[0].clientX, y = e.touches[0].clientY;
@@ -1572,12 +1662,13 @@ container.addEventListener("touchstart", e => {
 function curlFollow(s, x, y) {
   const c = s.st?.c; if (!c) return;
   const dx = x - s.x, dy = y - s.y;
-  c.set(s.st.dir > 0 ? [c.C[0] + dx, c.C[1] + dy] : [c.open[0] + dx * 2, c.C[1] + dy]);
+  const fy = Math.max(-c.H * 0.04, Math.min(c.H * 1.04, c.C[1] + dy));
+  c.set(s.st.dir > 0 ? [c.C[0] + dx, fy] : [c.open[0] + dx * 2, fy]);
 }
 container.addEventListener("touchmove", e => {
   const s = swipe; if (!s) return;
   if (e.touches.length > 1 || container.classList.contains("img-dragging")) {
-    if (s.st) endCurl(s.st, false);
+    abortSwipe(s); // si el doblez todavía se está armando, vuelve atrás apenas esté
     swipe = null; return;
   }
   const x = e.touches[0].clientX, y = e.touches[0].clientY, now = Date.now();
@@ -1588,8 +1679,9 @@ container.addEventListener("touchmove", e => {
       s.wait = beginCurl(dx < 0 ? 1 : -1, s.corner).then(st => {
         if (!st) { s.curl = false; flipping = false; return; }
         s.st = st;
-        if (s.done) finishCurl(s); else curlFollow(s, s.lx, y);
-      });
+        if (s.abort) endCurl(st, false);
+        else if (s.done) finishCurl(s); else curlFollow(s, s.lx, y);
+      }).catch(e => { console.error(e); s.curl = false; flipping = false; });
     }
   }
   if (s.wait) { e.preventDefault(); curlFollow(s, x, y); }
@@ -1613,10 +1705,28 @@ container.addEventListener("touchend", e => {
     turnPage(dx < 0 ? 1 : -1);
   }
 }, { passive: true });
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden && swipe?.wait) { const s = swipe; swipe = null; s.done = true; s.vx = 0; if (s.st) finishCurl(s); else s.abort = true; }
+});
 container.addEventListener("touchcancel", () => {
   const s = swipe; swipe = null;
   if (s?.wait) { s.done = true; s.vx = 0; if (s.st) { s.st.c.set(s.st.dir > 0 ? s.st.c.C : s.st.c.open); finishCurl(s); } }
 }, { passive: true });
+/* casillas más fáciles de tildar: un toque cerca de una casilla (sin acertarle justo) la marca */
+container.addEventListener("click", e => {
+  if (!R.viewer || (R.tool && R.tool !== "type")) return;
+  if (e.target.closest?.("input, textarea, select, button, a, .editor, [id^='pdfjs_internal_editor_']")) return;
+  const page = e.target.closest?.(".page"); if (!page) return;
+  let best = null, bd = Infinity;
+  for (const inp of page.querySelectorAll(".buttonWidgetAnnotation.checkBox input")) {
+    const r = inp.getBoundingClientRect(); if (!r.width) continue;
+    const dx = Math.max(r.left - e.clientX, 0, e.clientX - r.right), dy = Math.max(r.top - e.clientY, 0, e.clientY - r.bottom);
+    const d = Math.hypot(dx, dy);
+    if (d < bd) { bd = d; best = inp; }
+  }
+  // hasta unos 18 px de distancia (lo que mide la yema del dedo alrededor de un cuadrito chico)
+  if (best && bd <= 18) { e.preventDefault(); best.click(); }
+});
 /* hojas para tipear: con Enter pasas al renglón de abajo */
 container.addEventListener("keydown", e => {
   if (e.key !== "Enter" || e.shiftKey || e.isComposing) return;
@@ -1674,8 +1784,17 @@ $("#searchPrev").onclick = () => doFind("again", true);
 
 /* ---------- barra lateral: páginas, índice, marcadores ---------- */
 let thumbObserver, thumbQueue = [], thumbBusy = 0;
+// con la barra lateral abierta encima del cuaderno (celu), tocar el cuaderno solo la cierra
+document.querySelector(".stage").addEventListener("pointerdown", e => {
+  const side = $("#sidebar");
+  if (side.hidden || !window.matchMedia("(max-width:820px)").matches) return;
+  if ($("#tab-thumbs").classList.contains("reordering")) return;
+  e.preventDefault(); e.stopPropagation();
+  closeSidebarIfOverlay();
+}, true);
 $("#sideBtn").onclick = () => {
   const s = $("#sidebar"); s.hidden = !s.hidden;
+  if (!s.hidden && document.activeElement?.closest?.(".pdfViewer")) document.activeElement.blur();
   $("#sideBtn").setAttribute("aria-pressed", String(!s.hidden));
   if (!s.hidden) { highlightThumb(R.viewer?.currentPageNumber || 1, true); renderMarks(); }
 };
@@ -1685,6 +1804,7 @@ document.querySelectorAll(".tabs button").forEach(b => b.onclick = () => {
   if (b.dataset.tab === "marks") renderMarks();
 });
 function closeSidebarIfOverlay() {
+  if ($("#tab-thumbs").classList.contains("reordering")) stopThumbReorder(false);
   if (window.matchMedia("(max-width:820px)").matches) { $("#sidebar").hidden = true; $("#sideBtn").setAttribute("aria-pressed", "false"); }
 }
 function goTo(n) { if (R.viewer) { R.viewer.currentPageNumber = n; closeSidebarIfOverlay(); } }
@@ -1700,8 +1820,15 @@ async function buildSidebar() {
     pumpThumbs();
   }, { root: box, rootMargin: "300px" });
   for (let i = 1; i <= pdf.numPages; i++) {
-    const b = el("button", { class: "thumb", "data-page": i, onclick: () => goTo(i) }, el("div", { class: "ph" }), String(i));
+    const b = el("button", { class: "thumb", "data-page": i, onclick: () => { if (!box.classList.contains("reordering")) goTo(i); } }, el("div", { class: "ph" }), el("span", { class: "n", text: String(i) }));
     box.append(b); thumbObserver.observe(b);
+  }
+  // ordenar desde acá: mantener apretada una hoja y arrastrarla; Guardar o Deshacer
+  if (!box.dataset.sortable) {
+    box.dataset.sortable = "1";
+    sortable(box, ".thumb", () => box, { hold: 380, mouseHold: 450,
+      onStart: () => { startThumbReorder(); },
+      onMove: () => [...box.querySelectorAll(".thumb")].forEach((t, i) => { t.querySelector(".n").textContent = String(i + 1); }) });
   }
   // índice del PDF
   const ol = $("#tab-outline"); ol.replaceChildren();
@@ -1712,6 +1839,34 @@ async function buildSidebar() {
     it.items?.length ? el("div", { class: "ol-kids" }, walk(it.items)) : null)));
   ol.append(outline?.length ? walk(outline) : el("p", { class: "side-empty", text: "Este PDF no trae índice. Usa los botones de la agenda o tus marcadores." }));
   renderMarks();
+}
+function startThumbReorder() {
+  const box = $("#tab-thumbs");
+  if (box.classList.contains("reordering")) return;
+  box.classList.add("reordering");
+  const bar = el("div", { class: "reorder-bar" },
+    el("span", { text: "Arrastra las hojas a su lugar" }),
+    el("div", { class: "row" },
+      el("button", { class: "btn ghost small", onclick: () => stopThumbReorder(false) }, "Deshacer"),
+      el("button", { class: "btn small", onclick: () => stopThumbReorder(true) }, "Guardar")));
+  box.prepend(bar);
+}
+async function stopThumbReorder(save) {
+  const box = $("#tab-thumbs");
+  const thumbs = [...box.querySelectorAll(".thumb")];
+  const order = thumbs.map(t => +t.dataset.page - 1);
+  box.querySelector(".reorder-bar")?.remove();
+  box.classList.remove("reordering");
+  const changed = !order.every((v, i) => v === i);
+  if (!save || !changed) {
+    // vuelve todo a como estaba
+    thumbs.sort((a, b) => a.dataset.page - b.dataset.page).forEach(t => { box.append(t); t.querySelector(".n").textContent = t.dataset.page; });
+    if (save) toast("No cambió el orden");
+    return;
+  }
+  const cur = R.viewer.currentPageNumber - 1;
+  if (R.meta.bookmarks?.length) { for (const b of R.meta.bookmarks) b.page = order.indexOf(b.page - 1) + 1; await store.putDoc(R.meta); }
+  runPageOp("reorderPages", [order], order.indexOf(cur) + 1, "Hojas ordenadas");
 }
 async function pumpThumbs() {
   while (thumbBusy < 2 && thumbQueue.length) {
@@ -2410,6 +2565,7 @@ function viewSheet() {
     group("Tamaño",
       menuItem("i-book", "Hoja entera", () => setView({ scale: "page-fit" }), { on: v.scale === "page-fit" || (v.scale === "auto" && innerWidth > innerHeight), sub: "Ves toda la página de una vez" }),
       menuItem("i-book", "Al ancho", () => setView({ scale: "page-width" }), { on: v.scale === "page-width", sub: "La hoja ocupa todo el ancho; deslizas para ver abajo" }),
+      menuItem("i-book", "Recortar márgenes", () => toggleCrop(), { on: !!v.crop, sub: "Esconde el blanco de los costados y agranda la hoja (el PDF no cambia)" }),
       menuItem("i-book", "Doble página", () => setView({ scroll: 0, spread: 1, scale: "page-fit" }), { on: v.spread === 1, sub: "Dos hojas una al lado de la otra, como un cuaderno abierto" }),
       zoomBtns()),
   ]);
@@ -2424,6 +2580,7 @@ $("#moreBtn").onclick = () => {
       matchMedia("(max-width:520px)").matches ? menuItem("i-rotate", "Orientación y tamaño", () => viewSheet()) : null,
       menuItem("i-book", "Continua (deslizar hacia abajo)", () => setView({ scroll: 0, spread: 0 }), { on: v.scroll === 0 && v.spread === 0 }),
       menuItem("i-book", "Página por página", () => setView({ scroll: 3, spread: 0, scale: "page-fit" }), { on: v.scroll === 3 && v.spread === 0, sub: "Desliza a los costados para pasar de hoja" }),
+      menuItem("i-book", "Recortar márgenes", () => toggleCrop(), { on: !!v.crop, sub: "Esconde el blanco de los costados y agranda la hoja (el PDF no cambia)" }),
       menuItem("i-book", "Revista o libro", async () => { await setView({ scroll: 3, spread: 2, scale: "page-fit" }); checkBleed(); }, { on: v.scroll === 3 && v.spread === 2, sub: "A doble página, con portada y contraportada solas: la hoja pasa como en una revista" }),
       menuItem("i-book", "Doble página", () => setView({ scroll: 0, spread: 1, scale: "page-fit" }), { on: v.scroll === 0 && v.spread === 1 }),
       el("div", { class: "row", style: "padding:6px 10px;flex-wrap:wrap" },
@@ -2449,6 +2606,7 @@ $("#moreBtn").onclick = () => {
         : menuItem("i-side", "Recortar el sangrado", () => bleedSheet(), { sub: "Si en doble página el centro no encaja" })),
     group(`Página ${n}`,
       menuItem("i-file", "Duplicar en blanco", () => runPageOp("duplicateBlank", [], n + 1, "Copia en blanco lista"), { sub: "Una copia vacía para seguir escribiendo" }),
+      menuItem("i-file", "Duplicar con contenido", () => runPageOp("duplicateFull", [], n + 1, "Copia lista, con todo lo que tenía"), { sub: "Una copia igual, con lo escrito, dibujos e imágenes" }),
       menuItem("i-redo", "Girar", () => runPageOp("rotatePage", [90], n, "Página girada")),
       menuItem("i-up", "Mover a otra posición", async () => {
         const to = parseInt(await ask("Mover página", { label: `Nueva posición (1 a ${R.viewer.pagesCount})`, type: "number", value: n, ok: "Mover" }));
@@ -2651,15 +2809,13 @@ async function pageAsImage(n) {
   finally { task?.destroy(); }
 }
 /* ordenar hojas: grilla de miniaturas; se arrastra con el mouse o manteniendo apretado con el dedo */
-async function sortSheet() {
-  if (!R.viewer) return;
-  const total = R.viewer.pagesCount, pdf = R.pdf;
-  const grid = el("div", { class: "sort-grid" });
-  for (let i = 1; i <= total; i++) grid.append(el("div", { class: "sort-card", "data-old": String(i - 1) }, el("div", { class: "ph" }), el("span", { text: String(i) })));
-  const renumber = () => [...grid.children].forEach((c, i) => { c.querySelector("span").textContent = String(i + 1); });
-  let drag = null, timer = 0;
-  const cardAt = (x, y) => document.elementFromPoint(x, y)?.closest?.(".sort-card");
+/* Arrastrar para ordenar (hoja "Ordenar hojas" y barra lateral): con el dedo se mantiene apretado
+   y se arrastra; con el mouse se arrastra directo. onStart puede devolver false para no empezar. */
+function sortable(grid, sel, scroller, { onStart, onMove, onEnd, hold = 280, mouseHold = 0 } = {}) {
+  let drag = null, timer = 0, t0 = null;
+  const cardAt = (x, y) => document.elementFromPoint(x, y)?.closest?.(sel);
   const start = (card, x, y) => {
+    if (onStart && onStart(card) === false) return;
     const r = card.getBoundingClientRect();
     drag = { card, dx: x - r.left, dy: y - r.top, ghost: card.cloneNode(true) };
     Object.assign(drag.ghost.style, { position: "fixed", left: r.left + "px", top: r.top + "px", width: r.width + "px", pointerEvents: "none", zIndex: 99 });
@@ -2674,23 +2830,27 @@ async function sortSheet() {
     if (over && over !== drag.card && grid.contains(over)) {
       const r = over.getBoundingClientRect();
       if (x < r.left + r.width / 2) over.before(drag.card); else over.after(drag.card);
-      renumber();
+      onMove?.();
     }
-    const box = $("#sheetBody"), br = box.getBoundingClientRect();
+    const box = scroller(), br = box.getBoundingClientRect();
     if (y < br.top + 50) box.scrollTop -= 12; else if (y > br.bottom - 50) box.scrollTop += 12;
   };
-  const end = () => { clearTimeout(timer); if (!drag) return; drag.ghost.remove(); drag.card.classList.remove("sort-hole"); drag = null; };
+  const end = () => { clearTimeout(timer); t0 = null; if (!drag) return; drag.ghost.remove(); drag.card.classList.remove("sort-hole"); drag = null; grid.dataset.justDragged = "1"; setTimeout(() => delete grid.dataset.justDragged, 350); onEnd?.(); };
   grid.addEventListener("pointerdown", e => {
-    const card = e.target.closest(".sort-card"); if (!card) return;
-    if (e.pointerType === "mouse") { e.preventDefault(); start(card, e.clientX, e.clientY);
+    const card = e.target.closest(sel); if (!card || e.pointerType !== "mouse" || e.button !== 0) return;
+    const go = () => { start(card, e.clientX, e.clientY);
       const mm = ev => move(ev.clientX, ev.clientY), up = () => { end(); removeEventListener("pointermove", mm); removeEventListener("pointerup", up); };
-      addEventListener("pointermove", mm); addEventListener("pointerup", up); }
+      addEventListener("pointermove", mm); addEventListener("pointerup", up); };
+    if (!mouseHold) { e.preventDefault(); go(); return; }
+    const x0 = e.clientX, y0 = e.clientY;
+    const cancel = ev => { if (!ev || ev.type === "pointerup" || Math.hypot(ev.clientX - x0, ev.clientY - y0) > 6) { clearTimeout(timer); removeEventListener("pointermove", cancel); removeEventListener("pointerup", cancel); } };
+    timer = setTimeout(() => { cancel(); go(); }, mouseHold);
+    addEventListener("pointermove", cancel); addEventListener("pointerup", cancel);
   });
-  let t0 = null;
   grid.addEventListener("touchstart", e => {
-    const card = e.target.closest(".sort-card"); if (!card || e.touches.length > 1) return;
+    const card = e.target.closest(sel); if (!card || e.touches.length > 1) return;
     const t = e.touches[0]; t0 = { x: t.clientX, y: t.clientY };
-    timer = setTimeout(() => start(card, t0.x, t0.y), 280);
+    timer = setTimeout(() => start(card, t0.x, t0.y), hold);
   }, { passive: true });
   grid.addEventListener("touchmove", e => {
     const t = e.touches[0];
@@ -2698,7 +2858,16 @@ async function sortSheet() {
     else if (t0 && Math.hypot(t.clientX - t0.x, t.clientY - t0.y) > 8) clearTimeout(timer);
   }, { passive: false });
   grid.addEventListener("touchend", end); grid.addEventListener("touchcancel", end);
-  grid.addEventListener("contextmenu", e => e.preventDefault());
+  grid.addEventListener("contextmenu", e => { if (e.target.closest(sel)) e.preventDefault(); });
+  grid.addEventListener("click", e => { if (grid.dataset.justDragged && e.target.closest(sel)) { e.preventDefault(); e.stopPropagation(); } }, true);
+}
+async function sortSheet() {
+  if (!R.viewer) return;
+  const total = R.viewer.pagesCount, pdf = R.pdf;
+  const grid = el("div", { class: "sort-grid" });
+  for (let i = 1; i <= total; i++) grid.append(el("div", { class: "sort-card", "data-old": String(i - 1) }, el("div", { class: "ph" }), el("span", { text: String(i) })));
+  const renumber = () => [...grid.children].forEach((c, i) => { c.querySelector("span").textContent = String(i + 1); });
+  sortable(grid, ".sort-card", () => $("#sheetBody"), { onMove: renumber });
   openSheet("Ordenar hojas", [
     el("p", { class: "muted", text: "Mantén apretada una hoja y arrástrala a donde quieras. En la compu, arrástrala con el mouse." }),
     grid,

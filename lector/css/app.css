@@ -306,7 +306,7 @@ svg:not(.pdfViewer *){width:22px;height:22px;fill:none;stroke:currentColor;strok
 .paper.tipeable-punteada{background-image:radial-gradient(#B8AEBF 1px,transparent 1.3px);background-size:10px 10px}
 .paper[class*="tipeable"]::before{content:"Aa";position:absolute;top:6px;left:8px;font:700 .8rem/1 var(--body);color:var(--acc)}
 /* hojas para tipear: un solo cuadro por hoja, con cada línea apoyada en su renglón */
-.annotationLayer .textWidgetAnnotation textarea[name^="hoja_"]{line-height:calc(18px * var(--total-scale-factor))!important;padding:0 calc(2px * var(--total-scale-factor))!important;resize:none!important;overflow:hidden;background:transparent!important;border:0!important;box-shadow:none!important}
+.annotationLayer .textWidgetAnnotation textarea:is([name^="hoja_"],[name^="renglones_"]){line-height:calc(18px * var(--total-scale-factor))!important;padding:0 calc(2px * var(--total-scale-factor))!important;resize:none!important;overflow:hidden;background:transparent!important;border:0!important;box-shadow:none!important}
 .papers .paper span{font-size:.72rem}
 
 /* ---------- modo lectura ---------- */
@@ -439,3 +439,29 @@ svg:not(.pdfViewer *){width:22px;height:22px;fill:none;stroke:currentColor;strok
 .paper.alastair{background-image:linear-gradient(90deg,#E1DAE3 1px,transparent 1px),repeating-linear-gradient(#fff 0 11px,#DCD4DE 11px 12px);background-size:8px 100%,100% 100%;background-repeat:repeat-x,repeat;background-clip:content-box}
 .paper.ninguna{background:repeating-linear-gradient(135deg,#fff 0 8px,#F3EEF5 8px 16px)}
 .field.dim input{opacity:.5}
+
+/* ordenar hojas desde la barra lateral */
+#tab-thumbs{-webkit-touch-callout:none;user-select:none;-webkit-user-select:none}
+#tab-thumbs .reorder-bar{grid-column:1/-1;position:sticky;top:0;z-index:2;display:flex;flex-direction:column;gap:8px;padding:10px;background:var(--card);border:1px solid var(--line);border-radius:14px;box-shadow:0 6px 16px rgba(47,42,54,.12);font-size:.86rem;font-weight:600;color:var(--ink)}
+#tab-thumbs .reorder-bar .row{display:flex;gap:8px;justify-content:flex-end}
+#tab-thumbs.reordering .add-pages{display:none}
+#tab-thumbs.reordering .thumb .ph{animation:wiggle .5s ease-in-out infinite alternate}
+#tab-thumbs.reordering .thumb:nth-child(2n) .ph{animation-delay:.25s}
+@keyframes wiggle{from{transform:rotate(-.8deg)}to{transform:rotate(.8deg)}}
+.thumb.sort-hole{opacity:.3}
+/* lo que pasa dentro de la hoja (campos, editores) no puede quedar por encima de la barra lateral */
+.stage{isolation:isolate}
+
+/* modo noche: los dibujos propios de casillas y campos (tilde, fondo) también se oscurecen, así no
+   quedan cuadritos blancos; lo demás de la hoja ya se oscurece con la hoja */
+.pdfViewer.noche .annotationLayer :is(.buttonWidgetAnnotation,.textWidgetAnnotation) canvas,.pdfViewer.noche .annotationLayer .buttonWidgetAnnotation.checkBox{filter:invert(.92) hue-rotate(180deg)!important}
+.pdfViewer.noche .annotationLayer .buttonWidgetAnnotation.checkBox input{background:transparent!important;border-color:transparent!important}
+.pdfViewer.noche .annotationLayer .textWidgetAnnotation :is(input,textarea){color:#ECE6F2!important;caret-color:#CDB6E6}
+.pdfViewer.noche .page{box-shadow:0 2px 14px rgba(0,0,0,.45)}
+#reader:has(.pdfViewer.noche) .stage{background:#211D27}
+/* casillas: el área que se puede tocar es más grande que el cuadrito dibujado */
+.annotationLayer .buttonWidgetAnnotation.checkBox input{position:absolute;left:calc(-4px * var(--total-scale-factor,1));top:calc(-4px * var(--total-scale-factor,1));width:calc(100% + 8px * var(--total-scale-factor,1))!important;height:calc(100% + 8px * var(--total-scale-factor,1))!important;border:0!important;background:transparent!important;cursor:pointer}
+
+/* hoja con márgenes recortados: más ancha que la pantalla y centrada, sin barra para moverse a los costados */
+.viewer-container.recorte{overflow-x:hidden}
+.pdfViewer.recorte .page{margin-left:var(--crop-ml)!important;margin-right:0!important}

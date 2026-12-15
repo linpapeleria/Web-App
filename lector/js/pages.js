@@ -104,7 +104,8 @@ function lineField(doc, page, x, lineY, w, size, name) {
    tipear, con la letra en proporción al renglón para que cada línea escrita caiga sobre una línea. */
 function linedField(doc, page, x, w, firstLine, lastLine, gap, name) {
   const yTop = firstLine + gap - 1.5, yBot = lastLine - 2.5;
-  const f = field(doc, page, x, yBot, w, yTop - yBot, { multi: true, size: gap / 1.35, name });
+  // el nombre empieza con "renglones_" para que la app use el alto de renglón justo (ver app.css)
+  const f = field(doc, page, x, yBot, w, yTop - yBot, { multi: true, size: gap / 1.35, name: "renglones_" + name });
   return f;
 }
 function check(doc, page, x, y, s) {
@@ -285,7 +286,11 @@ function decodeName(d, key) {
 }
 
 /** Copia "en blanco" de una página: mismos fondos y links, campos nuevos vacíos, sin dibujos. */
-export async function duplicateBlank(bytes, index) {
+export async function duplicateBlank(bytes, index) { return duplicatePage(bytes, index, false); }
+/** Copia con todo lo que tiene: lo tipeado, tildes, dibujos, notas, imágenes y firmas.
+    Los campos de la copia son independientes (cambiar uno no cambia el otro). */
+export async function duplicateFull(bytes, index) { return duplicatePage(bytes, index, true); }
+async function duplicatePage(bytes, index, keep) {
   const doc = await load(bytes);
   const ctx = doc.context;
   const src = doc.getPage(index).node;
@@ -298,24 +303,33 @@ export async function duplicateBlank(bytes, index) {
     const a = ctx.lookup(ref);
     if (!(a instanceof PDFDict)) continue;
     const sub = decodeName(a, "Subtype");
-    if (sub !== "/Link" && sub !== "/Widget") continue; // sin tinta, notas ni imágenes
+    if (sub === "/Popup") continue; // las ventanitas de las notas se arman solas
+    if (!keep && sub !== "/Link" && sub !== "/Widget") continue; // en blanco: sin tinta, notas ni imágenes
     const c = a.clone(ctx);
     c.set(PDFName.of("P"), newRef);
+    c.delete(PDFName.of("Popup"));
     if (sub === "/Widget") {
-      if (c.has(PDFName.of("Parent"))) continue; // campos con padre: se omiten por seguridad
-      const t = c.lookup(PDFName.of("T"));
+      // El campo puede estar en el mismo widget o en un "padre" (así los arma pdf-lib en las plantillas).
+      // En los dos casos la copia lleva un campo propio con otro nombre, para que no quede ligada al original.
+      const parent = c.lookup(PDFName.of("Parent"));
+      const field = parent instanceof PDFDict ? parent.clone(ctx) : c;
+      if (parent instanceof PDFDict && parent.has(PDFName.of("Parent"))) continue; // campos anidados más hondo: se omiten
+      const t = field.lookup(PDFName.of("T"));
       const name = t ? t.decodeText() : "campo";
-      c.set(PDFName.of("T"), PDFString.of(name + suffix));
-      const ft = decodeName(c, "FT");
-      if (ft === "/Btn") {
-        c.set(PDFName.of("V"), PDFName.of("Off"));
-        c.set(PDFName.of("AS"), PDFName.of("Off"));
-      } else {
-        c.delete(PDFName.of("V"));
-        c.delete(PDFName.of("AP"));
+      field.set(PDFName.of("T"), PDFString.of(name + suffix));
+      const ft = decodeName(field, "FT") || decodeName(c, "FT");
+      if (!keep) {
+        field.delete(PDFName.of("V"));
+        if (ft === "/Btn") { field.set(PDFName.of("V"), PDFName.of("Off")); c.set(PDFName.of("AS"), PDFName.of("Off")); }
+        else c.delete(PDFName.of("AP"));
       }
       const cr = ctx.register(c);
-      fields.push(cr);
+      if (field !== c) {
+        const fr = ctx.register(field);
+        field.set(PDFName.of("Kids"), ctx.obj([cr]));
+        c.set(PDFName.of("Parent"), fr);
+        fields.push(fr);
+      } else fields.push(cr);
       newAnnots.push(cr);
     } else {
       newAnnots.push(ctx.register(c));
