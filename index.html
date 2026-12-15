@@ -283,6 +283,7 @@ footer{display:flex;flex-direction:column;align-items:center;gap:4px;margin-top:
     <h2>Calma</h2>
     <div class="q" id="c-step1"><h3>¿Qué te está pasando?</h3>
       <div class="opts" id="c-pasa">
+        <button class="opt" data-v="angustiada">Estoy angustiada</button>
         <button class="opt" data-v="comprar">Quiero comprar algo ya</button>
         <button class="opt" data-v="responder">Quiero responder enojada</button>
         <button class="opt" data-v="dejar">Quiero dejarlo todo</button>
@@ -290,10 +291,10 @@ footer{display:flex;flex-direction:column;align-items:center;gap:4px;margin-top:
       </div>
     </div>
     <div id="c-step2" hidden>
-      <p class="muted" style="text-align:center">Respiramos juntas un minuto. Sigue el círculo.</p>
+      <p class="muted" style="text-align:center">Respiramos juntas. Sigue el círculo.</p>
       <div class="breath"><div class="ring" id="c-ring"></div><div class="lbl" id="c-lbl">Prepárate</div></div>
       <p class="muted" style="text-align:center" id="c-count"></p>
-      <div class="btns" style="justify-content:center"><button class="btn ghost" id="c-skip">Ya estoy mejor</button></div>
+      <div class="btns" style="justify-content:center;flex-wrap:wrap"><button class="btn ghost" id="c-add30">+30 s</button><button class="btn ghost" id="c-add60">+1 min</button><button class="btn ghost" id="c-skip">Ya estoy mejor</button></div>
     </div>
     <div id="c-step3" class="result" hidden></div>
     <p class="small">Si estás muy mal, en <a href="https://aquiestoy.chat" target="_blank" rel="noopener">Aquí estoy</a> te escuchan personas voluntarias. No estás sola.</p>
@@ -431,17 +432,24 @@ function esc(s){return s.replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;
 const C={comprar:{si:"Anótalo en tus <b>Impulsos financieros</b> y dale 24 horas. Si mañana lo sigues queriendo, lo piensas con calma.",ag:"Impulsos financieros"},
  responder:{si:"Escribe la respuesta en <b>Impulsos en caliente</b>, sin mandarla. Mañana decides si la envías.",ag:"Impulsos en caliente"},
  dejar:{si:"No tienes que decidirlo hoy. Anótalo en <b>Impulsos</b> y lo miras dentro de 24 horas.",ag:"Impulsos"},
- negativos:{}};
+ negativos:{}, angustiada:{}};
 let cSel=null,bTimer=null;
 $("#c-pasa").addEventListener("click",e=>{const b=e.target.closest(".opt");if(!b)return;cSel=b.dataset.v;pick($("#c-pasa"),b);startBreath();});
+let bLeft=0;
+const fmtT=t=>Math.floor(t/60)+":"+String(t%60).padStart(2,"0");
 function startBreath(){$("#c-step1").hidden=true;$("#c-step2").hidden=false;$("#c-step3").hidden=true;
-  const ring=$("#c-ring"),lbl=$("#c-lbl"),phases=[["Inhala",4,1],["Sostén",4,1],["Exhala",6,.45]];let cycle=0,p=0,left=56;
-  clearTimeout(bTimer);clearInterval(window._cnt);$("#c-count").textContent="1:00";
-  window._cnt=setInterval(()=>{left--;$("#c-count").textContent=left>0?"0:"+String(left).padStart(2,"0"):"";if(left<=0)clearInterval(window._cnt);},1000);
-  function step(){if(cycle>=4){endBreath();return;}const[t,s,sc]=phases[p];lbl.textContent=t;ring.style.transitionDuration=s+"s";ring.style.transform=`scale(${sc})`;
-    p++;if(p>=phases.length){p=0;cycle++;}bTimer=setTimeout(step,s*1000);}
+  const ring=$("#c-ring"),lbl=$("#c-lbl"),phases=[["Inhala",4,1],["Sostén",4,1],["Exhala",6,.45]];let p=0;
+  bLeft=56;clearTimeout(bTimer);clearInterval(window._cnt);$("#c-count").textContent=fmtT(bLeft);
+  window._cnt=setInterval(()=>{bLeft=Math.max(0,bLeft-1);$("#c-count").textContent=bLeft>0?fmtT(bLeft):"";},1000);
+  // termina al cerrar una respiración completa, cuando ya no queda tiempo
+  function step(){if(p===0&&bLeft<=0){endBreath();return;}const[t,s,sc]=phases[p];lbl.textContent=t;ring.style.transitionDuration=s+"s";ring.style.transform=`scale(${sc})`;
+    p=(p+1)%phases.length;bTimer=setTimeout(step,s*1000);}
   ring.style.transform="scale(.45)";bTimer=setTimeout(step,600);}
+function addBreath(s){bLeft+=s;$("#c-count").textContent=fmtT(bLeft);}
+$("#c-add30").addEventListener("click",()=>addBreath(30));
+$("#c-add60").addEventListener("click",()=>addBreath(60));
 function endBreath(){clearTimeout(bTimer);clearInterval(window._cnt);$("#c-step2").hidden=true;const r=$("#c-step3");r.hidden=false;
+  if(cSel==="angustiada"){r.innerHTML=`<p class="hand">Bien, ya respiraste.</p><p>Ahora escribe lo que sientes en tu <b>Diario Emocional</b>. No tiene que quedar lindo, solo sacarlo afuera.</p>${ag("Diario Emocional")}${again()}`;return;}
   if(cSel==="negativos"){r.innerHTML=`<p class="hand">Bien, ya respiraste.</p><p>Ahora miremos ese pensamiento con calma. Abre el <b>Modelo ACCRE</b> en tu agenda con el botón "Tengo pensamientos negativos".</p>${ag("Modelo ACCRE")}${again()}`;return;}
   r.innerHTML=`<p class="hand">Bien, ya respiraste.</p><p style="font-weight:700">¿Lo sigues queriendo igual de fuerte?</p>
    <div class="btns"><button class="btn" id="c-si">Sí, igual</button><button class="btn ghost" id="c-no">Ya bajó</button></div>`;
