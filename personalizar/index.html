@@ -136,7 +136,7 @@ footer{margin-top:28px;text-align:center;color:var(--muted);font-size:13px}
   <header>
     <h1>Personaliza tu agenda</h1>
     <p class="hand">elige tu color y mira cómo queda</p>
-    <p>Elige el color, pide tu sección a medida y mándame tu pedido por WhatsApp. Ves el precio final antes de enviarlo. Los campos con <em class="req">*</em> son obligatorios.</p>
+    <p>Elige, mira el precio y mándame el pedido por WhatsApp.</p>
   </header>
 
   <div class="layout">
@@ -314,13 +314,13 @@ footer{margin-top:28px;text-align:center;color:var(--muted);font-size:13px}
     <form id="f" novalidate>
       <div class="box">
         <h2><span class="num">1</span>Tu versión</h2>
-        <p class="sub">Las tres traen la interactiva y la manuscrita.</p>
+        <p class="sub">Interactiva y manuscrita incluidas.</p>
         <div class="tiers" id="tiers"></div>
         <label class="check"><input type="checkbox" id="owned"><span>Ya tengo mi agenda, solo quiero personalizarla</span></label>
         <span class="fieldlbl" style="margin-top:16px" id="fmtLbl">¿Cómo la quieres?</span>
         <div class="fmts" id="fmts">
-          <button type="button" class="fmt" data-f="digital" aria-pressed="true"><b>Digital</b><span>Interactiva y manuscrita, para tablet, celu o compu.</span></button>
-          <button type="button" class="fmt" data-f="kit" aria-pressed="false"><b>Kit para imprimir</b><span id="kitTxt">Una hoja por sección, sin menú ni botones, con portada con tu nombre.</span></button>
+          <button type="button" class="fmt" data-f="digital" aria-pressed="true"><b>Digital</b><span>Para tablet, celu o compu.</span></button>
+          <button type="button" class="fmt" data-f="kit" aria-pressed="false"><b>Kit para imprimir</b><span id="kitTxt">Una hoja por sección, con tu nombre en la portada.</span></button>
           <button type="button" class="fmt" data-f="ambos" aria-pressed="false"><b>Digital + kit</b><span id="ambosTxt"></span></button>
         </div>
         <div id="sizeBox" hidden><span class="fieldlbl" style="margin-top:12px">Tamaño de las hojas</span><div class="sizes chips" id="sizes"><button type="button" class="chip" data-z="A4" aria-pressed="true">A4</button><button type="button" class="chip" data-z="A5" aria-pressed="false">A5</button></div></div>
@@ -341,15 +341,15 @@ footer{margin-top:28px;text-align:center;color:var(--muted);font-size:13px}
               <label class="fieldlbl" for="hex">Código hexadecimal</label>
               <div class="hexrow"><i id="hexChip"></i><input type="text" id="hex" maxlength="7" autocomplete="off" spellcheck="false" inputmode="text" placeholder="#9A72B5"></div>
             </div>
-            <p class="note" id="kitColor" hidden>En papel los colores se ven un poco más apagados que en pantalla, sobre todo los muy vivos.</p>
-            <p class="warn" id="light" hidden>Este color es muy clarito: los botones y los textos se van a leer poco. Prueba uno un poco más oscuro.</p>
+            <p class="note" id="kitColor" hidden>En papel los colores se ven más apagados.</p>
+            <p class="warn" id="light" hidden>Color muy claro: puede costar leerse.</p>
           </div>
         </div>
       </div>
 
       <div class="box">
         <h2><span class="num">3</span>Tu nombre</h2>
-        <p class="sub">Va en la portada y en cada página. Está incluido.</p>
+        <p class="sub">Va en la portada y en cada página.</p>
         <label class="fieldlbl" for="nombre">¿Qué nombre ponemos? <em class="req">*</em></label>
         <input type="text" id="nombre" maxlength="22" placeholder="Sofía" autocomplete="given-name">
       </div>
@@ -366,11 +366,11 @@ footer{margin-top:28px;text-align:center;color:var(--muted);font-size:13px}
           <div id="cardBox" hidden><label class="fieldlbl" for="sCard" id="cardLbl"></label><input type="text" id="sCard" maxlength="30" placeholder="Nombre"></div>
           <div id="otroBox" hidden><label class="fieldlbl" for="sOtro">¿Algo más que quieras anotar?</label><input type="text" id="sOtro" maxlength="80" placeholder="Opcional"></div>
           <div id="catBox"><span class="fieldlbl">¿Dónde va tu sección? <em class="req">*</em></span><div class="chips" id="cats"></div>
-            <p class="hint" style="margin-top:8px" id="catHint">Cada categoría tiene lugar para 6 secciones. Si la que elijas está completa, armamos una categoría nueva con el nombre que quieras. También puedes crear una nueva con el + aunque haya lugar, o pedirla como página aparte para usarla en cualquier editor de PDF o en mi app Cuaderno Todo en Uno.</p>
+            <p class="hint" style="margin-top:8px" id="catHint">Hasta 6 secciones por categoría. Si está completa, va en una nueva.</p>
             <p class="note" id="catNote" hidden style="margin-top:8px"></p>
             <div id="newCatBox" hidden style="margin-top:10px"><label class="fieldlbl" for="newCat">¿Cómo se llama tu categoría nueva? <em class="req">*</em></label><input type="text" id="newCat" maxlength="18" placeholder="Mis cosas"></div>
           </div>
-          <p class="note" id="kitNote" hidden>En el kit tu sección llega como una hoja más para imprimir.</p>
+          <p class="note" id="kitNote" hidden>En el kit va como una hoja más.</p>
           <div><span class="fieldlbl">Elige tu ícono o pídeme uno dibujado <em class="req">*</em></span><div class="icons" id="icons"></div></div>
           <div id="drawBox" hidden><label class="fieldlbl" for="sIcon">¿Qué ícono te dibujo? <em class="req">*</em></label><textarea id="sIcon" maxlength="300" placeholder="Por ejemplo: una maceta con una planta chiquita"></textarea><p class="hint">Sin personajes, logos ni marcas registradas.</p></div>
         </div>
@@ -378,7 +378,7 @@ footer{margin-top:28px;text-align:center;color:var(--muted);font-size:13px}
 
       <div class="box">
         <h2><span class="num">5</span>Tu Gmail</h2>
-        <p class="sub">Ahí te comparto la carpeta de Google Drive con tus archivos.</p>
+        <p class="sub">Ahí te comparto tus archivos.</p>
         <label class="fieldlbl" for="mail">Gmail <em class="req">*</em></label>
         <input type="email" id="mail" maxlength="80" placeholder="tunombre@gmail.com" autocomplete="email">
       </div>
@@ -389,7 +389,7 @@ footer{margin-top:28px;text-align:center;color:var(--muted);font-size:13px}
         <div class="total"><span>Total</span><b id="tot"></b></div>
         <a class="send" id="send" href="#" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2a10 10 0 0 0-8.6 15.1L2 22l5-1.3A10 10 0 1 0 12 2Zm0 18.2a8.2 8.2 0 0 1-4.2-1.1l-.3-.2-3 .8.8-2.9-.2-.3A8.2 8.2 0 1 1 12 20.2Zm4.5-6.1c-.2-.1-1.5-.7-1.7-.8s-.4-.1-.6.1l-.8 1c-.1.2-.3.2-.5.1a6.7 6.7 0 0 1-3.3-2.9c-.2-.4.3-.4.8-1.3.1-.2 0-.3 0-.4l-.8-1.8c-.2-.5-.4-.4-.6-.4h-.5a1 1 0 0 0-.7.3 3 3 0 0 0-.9 2.2 5.2 5.2 0 0 0 1.1 2.7 11.8 11.8 0 0 0 4.5 4c1.7.7 2.3.8 3.2.6a2.7 2.7 0 0 0 1.8-1.3 2.2 2.2 0 0 0 .2-1.3c-.1-.1-.3-.2-.5-.3Z"/></svg>Enviar pedido por WhatsApp</a>
         <p class="err" id="err"></p>
-        <p class="after">Se abre WhatsApp con tu pedido ya escrito: solo tienes que enviarlo. Te respondo con el link de pago y, apenas se acredita, empiezo a armar tu agenda.<span id="days"></span></p>
+        <p class="after">Se abre WhatsApp con tu pedido escrito. Te paso el link de pago y empiezo apenas se acredita.<span id="days"></span></p>
       </div>
     </form>
   </div>
@@ -636,7 +636,7 @@ new ResizeObserver(paintWheel).observe(wheel);
 const P = AJUSTES.precios;
 const priceOf = k => S.format === "kit" ? P["kit" + TIERS[k].name] : S.format === "ambos" ? P[k] + P.kitConDigital : P[k];
 function tierButtons() { $("tiers").innerHTML = Object.keys(TIERS).map(k => `<button type="button" class="tier" data-t="${k}" aria-pressed="${k === S.tier}"><b>${TIERS[k].name}</b><span>${S.owned ? "la que tengo" : fmt(priceOf(k))}</span></button>`).join(""); }
-$("ambosTxt").textContent = `Tu agenda digital y el kit para imprimir, +${fmt(P.kitConDigital)} por el kit.`;
+$("ambosTxt").textContent = `+${fmt(P.kitConDigital)} por el kit.`;
 tierButtons();
 $("tiers").addEventListener("click", e => { const b = e.target.closest(".tier"); if (!b) return; S.tier = b.dataset.t; tierButtons(); catButtons(); redraw(); });
 $("owned").addEventListener("change", e => { S.owned = e.target.checked; ownedLabels(); fmtUI(); });
@@ -645,7 +645,7 @@ function ownedLabels() {
   // y solo queda el botón del kit, que se puede marcar y desmarcar
   const k = document.querySelector('.fmt[data-f="kit"] b');
   k.textContent = S.owned ? "Sumar el kit para imprimir" : "Kit para imprimir";
-  $("kitTxt").textContent = S.owned ? `+${fmt(P.kitConDigital)}. Una hoja por sección para imprimir. Tócalo de nuevo para quitarlo.` : "Una hoja por sección, sin menú ni botones, con portada con tu nombre.";
+  $("kitTxt").textContent = S.owned ? `+${fmt(P.kitConDigital)}` : "Una hoja por sección, con tu nombre en la portada.";
   $("fmtLbl").textContent = S.owned ? "¿Quieres sumar el kit para imprimir?" : "¿Cómo la quieres?";
   document.querySelector('.fmt[data-f="ambos"]').hidden = S.owned;
   document.querySelector('.fmt[data-f="digital"]').hidden = S.owned;
@@ -669,19 +669,19 @@ $("fmts").addEventListener("click", e => {
 $("sizes").addEventListener("click", e => { const b = e.target.closest(".chip"); if (!b) return; S.size = b.dataset.z; document.querySelectorAll("#sizes .chip").forEach(x => x.setAttribute("aria-pressed", x === b)); update(); });
 $("presets").innerHTML = AJUSTES.colores.map(([n, h]) => `<button type="button" class="sw" data-hex="${h.toUpperCase()}"><i style="background:${h}"></i>${esc(n)}</button>`).join("");
 $("presets").addEventListener("click", e => { const b = e.target.closest(".sw"); if (b) setHex(b.dataset.hex); });
-$("colorSub").textContent = `El color va en toda la agenda, no solo en la portada. El lila es el original; cualquier otro suma ${fmt(P.color)}.`;
-$("secSub").textContent = `Una sección hecha para ti: eliges el tema, cómo es la página, qué lleva y su ícono. Está lista en ${AJUSTES.diasSeccion}.`;
+$("colorSub").textContent = `Va en toda la agenda. El lila es el original; otro color suma ${fmt(P.color)}.`;
+$("secSub").textContent = `Tema, formato e ícono a tu gusto. Lista en ${AJUSTES.diasSeccion}.`;
 /* ---------- moldes de la sección a medida ---------- */
 const MOLDES = {
-  tarjetas: { name: "Tarjetas", desc: "Varias tarjetas por página, como Hobbies.", card: "¿Cómo se llama cada tarjeta?",
+  tarjetas: { name: "Tarjetas", desc: "Como en Hobbies.", card: "¿Cómo se llama cada tarjeta?",
     qs: [{ id: "q1", label: "¿Qué anotas en cada tarjeta?", max: 4, opts: ["Nombre", "Fecha", "Lugar", "Precio", "Estado", "Calificación con estrellas", "Notas con renglones", "Checklist"] }] },
-  ficha: { name: "Ficha por página", desc: "Una hoja entera para cada cosa, como Cuidado de Mascotas.", card: "¿Cómo se llama cada ficha?",
+  ficha: { name: "Ficha por página", desc: "Una hoja por cosa.", card: "¿Cómo se llama cada ficha?",
     qs: [{ id: "q1", label: "¿Qué bloques lleva cada ficha?", max: 5, opts: ["Lugar para foto", "Datos básicos", "Checklist", "Notas con renglones", "Fechas importantes", "Historial", "Calificación con estrellas"] }] },
-  tracker: { name: "Tracker del mes", desc: "Los días del mes para marcar, como Water Tracker.",
+  tracker: { name: "Tracker del mes", desc: "Un día por casilla.",
     qs: [{ id: "q1", label: "¿Cómo marcas cada día?", max: 1, opts: ["Gotitas", "Círculos", "Tildes", "Estrellas", "Corazones", "Un número"] },
          { id: "q2", label: "¿Cuántas marcas por día?", max: 1, opts: ["1", "3", "5", "8"] },
          { id: "q3", label: "¿Lleva meta diaria?", need: "si lleva meta diaria", max: 1, opts: ["Sí", "No"] }] },
-  diario: { name: "Diario", desc: "Una página para escribir, como Dreams Journal.",
+  diario: { name: "Diario", desc: "Páginas para escribir.",
     qs: [{ id: "q1", label: "¿Qué lleva arriba de cada página?", max: 3, opts: ["Fecha", "Una pregunta guía", "Tipo o etiqueta para marcar", "Cómo me sentí, con caritas"] },
          { id: "q2", label: "¿Cómo es el espacio para escribir?", max: 1, opts: ["Renglones", "Punteado", "Liso"] }] }
 };
@@ -715,8 +715,8 @@ function placeNotes() {
   $("newCatBox").hidden = p.kind !== "new";
   const note = $("catNote");
   note.hidden = !(p.full || p.kind === "loose");
-  if (p.full) note.textContent = `${p.cat} ya tiene ${AJUSTES.maxPorCategoria} secciones en la versión ${TIERS[S.tier].name}, así que tu sección va en una categoría nueva. Ponle el nombre que quieras.`;
-  if (p.kind === "loose") note.textContent = "Te llega como una página aparte, para usarla en cualquier editor de PDF o en mi app Cuaderno Todo en Uno. No se suma al menú de la agenda.";
+  if (p.full) note.textContent = `${p.cat} está completa: tu sección va en una categoría nueva.`;
+  if (p.kind === "loose") note.textContent = "Para usar en cualquier editor de PDF o en Cuaderno Todo en Uno.";
 }
 $("catHint").textContent = $("catHint").textContent.replace(/\d+ secciones/, AJUSTES.maxPorCategoria + " secciones");
 catButtons();
@@ -790,11 +790,11 @@ function update() {
   const L = items(), tot = L.reduce((a, b) => a + b[1], 0);
   $("rows").innerHTML = L.length ? L.map(([n, x]) => `<div class="row"><span>${esc(n)}</span><span>${fmt(x)}</span></div>`).join("") : `<p class="hint">Todavía no elegiste nada con costo.</p>`;
   $("tot").textContent = $("tot2").textContent = fmt(tot);
-  $("days").textContent = S.sec ? ` Tu sección está lista en ${AJUSTES.diasSeccion}.` : "";
+  $("days").textContent = S.sec ? ` Tu sección tarda ${AJUSTES.diasSeccion}.` : "";
   const miss = missing(), ok = !miss.length;
   const url = `https://wa.me/${AJUSTES.whatsapp}?text=${encodeURIComponent(message())}`;
   for (const a of [$("send"), $("send2")]) { a.setAttribute("aria-disabled", String(!ok)); if (ok) a.href = url; else a.removeAttribute("href"); }
-  $("err").textContent = ok ? "" : "Para enviarlo te falta: " + miss.join(", ").replace(/, ([^,]*)$/, " y $1") + ".";
+  $("err").textContent = ok ? "" : "Falta: " + miss.join(", ").replace(/, ([^,]*)$/, " y $1") + ".";
   placeNotes();
   copyMini();
   $("pvNote").textContent = S.hex === ORIG ? "Así se ve tu agenda" : `Así se ve tu agenda en ${S.hex}`;
