@@ -309,10 +309,10 @@ footer{margin-top:28px;text-align:center;color:var(--muted);font-size:13px}
         <p class="sub">Las tres traen la interactiva y la manuscrita.</p>
         <div class="tiers" id="tiers"></div>
         <label class="check"><input type="checkbox" id="owned"><span>Ya tengo mi agenda, solo quiero personalizarla</span></label>
-        <span class="fieldlbl" style="margin-top:16px">¿Cómo la quieres?</span>
+        <span class="fieldlbl" style="margin-top:16px" id="fmtLbl">¿Cómo la quieres?</span>
         <div class="fmts" id="fmts">
           <button type="button" class="fmt" data-f="digital" aria-pressed="true"><b>Digital</b><span>Interactiva y manuscrita, para tablet, celu o compu.</span></button>
-          <button type="button" class="fmt" data-f="kit" aria-pressed="false"><b>Kit para imprimir</b><span>Una hoja por sección, sin menú ni botones, con portada con tu nombre.</span></button>
+          <button type="button" class="fmt" data-f="kit" aria-pressed="false"><b>Kit para imprimir</b><span id="kitTxt">Una hoja por sección, sin menú ni botones, con portada con tu nombre.</span></button>
           <button type="button" class="fmt" data-f="ambos" aria-pressed="false"><b>Digital + kit</b><span id="ambosTxt"></span></button>
         </div>
         <div id="sizeBox" hidden><span class="fieldlbl" style="margin-top:12px">Tamaño de las hojas</span><div class="sizes chips" id="sizes"><button type="button" class="chip" data-z="A4" aria-pressed="true">A4</button><button type="button" class="chip" data-z="A5" aria-pressed="false">A5</button></div></div>
@@ -633,10 +633,16 @@ $("tiers").addEventListener("click", e => { const b = e.target.closest(".tier");
 $("owned").addEventListener("change", e => { S.owned = e.target.checked; ownedLabels(); fmtUI(); });
 function ownedLabels() {
   // si ya tiene la digital, el kit cuesta lo mismo que sumarlo a la digital
-  const k = document.querySelector('.fmt[data-f="kit"] b'), a = document.querySelector('.fmt[data-f="ambos"]');
+  // y solo queda el botón del kit, que se puede marcar y desmarcar
+  const k = document.querySelector('.fmt[data-f="kit"] b');
   k.textContent = S.owned ? "Sumar el kit para imprimir" : "Kit para imprimir";
-  a.hidden = S.owned;
-  if (S.owned && S.format === "ambos") { S.format = "kit"; document.querySelectorAll(".fmt").forEach(x => x.setAttribute("aria-pressed", x.dataset.f === "kit")); }
+  $("kitTxt").textContent = S.owned ? `+${fmt(P.kitConDigital)}. Una hoja por sección para imprimir. Tócalo de nuevo para quitarlo.` : "Una hoja por sección, sin menú ni botones, con portada con tu nombre.";
+  $("fmtLbl").textContent = S.owned ? "¿Quieres sumar el kit para imprimir?" : "¿Cómo la quieres?";
+  document.querySelector('.fmt[data-f="ambos"]').hidden = S.owned;
+  document.querySelector('.fmt[data-f="digital"]').hidden = S.owned;
+  $("fmts").style.gridTemplateColumns = S.owned ? "minmax(0,1fr)" : "";
+  if (S.owned && S.format === "ambos") S.format = "kit";
+  document.querySelectorAll(".fmt").forEach(x => x.setAttribute("aria-pressed", x.dataset.f === S.format));
 }
 function fmtUI() {
   $("sizeBox").hidden = !hasKit(); $("catBox").hidden = isKit(); $("kitNote").hidden = !isKit();
@@ -645,8 +651,10 @@ function fmtUI() {
   tierButtons(); redraw();
 }
 $("fmts").addEventListener("click", e => {
-  const b = e.target.closest(".fmt"); if (!b) return; S.format = b.dataset.f;
-  document.querySelectorAll(".fmt").forEach(x => x.setAttribute("aria-pressed", x === b));
+  const b = e.target.closest(".fmt"); if (!b) return;
+  // con "ya tengo la agenda", tocar el kit de nuevo lo quita
+  S.format = S.owned && b.dataset.f === "kit" && S.format === "kit" ? "digital" : b.dataset.f;
+  document.querySelectorAll(".fmt").forEach(x => x.setAttribute("aria-pressed", x.dataset.f === S.format));
   fmtUI();
 });
 $("sizes").addEventListener("click", e => { const b = e.target.closest(".chip"); if (!b) return; S.size = b.dataset.z; document.querySelectorAll("#sizes .chip").forEach(x => x.setAttribute("aria-pressed", x === b)); update(); });
