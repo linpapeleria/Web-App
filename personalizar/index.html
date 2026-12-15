@@ -444,9 +444,9 @@ const $ = id => document.getElementById(id);
 const fmt = n => "$" + n.toLocaleString("es-AR");
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const ORIG = AJUSTES.colorOriginal.toUpperCase();
-const S = { tier: "ultra", owned: false, format: "digital", size: "A4", hex: ORIG, sec: false, place: "", icon: 0 };
+const S = { tierOn: true, tier: "ultra", owned: false, format: "digital", size: "A4", hex: ORIG, sec: false, place: "", icon: 0 };
 const isKit = () => S.format === "kit" && !S.owned;   // solo el kit, sin agenda digital
-const hasKit = () => S.format !== "digital";
+const hasKit = () => S.format === "kit" || S.format === "ambos";
 
 /* ---------- color (igual que la agenda: tint / shade) ---------- */
 const toRgb = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
@@ -635,10 +635,10 @@ new ResizeObserver(paintWheel).observe(wheel);
 /* ---------- controles ---------- */
 const P = AJUSTES.precios;
 const priceOf = k => S.format === "kit" ? P["kit" + TIERS[k].name] : S.format === "ambos" ? P[k] + P.kitConDigital : P[k];
-function tierButtons() { $("tiers").innerHTML = Object.keys(TIERS).map(k => `<button type="button" class="tier" data-t="${k}" aria-pressed="${k === S.tier}"><b>${TIERS[k].name}</b><span>${S.owned ? "la que tengo" : fmt(priceOf(k))}</span></button>`).join(""); }
+function tierButtons() { $("tiers").innerHTML = Object.keys(TIERS).map(k => `<button type="button" class="tier" data-t="${k}" aria-pressed="${S.tierOn && k === S.tier}"><b>${TIERS[k].name}</b><span>${S.owned ? "la que tengo" : fmt(priceOf(k))}</span></button>`).join(""); }
 $("ambosTxt").textContent = `+${fmt(P.kitConDigital)} por el kit.`;
 tierButtons();
-$("tiers").addEventListener("click", e => { const b = e.target.closest(".tier"); if (!b) return; S.tier = b.dataset.t; tierButtons(); catButtons(); redraw(); });
+$("tiers").addEventListener("click", e => { const b = e.target.closest(".tier"); if (!b) return; if (S.tierOn && S.tier === b.dataset.t) S.tierOn = false; else { S.tierOn = true; S.tier = b.dataset.t; } tierButtons(); catButtons(); redraw(); });
 $("owned").addEventListener("change", e => { S.owned = e.target.checked; ownedLabels(); fmtUI(); });
 function ownedLabels() {
   // si ya tiene la digital, el kit cuesta lo mismo que sumarlo a la digital
@@ -662,13 +662,13 @@ function fmtUI() {
 $("fmts").addEventListener("click", e => {
   const b = e.target.closest(".fmt"); if (!b) return;
   // con "ya tengo la agenda", tocar el kit de nuevo lo quita
-  S.format = S.owned && b.dataset.f === "kit" && S.format === "kit" ? "digital" : b.dataset.f;
+  S.format = S.format === b.dataset.f ? (S.owned ? "digital" : "") : b.dataset.f;
   document.querySelectorAll(".fmt").forEach(x => x.setAttribute("aria-pressed", x.dataset.f === S.format));
   fmtUI();
 });
-$("sizes").addEventListener("click", e => { const b = e.target.closest(".chip"); if (!b) return; S.size = b.dataset.z; document.querySelectorAll("#sizes .chip").forEach(x => x.setAttribute("aria-pressed", x === b)); update(); });
+$("sizes").addEventListener("click", e => { const b = e.target.closest(".chip"); if (!b) return; S.size = S.size === b.dataset.z ? "" : b.dataset.z; document.querySelectorAll("#sizes .chip").forEach(x => x.setAttribute("aria-pressed", x.dataset.z === S.size)); update(); });
 $("presets").innerHTML = AJUSTES.colores.map(([n, h]) => `<button type="button" class="sw" data-hex="${h.toUpperCase()}"><i style="background:${h}"></i>${esc(n)}</button>`).join("");
-$("presets").addEventListener("click", e => { const b = e.target.closest(".sw"); if (b) setHex(b.dataset.hex); });
+$("presets").addEventListener("click", e => { const b = e.target.closest(".sw"); if (b) setHex(b.dataset.hex === S.hex ? ORIG : b.dataset.hex); });
 $("colorSub").textContent = `Va en toda la agenda. El lila es el original; otro color suma ${fmt(P.color)}.`;
 $("secSub").textContent = `Tema, formato e ícono a tu gusto. Lista en ${AJUSTES.diasSeccion}.`;
 /* ---------- moldes de la sección a medida ---------- */
@@ -694,7 +694,7 @@ function moldeQs() {
   if (m && m.card) $("cardLbl").textContent = m.card;
   $("moldeQs").innerHTML = !m ? "" : m.qs.map(q => `<div class="q"><span class="fieldlbl">${esc(q.label)} <em class="req">*</em></span><div class="chips" data-q="${q.id}">${q.opts.map(o => `<button type="button" class="chip" data-o="${esc(o)}" aria-pressed="${(S.ans[q.id] || []).includes(o)}">${esc(o)}</button>`).join("")}</div>${q.max > 1 ? `<p class="hint">Elige hasta ${q.max}.</p>` : ""}</div>`).join("");
 }
-$("moldes").addEventListener("click", e => { const b = e.target.closest(".molde"); if (!b) return; if (S.molde !== b.dataset.m) S.ans = {}; S.molde = b.dataset.m; document.querySelectorAll(".molde").forEach(x => x.setAttribute("aria-pressed", x === b)); moldeQs(); update(); });
+$("moldes").addEventListener("click", e => { const b = e.target.closest(".molde"); if (!b) return; S.ans = {}; S.molde = S.molde === b.dataset.m ? "" : b.dataset.m; document.querySelectorAll(".molde").forEach(x => x.setAttribute("aria-pressed", x.dataset.m === S.molde)); moldeQs(); update(); });
 $("moldeQs").addEventListener("click", e => {
   const b = e.target.closest(".chip"), box = e.target.closest("[data-q]"); if (!b || !box) return;
   const q = MOLDES[S.molde].qs.find(x => x.id === box.dataset.q), cur = S.ans[q.id] || [], o = b.dataset.o;
@@ -734,9 +734,10 @@ function colorName() { const c = AJUSTES.colores.find(([, h]) => h.toUpperCase()
 function items() {
   const L = [];
   const t = TIERS[S.tier].name;
-  if (S.owned) { if (hasKit()) L.push([`Kit para imprimir ${t} (ya tienes la digital)`, P.kitConDigital]); }
+  if (!S.tierOn) {}
+  else if (S.owned) { if (hasKit()) L.push([`Kit para imprimir ${t} (ya tienes la digital)`, P.kitConDigital]); }
   else if (S.format === "kit") L.push([`Kit para imprimir ${t}`, P["kit" + t]]);
-  else { L.push([`Agenda digital ${t}`, P[S.tier]]); if (S.format === "ambos") L.push([`Kit para imprimir ${t} (con tu digital)`, P.kitConDigital]); }
+  else if (S.format) { L.push([`Agenda digital ${t}`, P[S.tier]]); if (S.format === "ambos") L.push([`Kit para imprimir ${t} (con tu digital)`, P.kitConDigital]); }
   if (S.hex !== ORIG) L.push([`Color ${colorName()} ${S.hex}`, P.color]);
   if (S.sec) L.push(["Sección a medida", P.seccion]);
   if (S.sec && S.icon === -1) L.push(["Ícono dibujado", P.icono]);
@@ -744,6 +745,9 @@ function items() {
 }
 function missing() {
   const m = [];
+  if (!S.tierOn) m.push("tu versión");
+  if (!S.owned && !S.format) m.push("cómo la quieres");
+  if (hasKit() && !S.size) m.push("el tamaño de las hojas");
   if (!v("nombre")) m.push("el nombre para tu agenda");
   if (S.sec) {
     if (!v("sTema")) m.push("el tema de tu sección");
