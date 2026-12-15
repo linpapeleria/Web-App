@@ -314,7 +314,7 @@ footer{margin-top:28px;text-align:center;color:var(--muted);font-size:13px}
     <form id="f" novalidate>
       <div class="box">
         <h2><span class="num">1</span>Tu versión</h2>
-        <p class="sub">Interactiva y manuscrita incluidas.</p>
+        <p class="sub" id="verSub">Interactiva y manuscrita incluidas.</p>
         <div class="tiers" id="tiers"></div>
         <label class="check"><input type="checkbox" id="owned"><span>Ya tengo mi agenda, solo quiero personalizarla</span></label>
         <span class="fieldlbl" style="margin-top:16px" id="fmtLbl">¿Cómo la quieres?</span>
@@ -639,7 +639,7 @@ function tierButtons() { $("tiers").innerHTML = Object.keys(TIERS).map(k => `<bu
 $("ambosTxt").textContent = `+${fmt(P.kitConDigital)} por el kit.`;
 tierButtons();
 $("tiers").addEventListener("click", e => { const b = e.target.closest(".tier"); if (!b) return; if (S.tierOn && S.tier === b.dataset.t) S.tierOn = false; else { S.tierOn = true; S.tier = b.dataset.t; } tierButtons(); catButtons(); redraw(); });
-$("owned").addEventListener("change", e => { S.owned = e.target.checked; ownedLabels(); fmtUI(); });
+$("owned").addEventListener("change", e => { S.owned = e.target.checked; if (S.owned) S.tierOn = false; ownedLabels(); fmtUI(); });
 function ownedLabels() {
   // si ya tiene la digital, el kit cuesta lo mismo que sumarlo a la digital
   // y solo queda el botón del kit, que se puede marcar y desmarcar
@@ -657,6 +657,7 @@ function fmtUI() {
   $("sizeBox").hidden = !hasKit(); $("catBox").hidden = isKit(); $("kitNote").hidden = !isKit();
   $("pages").classList.toggle("solo", isKit());
   $("kitColor").hidden = !hasKit();
+  $("verSub").hidden = S.owned || S.format === "kit";
   tierButtons(); redraw();
 }
 $("fmts").addEventListener("click", e => {
@@ -745,7 +746,7 @@ function items() {
 }
 function missing() {
   const m = [];
-  if (!S.tierOn) m.push("tu versión");
+  if (!S.tierOn) m.push(S.owned ? "cuál versión tienes" : "tu versión");
   if (!S.owned && !S.format) m.push("cómo la quieres");
   if (hasKit() && !S.size) m.push("el tamaño de las hojas");
   if (!v("nombre")) m.push("el nombre para tu agenda");
