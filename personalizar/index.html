@@ -454,6 +454,8 @@ const fmt = n => "$" + n.toLocaleString("es-AR");
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const ORIG = AJUSTES.colorOriginal.toUpperCase();
 const S = { upOn: false, up: "", paid: 0, tierOn: true, tier: "ultra", owned: false, format: "digital", size: "A4", hex: ORIG, sec: false, place: "", icon: 0 };
+// número de pedido: fecha + 4 caracteres al azar (sin 0/O ni 1/I para que no se confundan)
+const PEDIDO = (() => { const d = new Date(), z = n => String(n).padStart(2, "0"), A = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; let r = ""; const b = new Uint32Array(4); (window.crypto || {}).getRandomValues ? crypto.getRandomValues(b) : b.forEach((_, i) => b[i] = Math.random() * 1e9); b.forEach(x => r += A[x % A.length]); return `LIN-${String(d.getFullYear()).slice(2)}${z(d.getMonth() + 1)}${z(d.getDate())}-${r}`; })();
 const T = () => S.owned && S.upOn && S.up ? S.up : S.tier;   // versión con la que queda
 const isKit = () => S.format === "kit" && !S.owned;   // solo el kit, sin agenda digital
 const hasKit = () => S.format === "kit" || S.format === "ambos";
@@ -793,7 +795,7 @@ function missing() {
 }
 function message() {
   const L = items(), tot = L.reduce((a, b) => a + b[1], 0), t = TIERS[T()].name;
-  const m = ["Hola Lin 💜 Quiero personalizar mi agenda.", ""];
+  const m = ["Hola Lin 💜 Quiero personalizar mi agenda.", `Pedido ${PEDIDO}`, ""];
   const kit = `kit para imprimir ${t} (${S.size})`;
   if (S.owned && S.upOn && S.up) m.push(`• Tengo la ${TIERS[S.tier].name} (pagué ${fmt(S.paid)}) y me paso a ${t} (${fmt(Math.max(0, P[S.up] - S.paid))})` + (hasKit() ? `\n• Sumo el ${kit} (${fmt(P["kit" + t])})` : ""));
   else if (S.owned) m.push(`• Ya tengo la agenda digital ${t}` + (hasKit() ? `, sumo el ${kit} (${fmt(P["kit" + t])})` : ""));
