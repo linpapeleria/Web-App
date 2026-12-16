@@ -1,6 +1,6 @@
 // Operaciones de páginas con pdf-lib: hojas nuevas, insertar otro PDF, duplicar, borrar, girar.
 import {
-  PDFDocument, PDFName, PDFArray, PDFDict, PDFRef, PDFString, PDFPage, PDFRawStream, decodePDFRawStream, degrees, rgb, StandardFonts
+  PDFDocument, PDFName, PDFArray, PDFDict, PDFRef, PDFString, PDFPage, PDFRawStream, decodePDFRawStream, degrees, rgb, StandardFonts, PDFTextField
 } from "../vendor/pdf-lib.esm.min.js";
 
 const LINE = rgb(0.86, 0.83, 0.87);
@@ -644,4 +644,53 @@ export async function repairAgendaChecks(bytes) {
   }
   if (!count) return { bytes, count: 0 };
   return { bytes: await save(doc), count };
+}
+
+/* ---------- letra al tipear ----------
+   Pone una letra (archivo .ttf, .otf, .woff o .woff2) dentro del PDF y hace que todos los campos para
+   tipear la usen: así lo escrito sale con esa letra en la app, al descargar y en otros lectores.
+   Sin letra (null) vuelve a la que traía cada campo. */
+const KEEP_CHARS = (() => {
+  let s = "";
+  for (let c = 32; c < 127; c++) s += String.fromCharCode(c);
+  for (let c = 160; c < 256; c++) s += String.fromCharCode(c);
+  return s + "–—‘’“”•…€¿¡ñÑ";
+})();
+export async function setFieldFont(bytes, fontBytes, key = "") {
+  const doc = await load(bytes);
+  const form = doc.getForm(), af = form.acroForm.dict, ctx = doc.context;
+  const N = PDFName.of;
+  let dr = af.lookup(N("DR"));
+  if (!(dr instanceof PDFDict)) { dr = ctx.obj({}); af.set(N("DR"), dr); }
+  let fonts = dr.lookup(N("Font"));
+  if (!(fonts instanceof PDFDict)) { fonts = ctx.obj({}); dr.set(N("Font"), fonts); }
+  // cada letra queda con su propio nombre y no se borra: lo que ya se dibujó con ella la sigue usando
+  let h = 0; for (const ch of key || "x") h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+  const name = "LinF" + h.toString(36);
+  if (fontBytes && !fonts.has(N(name))) {
+    const { default: fontkit } = await import("../vendor/fontkit.esm.js");
+    doc.registerFontkit(fontkit);
+    const font = await doc.embedFont(fontBytes, { subset: true });
+    // pdf-lib solo anota el ancho y el código de las letras usadas: se usan todas las comunes de una vez
+    font.encodeText(KEEP_CHARS.split("").filter(ch => { try { font.encodeText(ch); return true; } catch { return false; } }).join(""));
+    fonts.set(N(name), font.ref);
+  }
+  const DA = N("DA"), ORIG = N("LinDA");
+  let n = 0;
+  for (const f of form.getFields()) {
+    if (!(f instanceof PDFTextField)) continue;
+    const dicts = [f.acroField.dict, ...f.acroField.getWidgets().map(w => w.dict)];
+    for (const d of dicts) {
+      const cur = d.lookup(DA); if (!cur) continue;
+      const curText = cur.decodeText ? cur.decodeText() : String(cur.value ?? cur);
+      if (!d.has(ORIG)) d.set(ORIG, PDFString.of(curText));
+      const orig = d.lookup(ORIG).decodeText();
+      if (fontBytes) {
+        const m = orig.match(/\/[^\s/]+\s+([\d.]+)\s+Tf/);
+        d.set(DA, PDFString.of(m ? orig.replace(m[0], `/${name} ${m[1]} Tf`) : `/${name} 0 Tf ${orig}`));
+      } else { d.set(DA, PDFString.of(orig)); d.delete(ORIG); }
+      n++;
+    }
+  }
+  return { bytes: await save(doc), count: n };
 }

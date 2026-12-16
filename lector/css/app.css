@@ -470,3 +470,6 @@ svg:not(.pdfViewer *){width:22px;height:22px;fill:none;stroke:currentColor;strok
 .pdfViewer.recorte>.page{margin-left:var(--crop-ml)!important;margin-right:0!important}
 /* a doble página se corre la pareja entera; una hoja sola (portada, contraportada) queda centrada */
 .pdfViewer.recorte>.spread:has(.page~.page){width:max-content;margin-left:var(--crop-ml)!important;margin-right:0!important}
+
+/* letra al tipear elegida para el cuaderno */
+.pdfViewer.letra-propia .annotationLayer .textWidgetAnnotation :is(input,textarea){font-family:var(--type-font),sans-serif!important;font-weight:var(--type-weight,400)!important}
