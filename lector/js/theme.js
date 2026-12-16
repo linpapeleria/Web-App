@@ -164,7 +164,7 @@ export function pickColor(ui, { title = "Elegir color", current, presets = [], h
  * Abre la hoja "Color de la interfaz". ui = { openSheet, closeSheet, el, toast }.
  * current = color guardado; onSave(hex) guarda la elección.
  */
-export function colorDialog(ui, current, onSave) {
+export function colorDialog(ui, current, onSave, onCancel) {
   const { openSheet, closeSheet, el } = ui;
   const start = normHex(current) || DEFAULT_ACCENT;
   let saved = false;
@@ -175,5 +175,5 @@ export function colorDialog(ui, current, onSave) {
     el("div", { class: "row end" },
       el("button", { class: "btn ghost small", onclick: () => cw.set(DEFAULT_ACCENT) }, "Volver al lila"),
       el("button", { class: "btn small", onclick: async () => { saved = true; closeSheet(); await onSave(cw.get()); ui.toast("Color guardado"); } }, "Guardar")),
-  ], () => { if (!saved) applyAccent(start); });
+  ], () => { if (!saved) (onCancel ? onCancel() : applyAccent(start)); });
 }
