@@ -358,7 +358,7 @@ async function loadLinCovers() {
    Fondo de color, un diseño de Lin o una imagen propia (que se edita con el editor de fotos).
    Los adornos van encima de cualquiera de las tres, con su propio color. La rueda y los colores
    cambian solo lo elegido en "Color de": el fondo o los adornos. */
-async function coverPicker({ initial = null, title, reopen }) {
+async function coverPicker({ initial = null, initialOwn = null, title, reopen }) {
   const designs = await loadLinCovers();
   const st = { kind: "color", color: COVER_COLORS[0], title: true, ...(initial || {}) };
   if (st.title === undefined) st.title = true;
@@ -366,7 +366,7 @@ async function coverPicker({ initial = null, title, reopen }) {
   delete st.deco; delete st.decoColor;
   if (st.kind === "lin" && !designs[st.i]) Object.assign(st, { kind: "color" });
   let target = "bg";   // qué cambia de color: "bg" (fondo) o el nombre de un adorno puesto
-  let own = null;      // { file: imagen ya editada, orig: imagen original }
+  let own = initialOwn; // { file: imagen ya editada, orig: imagen original }
   const ownInput = el("input", { type: "file", accept: "image/png,image/jpeg,image/webp,application/pdf,.pdf", hidden: true });
   const preview = el("div", { class: "cover-preview", role: "button", tabindex: "0", "aria-label": "Vista previa de la portada" });
   const editBtn = el("button", { class: "btn ghost small", hidden: true, onclick: () => editCoverImage() }, icon("i-image"), "Editar imagen");
@@ -432,7 +432,7 @@ async function coverPicker({ initial = null, title, reopen }) {
       } }, el("span", { text: t }), ...(k === "box" && st.box ? [el("span", { class: "chip-x", role: "button", "aria-label": "Quitar recuadro", text: "✕" })] : []))));
     for (const b of fontChips.children) b.setAttribute("aria-pressed", String(b.dataset.k === (st.font || FONTS[0].name)));
     fontRow.hidden = st.kind === "none" || (onImg && st.title === false);
-    const sel = target === "bg" ? (st.kind === "color" ? st.color.bg : "") : target === "box" ? (st.box || "") : (decoOf(target)?.color || "");
+    const sel = target === "bg" ? (st.color?.bg || "") : target === "box" ? (st.box || "") : (decoOf(target)?.color || "");
     for (const b of colors.children) b.setAttribute("aria-pressed", String(b.dataset.k === "c:" + sel.toLowerCase() || (b.dataset.k === "c:wheel" && !!sel && !colors.querySelector(`[data-k="c:${sel.toLowerCase()}"]`))));
     for (const b of decos.children) { const on = !!decoOf(b.dataset.k.slice(2)); b.setAttribute("aria-pressed", String(on)); b.classList.toggle("is-target", on && "d:" + target === b.dataset.k); }
     const none = st.kind === "none";
@@ -484,6 +484,18 @@ async function coverPicker({ initial = null, title, reopen }) {
     titleRow, fontRow, customPanel, hint, ownInput);
   paint();
   return { node, paint, state: () => ({ cover: { ...st }, own }) };
+}
+/* La imagen propia de la portada se guarda aparte, así al editar la portada sigue puesta. */
+async function saveCoverImage(id, cover, own) {
+  if (cover?.kind === "own" && own?.file) {
+    await store.putFile("cover:" + id, own.file);
+    await store.putFile("cover-orig:" + id, own.orig || own.file);
+  }
+}
+async function loadCoverImage(id) {
+  const file = await store.getFile("cover:" + id).catch(() => null);
+  if (!file) return null;
+  return { file, orig: (await store.getFile("cover-orig:" + id).catch(() => null)) || file };
 }
 const coverMeta = c => ({ kind: c.kind, ...(c.kind === "color" ? { color: c.color } : c.kind === "lin" ? { i: c.i, color: c.color } : { color: c.color }), decos: decoList(c).map(d => ({ ...d })), title: c.title !== false,
   ...(c.font ? { font: c.font } : {}), ...(c.kind === "color" && c.box ? { box: c.box } : {}) });
@@ -545,6 +557,7 @@ async function newNotebookSheet() {
         }
         const meta = await createDoc(label, bytes);
         Object.assign(meta, { coverMade: !!jpg, coverDesign: jpg ? coverMeta(cover) : null, paper: style, openView: openView || undefined });
+        if (jpg) await saveCoverImage(meta.id, cover, own);
         await store.putDoc(meta);
         busy(false); await renderLibrary(); openDoc(meta.id);
       } catch (e) { console.error(e); busy(false); toast("No pude crear el cuaderno: " + e.message, 4000); }
@@ -638,12 +651,13 @@ function paperChips(get, set, { withNone = false } = {}) {
 /* "Portada y hojas" de un cuaderno que ya existe: cambiar o quitar la portada y la cantidad de hojas */
 async function coverAndPagesSheet() {
   if (!R.viewer || !R.meta) return;
-  const m = R.meta, total = R.viewer.pagesCount;
+  const m = R.meta, total = R.pdf?.numPages || R.viewer.pagesCount;
   let style = m.paper || "rayada";
   let body;
   const reopen = () => openSheet("Portada y hojas", body);
   const initial = m.coverDesign ? { ...m.coverDesign, ...(m.coverDesign.kind === "lin" ? { design: (await loadLinCovers())[m.coverDesign.i] } : {}) } : null;
-  const picker = await coverPicker({ initial: initial?.kind === "own" ? { ...initial, kind: "color" } : initial, title: () => m.name, reopen });
+  const savedOwn = initial?.kind === "own" ? await loadCoverImage(m.id) : null;
+  const picker = await coverPicker({ initial: initial?.kind === "own" && !savedOwn ? { ...initial, kind: "color" } : initial, initialOwn: savedOwn, title: () => m.name, reopen });
   const keep = el("input", { type: "checkbox" }); keep.checked = true;
   const replace = el("input", { type: "checkbox" }); replace.checked = !!m.coverMade;
   const count = el("input", { type: "number", value: String(total), min: "1", max: "1000", inputmode: "numeric" });
@@ -669,13 +683,16 @@ async function coverAndPagesSheet() {
   reopen();
 
   async function applyCoverAndPages() {
-    const want = Math.max(1, Math.min(1000, parseInt(count.value) || total));
+    const typed = parseInt(count.value);
+    if (!(typed >= 1)) { toast("Escribe cuántas hojas quieres en total", 3500); reopen(); return; }
+    const want = Math.min(1000, typed);
     const { cover, own } = picker.state();
     const changeCover = !keep.checked;
     const removing = !changeCover ? 0 : cover.kind === "none" && replace.checked ? 1 : 0;
     const onlyPdfs = pdf.pdfs.length > 0 && pdf.onlyPdf.checked, cycle = pdf.pdfs.length > 0 && !onlyPdfs && style === "ninguna";
     const cut = onlyPdfs ? 0 : total - removing - want + (changeCover && cover.kind !== "none" && !replace.checked ? 1 : 0);
     if (cut > 0 && !(await confirmBox("¿Quitar hojas del final?", `Se borran las últimas ${cut} hoja${cut === 1 ? "" : "s"}, con lo que tengan escrito.`, "Quitar", true))) { reopen(); return; }
+    const okCut = Math.max(0, cut);
     closeSheet();
     busy(true, "Acomodando tu cuaderno…");
     try {
@@ -704,7 +721,13 @@ async function coverAndPagesSheet() {
           bytes = (await pageOp("fillWithPdfs", bytes, await pdf.bytesList(), want - now, now)).bytes;
         } else if (!cycle) for (let have = now; have < want; have += Math.min(200, want - have))
           bytes = (await pageOp("insertBlank", bytes, have - 1, style, Math.min(200, want - have))).bytes;
-        if (want < now) bytes = (await pageOp("removeFrom", bytes, want)).bytes;
+        if (want < now && now - want !== okCut) {
+          busy(false);
+          const gone = now - want;
+          if (!(await confirmBox("¿Quitar hojas del final?", `El cuaderno tiene ${now} hojas. Se borran las últimas ${gone}, con lo que tengan escrito.`, "Quitar", true))) { await loadPdf(new Uint8Array(await (await store.getFile(m.id)).arrayBuffer()), 1); return; }
+          busy(true, "Acomodando tu cuaderno…");
+          bytes = (await pageOp("removeFrom", bytes, want)).bytes;
+        } else if (want < now) bytes = (await pageOp("removeFrom", bytes, want)).bytes;
         if (!cycle) {
           let have = want;
           for (const f of pdf.pdfs) {
@@ -715,7 +738,7 @@ async function coverAndPagesSheet() {
         }
       }
       await store.putFile(m.id, bytes);
-      if (changeCover) Object.assign(m, { coverMade: cover.kind !== "none", coverDesign: cover.kind === "none" ? null : coverMeta(cover) });
+      if (changeCover) { Object.assign(m, { coverMade: cover.kind !== "none", coverDesign: cover.kind === "none" ? null : coverMeta(cover) }); await saveCoverImage(m.id, cover, own); }
       if (style !== "ninguna") m.paper = style;
       m.updated = Date.now();
       await store.putDoc(m);
