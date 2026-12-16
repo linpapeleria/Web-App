@@ -4,7 +4,7 @@ import * as pdfjsLib from "../vendor/pdfjs/pdf.min.mjs";
 import { createBackup, restoreBackup } from "./backup.js";
 import { editPhoto } from "./photo.js";
 import { makeCurl, snapPage } from "./curl.js";
-import { shapesSheet, textSheet, stickersSheet, lineFile } from "./decorar.js";
+import { shapesSheet, textSheet, stickersSheet, lineFile, FONTS } from "./decorar.js";
 import { applyAccent, colorDialog, colorWheel, wheelButton, pickColor, normHex } from "./theme.js";
 import * as store from "./store.js";
 import * as sync from "./sync.js";
@@ -374,6 +374,7 @@ async function coverPicker({ initial = null, title, reopen }) {
   let customWheel = null;
   const customPanel = el("div", { class: "cw-inline", hidden: true });
   const applyColor = (hex, name) => {
+    if (target === "box") { st.box = hex; paint(); return; }
     // con imagen o diseño, "Fondo" es el recuadro del nombre: cambia su color sin sacar la imagen
     if (target === "bg") Object.assign(st, (st.kind === "own" || st.kind === "lin") ? { color: { name, bg: hex, ink: inkFor(hex) } } : { kind: "color", color: { name, bg: hex, ink: inkFor(hex) } });
     else { const d = decoOf(target); if (d) d.color = hex; }
@@ -385,7 +386,7 @@ async function coverPicker({ initial = null, title, reopen }) {
     swatch("c:#ffffff", { "aria-label": "Color blanco", style: "background:#FFFFFF", onclick: () => { customPanel.hidden = true; applyColor("#FFFFFF", "Blanco"); } }),
     swatch("c:wheel", { class: "cv sw-wheel", "aria-label": "Otro color: rueda y código", onclick: () => {
       customPanel.hidden = !customPanel.hidden;
-      const cur = target === "bg" ? st.color.bg : (decoOf(target)?.color || "#FAF6F2");
+      const cur = target === "bg" ? st.color.bg : target === "box" ? (st.box || "#FAF6F2") : (decoOf(target)?.color || "#FAF6F2");
       if (!customWheel) {
         customWheel = colorWheel(el, { value: cur, presets: COVER_COLORS.map(c => [c.name, c.bg]),
           onChange: hex => { colors.querySelector('[data-k="c:wheel"]')?.style.setProperty("--picked", hex); applyColor(hex, "Tu color"); } });
@@ -405,24 +406,35 @@ async function coverPicker({ initial = null, title, reopen }) {
     swatch("own", { class: "cv cv-img", "aria-label": "Subir una imagen o un PDF mío", onclick: () => ownInput.click() }, icon("i-image")),
     swatch("none", { class: "cv cv-none", "aria-label": "Sin portada", onclick: () => { st.kind = "none"; paint(); } }, icon("i-close")));
   const hint = el("p", { class: "muted small-hint" });
+  // tipografía del nombre
+  const fontChips = el("div", { class: "chips" }, ...FONTS.map(f => el("button", { class: "chip", "data-k": f.name, text: f.name,
+    style: `font:${f.css.replace("{s}", "15")}`, onclick: () => { st.font = f.name; paint(); } })));
+  const fontRow = el("div", { class: "cover-sub" }, "Letra del nombre", fontChips);
 
   let painting = 0;
   async function paint() {
     const key = st.kind === "lin" ? "l:" + st.i : st.kind;
     for (const b of others.children) b.setAttribute("aria-pressed", String(b.dataset.k === key));
-    if (target !== "bg" && !decoOf(target)) target = "bg";
     const onImg = st.kind === "own" || st.kind === "lin";
+    if (target === "box" && onImg) target = "bg";
+    if (target !== "bg" && target !== "box" && !decoOf(target)) target = "bg";
     titleRow.hidden = !onImg; titleChk.checked = st.title !== false;
-    targets.replaceChildren(...[["bg", onImg ? "Recuadro del nombre" : "Fondo"], ...st.decos.map(d => [d.k, d.k])].map(([k, t]) =>
-      el("button", { class: "chip", "data-k": k, text: t, "aria-pressed": String(k === target), onclick: () => { target = k; paint(); } })));
-    const sel = target === "bg" ? (st.kind === "color" ? st.color.bg : "") : (decoOf(target)?.color || "");
+    const tlist = [["bg", onImg ? "Recuadro del nombre" : "Fondo"], ...(onImg ? [] : [["box", "Recuadro del nombre"]]), ...st.decos.map(d => [d.k, d.k])];
+    targets.replaceChildren(...tlist.map(([k, t]) => el("button", { class: "chip", "data-k": k, "aria-pressed": String(k === target),
+      onclick: e => {
+        if (k === "box" && e.target.closest(".chip-x")) { delete st.box; target = "bg"; paint(); return; }
+        target = k; paint();
+      } }, el("span", { text: t }), ...(k === "box" && st.box ? [el("span", { class: "chip-x", role: "button", "aria-label": "Quitar recuadro", text: "✕" })] : []))));
+    for (const b of fontChips.children) b.setAttribute("aria-pressed", String(b.dataset.k === (st.font || FONTS[0].name)));
+    fontRow.hidden = st.kind === "none" || (onImg && st.title === false);
+    const sel = target === "bg" ? (st.kind === "color" ? st.color.bg : "") : target === "box" ? (st.box || "") : (decoOf(target)?.color || "");
     for (const b of colors.children) b.setAttribute("aria-pressed", String(b.dataset.k === "c:" + sel.toLowerCase() || (b.dataset.k === "c:wheel" && !!sel && !colors.querySelector(`[data-k="c:${sel.toLowerCase()}"]`))));
     for (const b of decos.children) { const on = !!decoOf(b.dataset.k.slice(2)); b.setAttribute("aria-pressed", String(on)); b.classList.toggle("is-target", on && "d:" + target === b.dataset.k); }
     const none = st.kind === "none";
     decos.classList.toggle("dim", none); targets.classList.toggle("dim", none);
     editBtn.hidden = !(st.kind === "own" || st.kind === "lin");
     hint.textContent = none ? "Tu cuaderno empieza directo en la primera hoja."
-      : st.kind === "color" ? "Puedes poner varios adornos; con la ✕ quitas uno. En \"Color de\" eliges qué pintas: el fondo o un adorno."
+      : st.kind === "color" ? "Puedes poner varios adornos; con la ✕ quitas uno. En \"Color de\" eliges qué pintas: el fondo, el recuadro del nombre o un adorno."
       : "Toca dos veces la vista previa (o Editar imagen) para recortarla, darle forma o ponerle filtros. Puedes poner varios adornos encima; con la ✕ quitas uno.";
     const my = ++painting;
     const c = document.createElement("canvas"); c.width = 168; c.height = 238;
@@ -464,11 +476,12 @@ async function coverPicker({ initial = null, title, reopen }) {
   const node = el("div", { class: "field" }, "Portada",
     el("div", { class: "cover-row" }, el("div", { class: "cover-left" }, preview, editBtn),
       el("div", { class: "cover-opts" }, others, el("div", { class: "cover-sub" }, "Color de", targets), colors, decos)),
-    titleRow, customPanel, hint, ownInput);
+    titleRow, fontRow, customPanel, hint, ownInput);
   paint();
   return { node, paint, state: () => ({ cover: { ...st }, own }) };
 }
-const coverMeta = c => ({ kind: c.kind, ...(c.kind === "color" ? { color: c.color } : c.kind === "lin" ? { i: c.i, color: c.color } : { color: c.color }), decos: decoList(c).map(d => ({ ...d })), title: c.title !== false });
+const coverMeta = c => ({ kind: c.kind, ...(c.kind === "color" ? { color: c.color } : c.kind === "lin" ? { i: c.i, color: c.color } : { color: c.color }), decos: decoList(c).map(d => ({ ...d })), title: c.title !== false,
+  ...(c.font ? { font: c.font } : {}), ...(c.kind === "color" && c.box ? { box: c.box } : {}) });
 /** Adornos de una portada, también de las guardadas antes (un solo adorno en "deco"). */
 function decoList(c) {
   if (Array.isArray(c?.decos)) return c.decos.filter(d => d && DECO_KINDS.includes(d.k)).map(d => ({ k: d.k, color: d.color || null }));
@@ -716,8 +729,12 @@ async function drawCover(g, W, H, cover, own, text) {
   } else { g.fillStyle = cover.color.bg; g.fillRect(0, 0, W, H); }
   const onColor = cover.kind === "color", list = decoList(cover);
   for (const d of list) drawDeco(g, W, H, d.k, d.color || (onColor ? cover.color.ink : "#FFFFFF"), d.color ? 0.9 : onColor ? 0.16 : 0.85);
-  if (onColor) await drawCoverTitle(g, W, H, cover.color, list.length ? "con" : "Liso", text);
-  else if (cover.title !== false && text) await drawCoverTitle(g, W, H, cover.color || COVER_COLORS[0], "con", text); // sobre imagen: siempre con recuadro para que se lea
+  const font = cover.font;
+  if (onColor) {
+    // con un color elegido para el recuadro se dibuja siempre; si no, solo cuando hay adornos (para que se lea)
+    if (cover.box) await drawCoverTitle(g, W, H, { bg: cover.box, ink: inkFor(cover.box), solid: true, starInk: cover.color.ink }, "con", text, font);
+    else await drawCoverTitle(g, W, H, cover.color, list.length ? "con" : "Liso", text, font);
+  } else if (cover.title !== false && text) await drawCoverTitle(g, W, H, cover.color || COVER_COLORS[0], "con", text, font); // sobre imagen: siempre con recuadro para que se lea
 }
 function drawDeco(g, W, H, deco, color, alpha) {
   const u = W / 1240; // escala respecto de la hoja grande
@@ -739,19 +756,21 @@ function drawDeco(g, W, H, deco, color, alpha) {
   }
   g.restore();
 }
-async function drawCoverTitle(g, W, H, color, deco, text) {
+async function drawCoverTitle(g, W, H, color, deco, text, fontName) {
   const u = W / 1240;
-  await document.fonts.load('600 96px "Fraunces"').catch(() => {});
+  const f = FONTS.find(x => x.name === fontName) || FONTS[0], css = sz => f.css.replace("{s}", sz);
+  await document.fonts.load(css(96)).catch(() => {});
   g.fillStyle = color.ink; g.textAlign = "center"; g.textBaseline = "middle";
-  let size = 112 * u; g.font = `600 ${size}px "Fraunces", Georgia, serif`;
+  let size = 112 * u; g.font = css(size);
   let lines = wrapText(g, text, W - 260 * u);
-  while (lines.length > 4 && size > 60 * u) { size -= 8 * u; g.font = `600 ${size}px "Fraunces", Georgia, serif`; lines = wrapText(g, text, W - 260 * u); }
+  while ((lines.length > 4 || Math.max(...lines.map(l => g.measureText(l).width)) > W - 200 * u) && size > 60 * u) { size -= 8 * u; g.font = css(size); lines = wrapText(g, text, W - 260 * u); }
   const lh = size * 1.18, y0 = H * 0.42 - (lines.length - 1) * lh / 2;
   if (deco !== "Liso") { // fondo suave detrás del nombre para que se lea
     const tw = Math.max(...lines.map(l => g.measureText(l).width)) + 90 * u, th = lines.length * lh + 50 * u;
-    g.save(); g.globalAlpha = 0.9; g.fillStyle = color.bg; roundRect(g, (W - tw) / 2, y0 - lh / 2 - 25 * u, tw, th, 28 * u); g.fill(); g.restore();
+    g.save(); g.globalAlpha = color.solid ? 1 : 0.9; g.fillStyle = color.bg; roundRect(g, (W - tw) / 2, y0 - lh / 2 - 25 * u, tw, th, 28 * u); g.fill(); g.restore();
   }
   lines.forEach((l, i) => g.fillText(l, W / 2, y0 + i * lh));
+  if (color.starInk) g.fillStyle = color.starInk; // la estrella va sobre el fondo, no sobre el recuadro
   star(g, W / 2, y0 + lines.length * lh + 70 * u, 46 * u);
 }
 function star(g, cx, cy, r) {
@@ -1197,7 +1216,7 @@ function applyMode(announce = true) {
   b.title = on ? "Modo edición" : "Modo lectura";
   if (on) { if (R.tool !== "type") setTool("type"); $("#toolOpts").hidden = true; }
   if (announce) toast(on ? "Modo lectura: toca la hoja para ver la barra" : "Modo edición", 2600);
-  fitPad();
+  requestAnimationFrame(() => { if (R.viewer) applyFitScale(); fitPad(); });
 }
 /* hoja centrada también en modo edición: se centra en toda la pantalla y solo se deja
    espacio abajo cuando la barra de herramientas taparía la hoja */
@@ -1216,7 +1235,12 @@ function fitPad() {
   const pb = free >= 2 * dock ? 0 : free > dock ? 2 * dock - free : dock;
   vEl.style.paddingBottom = Math.round(pb) + "px";
 }
-addEventListener("resize", () => requestAnimationFrame(fitPad));
+/* al abrir el teclado del celu solo cambia el alto de la pantalla: si se reajusta la hoja, PDF.js
+   la vuelve a dibujar, el campo donde se escribe se pierde y el teclado se baja */
+let lastW = innerWidth;
+const typing = () => { const a = document.activeElement; return !!a && (a.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)); };
+const keyboardResize = () => { const same = innerWidth === lastW; lastW = innerWidth; return same && typing(); };
+addEventListener("resize", () => { if (!typing()) requestAnimationFrame(fitPad); });
 $("#modeBtn").onclick = async () => {
   R.lectura = !R.lectura; applyMode();
   await store.setPref("lectura", R.lectura);
@@ -1596,7 +1620,7 @@ function applyFitScale() {
   // al recortar se esconde el blanco de los costados de afuera: los dos de una hoja sola, o el
   // izquierdo de la hoja izquierda y el derecho de la derecha en la doble página
   const content = cols * unit - 2 * crop * unit;
-  const sW = (W - around - cols * perPage) / content, sH = (H - 24) / (vp.height * CSS);
+  const sW = (W - around - cols * perPage) / content, sH = (H - (R.lectura ? 0 : 24)) / (vp.height * CSS);
   const sc = Math.min(sW, sH);
   v.currentScale = sc; R.fitScale = sc;
   const fullW = cols * (unit * sc + perPage);
@@ -1606,7 +1630,10 @@ function applyFitScale() {
   return true;
 }
 let fitTimer = 0;
-addEventListener("resize", () => { clearTimeout(fitTimer); fitTimer = setTimeout(() => { if (R.viewer && applyFitScale()) requestAnimationFrame(fitPad); }, 150); });
+addEventListener("resize", () => {
+  if (keyboardResize()) return;
+  clearTimeout(fitTimer); fitTimer = setTimeout(() => { if (R.viewer && applyFitScale()) requestAnimationFrame(fitPad); }, 150);
+});
 /* cuánto blanco tiene la hoja a los costados: se mira lo dibujado de la hoja actual */
 function measureCrop() {
   const pv = R.viewer?.getPageView(R.viewer.currentPageNumber - 1);
