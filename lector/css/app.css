@@ -319,6 +319,9 @@ svg:not(.pdfViewer *){width:22px;height:22px;fill:none;stroke:currentColor;strok
 .curl{position:fixed;z-index:24;pointer-events:none;overflow:hidden}
 .curl-box{position:absolute;left:0;width:100%}
 .curl-under,.curl-front,.curl-castbox{position:absolute;inset:0}
+/* cada capa de la hoja que se dobla queda en su lugar: lo escrito en la hoja de abajo no se cuela por encima de la de adelante */
+.curl-under,.curl-front,.curl-castbox,.curl-flap,.curl-back,.curl-backpage,.curl-ghost{isolation:isolate}
+.curl-under{z-index:0}.curl-front{z-index:1}.curl-castbox{z-index:2}.curl-flap{z-index:3}
 .curl-castbox{overflow:hidden}
 .curl-flap{position:absolute;left:0;top:0;width:100%;height:100%;transform-origin:0 0;will-change:transform}
 .curl-back{position:absolute;inset:0;background:#fbfaf7;overflow:hidden}

@@ -1036,7 +1036,8 @@ async function loadPdf(bytes, page = 1) {
   viewerDiv.replaceChildren();
   histReset();
   const bus = new V.EventBus();
-  const link = new V.PDFLinkService({ eventBus: bus, externalLinkTarget: V.LinkTarget.BLANK });
+  // los botones de la agenda llevan a otra hoja sin cambiar el tamaño elegido (borde a borde, recorte o zoom)
+  const link = new V.PDFLinkService({ eventBus: bus, externalLinkTarget: V.LinkTarget.BLANK, ignoreDestinationZoom: true });
   const find = new V.PDFFindController({ eventBus: bus, linkService: link });
   const viewer = new V.PDFViewer({
     container, viewer: viewerDiv, eventBus: bus, linkService: link, findController: find,
