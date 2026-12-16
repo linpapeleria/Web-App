@@ -685,12 +685,14 @@ async function coverAndPagesSheet() {
   async function applyCoverAndPages() {
     const typed = parseInt(count.value);
     if (!(typed >= 1)) { toast("Escribe cuántas hojas quieres en total", 3500); reopen(); return; }
-    const want = Math.min(1000, typed);
+    // si no tocaste la cantidad, cambiar la portada no agrega ni quita ninguna hoja
+    const touched = typed !== total;
+    let want = Math.min(1000, typed);
     const { cover, own } = picker.state();
     const changeCover = !keep.checked;
     const removing = !changeCover ? 0 : cover.kind === "none" && replace.checked ? 1 : 0;
     const onlyPdfs = pdf.pdfs.length > 0 && pdf.onlyPdf.checked, cycle = pdf.pdfs.length > 0 && !onlyPdfs && style === "ninguna";
-    const cut = onlyPdfs ? 0 : total - removing - want + (changeCover && cover.kind !== "none" && !replace.checked ? 1 : 0);
+    const cut = onlyPdfs || !touched ? 0 : total - removing - want + (changeCover && cover.kind !== "none" && !replace.checked ? 1 : 0);
     if (cut > 0 && !(await confirmBox("¿Quitar hojas del final?", `Se borran las últimas ${cut} hoja${cut === 1 ? "" : "s"}, con lo que tengan escrito.`, "Quitar", true))) { reopen(); return; }
     const okCut = Math.max(0, cut);
     closeSheet();
@@ -707,6 +709,7 @@ async function coverAndPagesSheet() {
       }
       const pc = await pageOp("pageCount", bytes); // los bytes viajan al proceso de páginas y vuelven
       bytes = pc.bytes; const now = pc.count;
+      if (!touched) want = now;
       if (onlyPdfs) {
         // la cantidad no cuenta: se suman las hojas de los PDF al final, una vez cada uno
         let have = now;
