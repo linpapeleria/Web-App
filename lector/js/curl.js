@@ -37,7 +37,15 @@ export function makeCurl({ front, under, rect, corner = "bottom", host = documen
   const box = mk("curl-box", root);
   box.style.height = H + "px"; box.style.top = rect.top - top + "px";
   if (spread) { box.style.left = W + "px"; box.style.width = W + "px"; }
-  const pv = el => { const w = mk("pdfViewer curl-pv"); w.append(el); return w; };
+  // la copia lleva los mismos ajustes que el visor (casillas ocultas, modo noche, papel cálido,
+  // letra al tipear): sin ellos, en la hoja que se dobla se veían los campos y las casillas
+  const viewer = document.getElementById("viewer");
+  const pv = el => {
+    const w = mk("pdfViewer curl-pv");
+    for (const k of ["campos-ocultos", "noche", "calido", "letra-propia"]) if (viewer?.classList.contains(k)) w.classList.add(k);
+    for (const v of ["--type-font", "--type-weight"]) { const x = viewer?.style.getPropertyValue(v); if (x) w.style.setProperty(v, x); }
+    w.append(el); return w;
+  };
   if (underLeft) { const u = mk("curl-under curl-under-left", box); u.style.left = -W + "px"; u.append(pv(underLeft)); }
   if (under) { const u = mk("curl-under", box); u.append(pv(under)); }
   const fr = mk("curl-front", box); fr.append(pv(front));
