@@ -45,4 +45,15 @@ function downloadBlob(blob, name) {
 swap('menuItem("i-file", "Imprimir", () => printDialog()),', 'NATIVE ? null : menuItem("i-file", "Imprimir", () => printDialog()),', "el botón Imprimir");
 swap('if ("serviceWorker" in navigator && location.protocol === "https:") {', 'if (!NATIVE && "serviceWorker" in navigator && location.protocol === "https:") {', "el registro del service worker");
 writeFileSync(f, s);
+// número de versión visible en la app (Opciones), para saber qué .apk está instalado
+const run = process.env.GITHUB_RUN_NUMBER || "local";
+const fecha = new Date().toLocaleString("es-AR", { timeZone: "America/Argentina/Buenos_Aires", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+for (const idx of [join(www, "index.html"), join(lector, "index.html")]) {
+  try {
+    let h = readFileSync(idx, "utf8");
+    const tag = `<script>window.APP_BUILD = ${JSON.stringify("1." + run + " · " + fecha)};</script>`;
+    if (!h.includes("APP_BUILD")) h = h.includes("<head>") ? h.replace("<head>", "<head>" + tag) : h.replace('<meta charset="utf-8">', '<meta charset="utf-8">' + tag);
+    writeFileSync(idx, h);
+  } catch {}
+}
 console.log(`www de ${app} lista`);
