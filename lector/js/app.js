@@ -240,6 +240,9 @@ function docMenu(d) {
     d.lock ? menuItem("i-lock", "Quitar candado", () => removeLock(d), { sub: "Te pide el PIN" })
       : menuItem("i-lock", "Poner candado", () => setLock(d), { sub: "Pide un PIN para abrirlo en esta app" }),
     menuItem("i-palette", "Portada y hojas", async () => { await openDoc(d.id); if (R.viewer) coverAndPagesSheet(); }, { sub: "Cambiar la portada y cuántas hojas tiene" }),
+    menuItem("i-v-girar", "Pantalla", () => orientSheet(d), { sub: ORIENTS.find(x => x[0] === (d.orient || ""))[1] }),
+    menuItem("i-v-fijar", "Abrir siempre en…", () => openViewSheet(d), { sub: d.openView ? OPEN_VIEWS.find(x => x[0] === d.openView)[1] : "La última vista que usaste en este cuaderno" }),
+    menuItem("i-type", "Letra al tipear", async () => { await openDoc(d.id); if (R.viewer) typeFontSheet(); }, { sub: typeFont(d.typeFont)?.name || "La del PDF" }),
     menuItem("i-addpage", "Agregar hojas", async () => { await openDoc(d.id); if (R.viewer) addPagesSheet("end"); }, { sub: "Lisas, rayadas, para tipear, punteadas, cuadriculadas, de otro PDF o una imagen" }),
     menuItem("i-note", "Cambiar nombre", async () => {
       const n = await ask("Cambiar nombre", { label: "Nombre del cuaderno", value: d.name });
@@ -827,6 +830,15 @@ $("#libMenuBtn").onclick = () => openSheet("Opciones", [
     menuItem("i-star", "Tema claro", () => setTheme("light"), { on: document.documentElement.dataset.theme === "light" }),
     menuItem("i-star", "Tema oscuro", () => setTheme("dark"), { on: document.documentElement.dataset.theme === "dark" }),
     menuItem("i-palette", "Color de la interfaz", () => openColorDialog(), { sub: "Rueda de color o código hexadecimal" })),
+  group("Pantalla",
+    nativeOrient() ? menuItem("i-v-girar", "Biblioteca siempre en vertical", async () => {
+      R.libVertical = !R.libVertical; await store.setPref("libVertical", R.libVertical); curOrient = null; applyOrientation(null);
+      toast(R.libVertical ? "Al salir de un cuaderno, la app vuelve a vertical" : "La biblioteca gira con el celu");
+    }, { on: R.libVertical, sub: R.libVertical ? "Prendida: al salir de un cuaderno vuelve a vertical" : "Apagada" }) : null,
+    menuItem("i-v-revista", "Girar a horizontal en Revista o libro", async () => {
+      R.girarRevista = !R.girarRevista; await store.setPref("girarRevista", R.girarRevista);
+      toast(R.girarRevista ? "Revista o libro se pone horizontal sola" : "Revista o libro ya no gira sola");
+    }, { on: R.girarRevista, sub: R.girarRevista ? "Prendida: en esa vista la pantalla se acuesta sola" : "Apagada" })),
   syncMenu(),
   group("Copia de seguridad",
     menuItem("i-down", "Hacer una copia", () => makeBackup(), { sub: "Todos tus cuadernos en un archivo, para guardarlo en Drive" }),
@@ -3012,8 +3024,10 @@ const ORIENTS = [["", "Girar sola"], ["portrait", "Vertical"], ["landscape", "Ho
 const nativeOrient = () => (globalThis.Capacitor?.isNativePlatform?.() && globalThis.Capacitor.Plugins?.ScreenOrientation) || null;
 let fsForOrient = false, curOrient = "";
 /* qué orientación toca: horizontal en Revista o libro si está prendida esa opción; si no, la del cuaderno */
+// la biblioteca va siempre parada en la app del celu (en una tablet o en el navegador, como esté)
+const libraryOrient = () => R.libVertical && nativeOrient() ? "portrait" : "";
 function applyOrientation(meta = R.meta, view = R.view, quiet = false) {
-  const want = !meta ? "" : (R.girarRevista && view?.spread === 2) ? "landscape" : (meta.orient || "");
+  const want = !meta ? libraryOrient() : (R.girarRevista && view?.spread === 2) ? "landscape" : (meta.orient || "");
   if (want === curOrient) return;
   curOrient = want;
   lockOrientation(want, quiet);
@@ -3040,9 +3054,9 @@ async function lockOrientation(o, quiet = false) {
     return false;
   }
 }
-function orientSheet() {
-  if (!R.meta) return;
-  const cur = R.meta.orient || "";
+function orientSheet(meta = R.meta) {
+  if (!meta) return;
+  const cur = meta.orient || "";
   const chk = el("input", { type: "checkbox" }); chk.checked = !!R.girarRevista;
   chk.onchange = async () => { R.girarRevista = chk.checked; await store.setPref("girarRevista", chk.checked); applyOrientation(); };
   openSheet("Pantalla", [
@@ -3050,8 +3064,8 @@ function orientSheet() {
     el("div", { class: "chips" }, ...ORIENTS.map(([k, t]) => el("button", { class: "chip", "data-k": k, text: t, "aria-pressed": String(k === cur),
       onclick: async () => {
         closeSheet();
-        R.meta.orient = k || undefined; await store.putDoc(R.meta);
-        applyOrientation();
+        meta.orient = k || undefined; await store.putDoc(meta);
+        if (R.meta?.id === meta.id) { R.meta.orient = meta.orient; applyOrientation(); }
       } }))),
     el("label", { class: "check-row" }, chk, el("span", { text: "Girar a horizontal en Revista o libro" })),
   ]);
@@ -3172,8 +3186,10 @@ async function doPrint(a, b) {
   if (theme) document.documentElement.dataset.theme = theme;
   applyAccent(await store.getPref("accent", null));
   R.girarRevista = !!(await store.getPref("girarRevista", false));
+  R.libVertical = !!(await store.getPref("libVertical", false));
   await loadMyFonts().catch(e => console.warn(e));
   await renderLibrary();
+  applyOrientation(null);
   // PDF abiertos desde Windows (doble clic o "Abrir con" cuando el Cuaderno está instalado)
   if ("launchQueue" in window) {
     window.launchQueue.setConsumer(async params => {
