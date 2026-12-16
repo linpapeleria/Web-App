@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <uses-permission android:name="android.permission.VIBRATE" />
+
+    <application
+        android:label="Teclado Todo en Uno"
+        android:allowBackup="true"
+        android:supportsRtl="false"
+        android:theme="@android:style/Theme.DeviceDefault.Light">
+
+        <activity
+            android:name=".Ajustes"
+            android:exported="true"
+            android:label="Teclado Todo en Uno">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <service
+            android:name=".TecladoService"
+            android:exported="true"
+            android:label="Teclado Todo en Uno"
+            android:permission="android.permission.BIND_INPUT_METHOD">
+            <intent-filter>
+                <action android:name="android.view.InputMethod" />
+            </intent-filter>
+            <meta-data
+                android:name="android.view.im"
+                android:resource="@xml/method" />
+        </service>
+
+        <provider
+            android:name=".ImagenProvider"
+            android:authorities="com.linpapeleria.teclado.imagenes"
+            android:exported="false"
+            android:grantUriPermissions="true" />
+    </application>
+</manifest>
