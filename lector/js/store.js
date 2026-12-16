@@ -68,6 +68,7 @@ export async function deleteDoc(id) {
     const t = db.transaction(["docs", "files"], "readwrite");
     t.objectStore("docs").delete(id);
     t.objectStore("files").delete(id);
+    t.objectStore("files").delete("cover:" + id); t.objectStore("files").delete("cover-orig:" + id);
     t.oncomplete = resolve;
     t.onerror = () => reject(t.error);
   });
