@@ -5,7 +5,7 @@ import { createBackup, restoreBackup } from "./backup.js";
 import { editPhoto } from "./photo.js";
 import { makeCurl, snapPage } from "./curl.js";
 import { shapesSheet, textSheet, stickersSheet, lineFile, FONTS } from "./decorar.js";
-import { applyAccent, colorDialog, colorWheel, wheelButton, pickColor, normHex } from "./theme.js";
+import { applyAccent, colorDialog, colorWheel, wheelButton, pickColor, normHex, ACCENT_PRESETS } from "./theme.js";
 import * as store from "./store.js";
 import { loadMyFonts, addMyFont, removeMyFont, typeFonts, typeFont, typeFontBytes } from "./letras.js";
 import * as sync from "./sync.js";
@@ -241,6 +241,7 @@ function docMenu(d) {
       : menuItem("i-lock", "Poner candado", () => setLock(d), { sub: "Pide un PIN para abrirlo en esta app" }),
     menuItem("i-palette", "Portada y hojas", async () => { await openDoc(d.id); if (R.viewer) coverAndPagesSheet(); }, { sub: "Cambiar la portada y cuántas hojas tiene" }),
     menuItem("i-v-girar", "Pantalla", () => orientSheet(d), { sub: ORIENTS.find(x => x[0] === (d.orient || ""))[1] }),
+    menuItem("i-palette", "Color de la interfaz", () => docColorSheet(d), { sub: !d.accent ? "Igual que la app" : d.accent === "auto" ? "Automático" : "Color propio" }),
     menuItem("i-v-fijar", "Abrir siempre en…", () => openViewSheet(d), { sub: d.openView ? OPEN_VIEWS.find(x => x[0] === d.openView)[1] : "La última vista que usaste en este cuaderno" }),
     menuItem("i-type", "Letra al tipear", async () => { await openDoc(d.id); if (R.viewer) typeFontSheet(); }, { sub: typeFont(d.typeFont)?.name || "La del PDF" }),
     menuItem("i-addpage", "Agregar hojas", async () => { await openDoc(d.id); if (R.viewer) addPagesSheet("end"); }, { sub: "Lisas, rayadas, para tipear, punteadas, cuadriculadas, de otro PDF o una imagen" }),
@@ -829,7 +830,7 @@ $("#libMenuBtn").onclick = () => openSheet("Opciones", [
     menuItem("i-star", "Tema automático", () => setTheme(null), { on: !document.documentElement.dataset.theme }),
     menuItem("i-star", "Tema claro", () => setTheme("light"), { on: document.documentElement.dataset.theme === "light" }),
     menuItem("i-star", "Tema oscuro", () => setTheme("dark"), { on: document.documentElement.dataset.theme === "dark" }),
-    menuItem("i-palette", "Color de la interfaz", () => openColorDialog(), { sub: "Rueda de color o código hexadecimal" })),
+    menuItem("i-palette", "Color de la interfaz", () => openColorDialog(), { sub: "El de la app. Cada cuaderno puede tener el suyo" })),
   group("Pantalla",
     nativeOrient() ? menuItem("i-v-girar", "Biblioteca siempre en vertical", async () => {
       R.libVertical = !R.libVertical; await store.setPref("libVertical", R.libVertical); curOrient = null; applyOrientation(null);
@@ -949,7 +950,93 @@ $("#backupInput").onchange = async e => {
   } catch (err) { busy(false); toast("No pude recuperar la copia: " + err.message, 4500); }
 };
 async function openColorDialog() {
-  colorDialog({ openSheet, closeSheet, el, toast }, await store.getPref("accent", null), c => store.setPref("accent", c));
+  const back = () => { if (R.meta && !$("#reader").hidden) applyDocAccent(R.meta); };
+  colorDialog({ openSheet, closeSheet, el, toast }, await store.getPref("accent", null), async c => { await store.setPref("accent", c); back(); }, async () => { applyAccent(await globalAccent()); back(); });
+}
+
+/* ---------- color de la interfaz por cuaderno ----------
+   Cada cuaderno puede usar el color de la app, uno propio o "Automático": el color que más se ve en su portada. */
+const globalAccent = () => store.getPref("accent", null);
+const docAccentOf = m => !m?.accent ? null : m.accent === "auto" ? (m.autoAccent || null) : m.accent;
+async function applyDocAccent(m) { applyAccent(docAccentOf(m) || await globalAccent()); }
+/** Color que más se ve en una imagen (sin blancos, negros ni grises). null si no hay uno claro. */
+async function dominantColor(src) {
+  const img = new Image(); img.src = src; await img.decode();
+  const W = 64, H = Math.max(1, Math.round(img.height * W / img.width));
+  const c = document.createElement("canvas"); c.width = W; c.height = H;
+  const g = c.getContext("2d", { willReadFrequently: true }); g.drawImage(img, 0, 0, W, H);
+  const d = g.getImageData(0, 0, W, H).data;
+  const bins = Array.from({ length: 36 }, () => ({ w: 0, r: 0, g: 0, b: 0 }));
+  let total = 0;
+  for (let i = 0; i < d.length; i += 4) {
+    const r = d[i], gg = d[i + 1], b = d[i + 2];
+    const mx = Math.max(r, gg, b), mn = Math.min(r, gg, b), l = (mx + mn) / 510;
+    if (mx === mn) continue;
+    const s = (mx - mn) / 255 / (1 - Math.abs(2 * l - 1));
+    if (s < .2 || l < .12 || l > .93) continue;
+    let h = mx === r ? ((gg - b) / (mx - mn)) % 6 : mx === gg ? (b - r) / (mx - mn) + 2 : (r - gg) / (mx - mn) + 4;
+    h = (h * 60 + 360) % 360;
+    const w = s * (1 - Math.abs(l - .5));
+    const bin = bins[Math.floor(h / 10) % 36];
+    bin.w += w; bin.r += r * w; bin.g += gg * w; bin.b += b * w; total += w;
+  }
+  // el tono ganador junto a sus vecinos, para que no se parta un mismo color en dos
+  let best = -1, bw = 0;
+  bins.forEach((x, i) => { const v = x.w + .5 * (bins[(i + 35) % 36].w + bins[(i + 1) % 36].w); if (v > bw) { bw = v; best = i; } });
+  if (best < 0 || total < W * H * .012) return null;
+  const x = bins[best];
+  if (!x.w) return null;
+  return "#" + [x.r, x.g, x.b].map(v => Math.round(v / x.w).toString(16).padStart(2, "0")).join("").toUpperCase();
+}
+async function refreshAutoAccent(m) {
+  if (m?.accent !== "auto") return;
+  let src = m.thumb;
+  if (!src && R.meta?.id === m.id && R.pdf) src = await renderThumb(await R.pdf.getPage(1), 300).catch(() => null);
+  m.autoAccent = src ? await dominantColor(src).catch(() => null) : null;
+}
+function docColorSheet(m = R.meta) {
+  if (!m) return;
+  const open = () => R.meta?.id === m.id && !$("#reader").hidden;
+  let mode = !m.accent ? "" : m.accent === "auto" ? "auto" : "propio", saved = false;
+  const cw = colorWheel(el, { value: m.accent && m.accent !== "auto" ? m.accent : (m.autoAccent || "#9A72B5"), presets: ACCENT_PRESETS, minBright: .15, onChange: c => applyAccent(c) });
+  const wheelBox = el("div", { hidden: mode !== "propio" }, cw.node);
+  const note = el("p", { class: "muted small-hint" });
+  const swatch = el("span", { class: "auto-swatch" });
+  const autoRow = el("div", { class: "row auto-row", hidden: mode !== "auto" }, swatch, note);
+  let auto = m.autoAccent || null;
+  const paintAuto = () => {
+    swatch.style.background = auto || "transparent"; swatch.hidden = !auto;
+    note.textContent = auto ? "Sale del color que más se ve en la portada." : "No encontré un color fuerte en la portada: se usa el de la app.";
+  };
+  const chips = el("div", { class: "chips" });
+  const pick = async k => {
+    mode = k;
+    chips.querySelectorAll(".chip").forEach(c => c.setAttribute("aria-pressed", String(c.dataset.k === k)));
+    wheelBox.hidden = k !== "propio"; autoRow.hidden = k !== "auto";
+    if (k === "auto") {
+      const tmp = { ...m, accent: "auto" }; await refreshAutoAccent(tmp); auto = tmp.autoAccent; paintAuto();
+      applyAccent(auto || await globalAccent());
+    } else if (k === "propio") applyAccent(cw.get());
+    else applyAccent(await globalAccent());
+  };
+  chips.append(...[["", "Igual que la app"], ["auto", "Automático"], ["propio", "Elegir color"]].map(([k, t]) =>
+    el("button", { class: "chip", "data-k": k, text: t, "aria-pressed": String(k === mode), onclick: () => pick(k) })));
+  paintAuto();
+  openSheet("Color de la interfaz", [
+    el("p", { class: "muted", text: "Para este cuaderno." }),
+    chips, autoRow, wheelBox,
+    el("div", { class: "row end" },
+      el("button", { class: "btn ghost small", onclick: () => { closeSheet(); setTimeout(openColorDialog, 250); } }, "Color de la app"),
+      el("button", { class: "btn small", onclick: async () => {
+        saved = true; closeSheet();
+        m.accent = mode === "propio" ? cw.get() : mode || undefined;
+        m.autoAccent = mode === "auto" ? auto : undefined;
+        await store.putDoc(m);
+        if (R.meta?.id === m.id) { R.meta.accent = m.accent; R.meta.autoAccent = m.autoAccent; }
+        if (open()) applyDocAccent(m); else applyAccent(await globalAccent());
+        toast("Color guardado");
+      } }, "Guardar")),
+  ], async () => { if (!saved) { if (open()) applyDocAccent(R.meta); else applyAccent(await globalAccent()); } });
 }
 async function setTheme(t) {
   if (t) document.documentElement.dataset.theme = t; else delete document.documentElement.dataset.theme;
@@ -1021,6 +1108,7 @@ async function openDoc(id) {
   // lo antes posible: el navegador lo pide junto al toque
   { const v = { ...R.view, ...(await store.getPref("view", {})), ...(openViewOf(pre?.openView || pre?.lastView) || {}) };
     applyOrientation(pre, v, true); }
+  if (pre) applyDocAccent(pre);
   busy(true, "Abriendo tu cuaderno…");
   try {
     // antes de abrir, trae la versión más nueva de Drive (si hay internet)
@@ -1054,6 +1142,7 @@ async function openDoc(id) {
       meta.checksFixed = CHECKS_FIX; await store.putDoc(meta);
     }
     await loadPdf(bytes, meta.lastPage || 1);
+    if (meta.accent === "auto" && !meta.autoAccent) { await refreshAutoAccent(meta); applyDocAccent(meta); saveMetaSoon(); }
     if (!meta.secciones) { meta.secciones = await outlineTitles(R.pdf); saveMetaSoon(); }
     if (R.pendingSeccion) await jumpToSection(R.pendingSeccion);
     // recién importado: se pregunta una vez con qué vista se abre siempre
@@ -1189,7 +1278,7 @@ async function closeReader() {
   await saveNow();
   // portada actualizada
   try {
-    if (R.pdf) { const p = await R.pdf.getPage(1); R.meta.thumb = await renderThumb(p, 300); await store.putDoc(R.meta); }
+    if (R.pdf) { const p = await R.pdf.getPage(1); R.meta.thumb = await renderThumb(p, 300); await refreshAutoAccent(R.meta); await store.putDoc(R.meta); }
   } catch {}
   teardownViewer();
   showLibrary();
@@ -1197,6 +1286,7 @@ async function closeReader() {
 }
 function showLibrary() {
   closeSearch();
+  globalAccent().then(applyAccent);
   $("#reader").hidden = true; $("#library").hidden = false;
   document.title = "Cuaderno Todo en Uno";
   R.meta = null;
@@ -2737,7 +2827,7 @@ $("#moreBtn").onclick = () => {
         if (nm && nm.trim()) { R.meta.name = nm.trim(); $("#docTitle").textContent = R.meta.name; await store.putDoc(R.meta); }
       })),
     group("Apariencia",
-      menuItem("i-palette", "Color de la interfaz", () => openColorDialog(), { sub: "Rueda de color o código hexadecimal" })),
+      menuItem("i-palette", "Color de la interfaz", () => docColorSheet(R.meta), { sub: !R.meta.accent ? "Igual que la app" : R.meta.accent === "auto" ? "Automático" : "Color propio" })),
   ]);
 };
 
@@ -2941,8 +3031,8 @@ function sortable(grid, sel, scroller, { onStart, onMove, onEnd, hold = 280, mou
     Object.assign(drag.ghost.style, { left: x - drag.dx + "px", top: y - drag.dy + "px" });
     const over = cardAt(x, y);
     if (over && over !== drag.card && grid.contains(over)) {
-      const r = over.getBoundingClientRect();
-      if (x < r.left + r.width / 2) over.before(drag.card); else over.after(drag.card);
+      // por el orden en la lista, no por la mitad de la tarjeta: así anda en columnas y en grillas
+      if (drag.card.compareDocumentPosition(over) & Node.DOCUMENT_POSITION_FOLLOWING) over.after(drag.card); else over.before(drag.card);
       onMove?.();
     }
     const box = scroller(), br = box.getBoundingClientRect();
