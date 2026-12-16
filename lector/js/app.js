@@ -7,6 +7,7 @@ import { makeCurl, snapPage } from "./curl.js";
 import { shapesSheet, textSheet, stickersSheet, lineFile, FONTS } from "./decorar.js";
 import { applyAccent, colorDialog, colorWheel, wheelButton, pickColor, normHex } from "./theme.js";
 import * as store from "./store.js";
+import { loadMyFonts, addMyFont, removeMyFont, typeFonts, typeFont, typeFontBytes } from "./letras.js";
 import * as sync from "./sync.js";
 import { outlineTitles, hasSection, findSectionPage } from "./secciones.js";
 
@@ -929,7 +930,8 @@ $("#backupInput").onchange = async e => {
   if (!f) return;
   busy(true, "Recuperando tu copia…");
   try {
-    const { added, skipped } = await restoreBackup(f, (i, n) => { $("#busyText").textContent = `Recuperando cuaderno ${i} de ${n}…`; });
+    const { added, skipped, fontsAdded } = await restoreBackup(f, (i, n) => { $("#busyText").textContent = `Recuperando cuaderno ${i} de ${n}…`; });
+    if (fontsAdded) await loadMyFonts().catch(() => {});
     busy(false); await renderLibrary();
     toast(added ? `Listo: ${added === 1 ? "se sumó 1 cuaderno" : `se sumaron ${added} cuadernos`}${skipped ? ` (${skipped} ya estaban)` : ""}.` : "Esos cuadernos ya estaban en este dispositivo.", 4000);
   } catch (err) { busy(false); toast("No pude recuperar la copia: " + err.message, 4500); }
@@ -1591,6 +1593,12 @@ function applyView() {
   $("#viewer").classList.toggle("noche", !!R.view.night);
   $("#viewer").classList.toggle("calido", !!R.view.warm && !R.view.night);
   $("#viewer").classList.toggle("campos-ocultos", !R.view.showFields);
+  applyTypeFontCss();
+}
+function applyTypeFontCss() {
+  const f = typeFont(R.meta?.typeFont), v = $("#viewer");
+  v.classList.toggle("letra-propia", !!f);
+  if (f) { v.style.setProperty("--type-font", `"${f.family}"`); v.style.setProperty("--type-weight", f.weight || 400); }
 }
 /* En el celu parado, una hoja sola ocupa todo el ancho de borde a borde (PDF.js deja un margen
    de 20 px a cada lado). Con "Recortar márgenes" además se esconde el blanco de los costados de la
@@ -2005,6 +2013,7 @@ document.querySelectorAll(".tool").forEach(b => b.onclick = () => {
   if (t === "image") { $("#imageInput").click(); return; }
   if (t === "sign") { signatureDialog(); return; }
   if (t === R.tool && (t === "pen" || t === "marker" || t === "text")) { $("#toolOpts").hidden = !$("#toolOpts").hidden; return; }
+  if (t === R.tool && t === "type" && R.viewer) { typeFontSheet(); return; }
   setTool(t);
 });
 
@@ -2677,7 +2686,8 @@ $("#moreBtn").onclick = () => {
       menuItem("i-sound", R.sound ? "Sin sonido al pasar hoja" : "Sonido al pasar hoja", () => toggleSound(), { sub: "En Página por página y Revista o libro" }),
       menuItem("i-type", "Leer en voz alta", () => readAloud(), { sub: "Lee el texto de esta hoja" }),
       menuItem("i-type", v.showFields ? "Ocultar las casillas para tipear" : "Mostrar las casillas para tipear", () => setView({ showFields: !v.showFields }),
-        { sub: v.showFields ? "La agenda se ve más limpia" : "Marca en lila dónde puedes escribir" })),
+        { sub: v.showFields ? "La agenda se ve más limpia" : "Marca en lila dónde puedes escribir" }),
+      menuItem("i-type", "Letra al tipear", () => typeFontSheet(), { sub: typeFont(R.meta?.typeFont)?.name || "La del PDF" })),
     group("Insertar",
       matchMedia("(max-width:520px)").matches ? menuItem("i-addpage", "Agregar hojas", () => addPagesSheet(), { sub: "Lisas, rayadas, plantillas, de otro PDF o una imagen" }) : null,
       menuItem("i-palette", "Portada y hojas", () => coverAndPagesSheet(), { sub: "Cambiar la portada y cuántas hojas tiene" }),
@@ -2769,6 +2779,7 @@ async function runPageOp(op, extra, gotoPage, okMsg, at = null) {
       : op === "reorderPages" ? [bytes, extra[0]]
       : op === "trimBleed" ? [bytes, extra[0]]
       : op === "restoreBleed" ? [bytes]
+      : op === "setFieldFont" ? [bytes, extra[0], extra[1]]
       : [bytes, index];
     const res = await pageOp(op, ...args);
     await store.putFile(R.meta.id, res.bytes);
@@ -2987,6 +2998,68 @@ async function exportPdf(how) {
   } catch (e) { busy(false); toast("No se pudo exportar: " + e.message, 4000); }
 }
 
+/* ---------- letra al tipear ----------
+   La letra elegida se mete en el PDF del cuaderno: lo que se tipea en sus campos sale con esa letra
+   en la app, al descargarlo y en otros lectores. */
+function typeFontSheet() {
+  if (!R.viewer) return;
+  const fileIn = el("input", { type: "file", accept: ".ttf,.otf,.woff,font/ttf,font/otf,font/woff", hidden: true });
+  const chips = el("div", { class: "chips font-chips" });
+  const paint = () => {
+    const cur = R.meta.typeFont || "";
+    chips.replaceChildren(...typeFonts().map(f => el("button", { class: "chip", "data-k": f.key, "aria-pressed": String(f.key === cur),
+      style: f.family ? `font-family:"${f.family}";font-weight:${f.weight || 400};font-size:17px` : "",
+      onclick: e => {
+        if (f.mine && e.target.closest(".chip-x")) { forgetFont(f); return; }
+        if (f.key !== cur) chooseTypeFont(f.key);
+      } }, el("span", { text: f.name }), ...(f.mine ? [el("span", { class: "chip-x", role: "button", "aria-label": "Quitar " + f.name, text: "✕" })] : []))));
+  };
+  async function forgetFont(f) {
+    if (!await confirmBox(`¿Quitar la letra "${f.name}"?`, "Los cuadernos que ya la usan la conservan.", "Quitar")) return;
+    await removeMyFont(f.id); paint();
+  }
+  fileIn.onchange = async () => {
+    const file = fileIn.files?.[0]; fileIn.value = ""; if (!file) return;
+    try { const key = await addMyFont(file); paint(); chooseTypeFont(key); }
+    catch (e) { toast("No se pudo: " + e.message, 4000); }
+  };
+  paint();
+  openSheet("Letra al tipear", [
+    el("p", { class: "muted", text: "Lo que escribas en los campos de este cuaderno sale con esta letra." }),
+    chips,
+    el("div", { class: "row" }, el("button", { class: "btn ghost small", onclick: () => fileIn.click() }, icon("i-plus"), "Subir una letra tuya")),
+    el("p", { class: "muted small-hint", text: "Archivos .ttf, .otf o .woff." }),
+    fileIn,
+  ]);
+}
+async function chooseTypeFont(key) {
+  closeSheet();
+  busy(true, "Poniendo la letra…");
+  let bytes = null;
+  try { bytes = key ? await typeFontBytes(key) : null; }
+  catch (e) { busy(false); toast("No se pudo leer la letra: " + e.message, 4000); return; }
+  busy(false);
+  R.meta.typeFont = key || undefined;
+  await runPageOp("setFieldFont", [bytes, key || ""], R.viewer.currentPageNumber,
+    res => res.count ? (key ? "Listo: se tipea con " + typeFont(key).name : "Volvió la letra del PDF") : "Este cuaderno no tiene campos para tipear");
+  applyTypeFontCss();
+  await redrawTypedText();
+}
+/* lo que ya estaba escrito se vuelve a dibujar en el PDF con la letra nueva (PDF.js solo dibuja de
+   nuevo los campos que cambiaron: se marcan todos los que tienen algo escrito) */
+async function redrawTypedText() {
+  const pdf = R.pdf; if (!pdf) return;
+  let n = 0;
+  for (let i = 1; i <= pdf.numPages; i++) {
+    const anns = await (await pdf.getPage(i)).getAnnotations().catch(() => []);
+    for (const a of anns) if (a.fieldType === "Tx" && typeof a.fieldValue === "string" && a.fieldValue) {
+      const cur = pdf.annotationStorage.getRawValue(a.id);
+      pdf.annotationStorage.setValue(a.id, { value: cur?.value ?? a.fieldValue, rotation: a.rotation || 0 }); n++;
+    }
+  }
+  if (n && pdf === R.pdf) { R.dirty = true; await saveNow(); }
+}
+
 /* ---------- imprimir ---------- */
 function printDialog() {
   if (!R.viewer) return;
@@ -3039,6 +3112,7 @@ async function doPrint(a, b) {
   const theme = await store.getPref("theme", null);
   if (theme) document.documentElement.dataset.theme = theme;
   applyAccent(await store.getPref("accent", null));
+  await loadMyFonts().catch(e => console.warn(e));
   await renderLibrary();
   // PDF abiertos desde Windows (doble clic o "Abrir con" cuando el Cuaderno está instalado)
   if ("launchQueue" in window) {

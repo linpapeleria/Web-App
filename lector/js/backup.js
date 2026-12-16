@@ -78,7 +78,14 @@ export async function createBackup(onProgress) {
     entries.push({ name: `pdf/${docs[i].id}.pdf`, data: new Uint8Array(await blob.arrayBuffer()) });
     list.push(docs[i]);
   }
-  const manifest = { format: FORMAT, version: 1, created: new Date().toISOString(), docs: list };
+  // las letras que subió cada persona también viajan en la copia
+  const fonts = [];
+  for (const f of (await store.getPref("myFonts", [])) || []) {
+    if (!f?.blob) continue;
+    entries.push({ name: `letras/${f.id}`, data: new Uint8Array(await f.blob.arrayBuffer()) });
+    fonts.push({ id: f.id, name: f.name, type: f.blob.type || "" });
+  }
+  const manifest = { format: FORMAT, version: 1, created: new Date().toISOString(), docs: list, fonts };
   entries.unshift({ name: "cuadernos.json", data: enc.encode(JSON.stringify(manifest)) });
   return { blob: makeZip(entries), count: list.length };
 }
@@ -103,5 +110,13 @@ export async function restoreBackup(file, onProgress) {
     await store.putDoc(doc);
     added++;
   }
-  return { added, skipped };
+  const have = (await store.getPref("myFonts", [])) || [];
+  let fontsAdded = 0;
+  for (const f of manifest.fonts || []) {
+    const data = files.get(`letras/${f.id}`);
+    if (!data || have.some(h => h.id === f.id)) continue;
+    have.push({ id: f.id, name: f.name, blob: new Blob([data], { type: f.type || "" }) }); fontsAdded++;
+  }
+  if (fontsAdded) await store.setPref("myFonts", have);
+  return { added, skipped, fontsAdded };
 }
