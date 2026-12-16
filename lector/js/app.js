@@ -413,7 +413,7 @@ async function coverPicker({ initial = null, initialOwn = null, title, reopen })
     swatch("own", { class: "cv cv-img", "aria-label": "Subir una imagen o un PDF mío", onclick: () => ownInput.click() }, icon("i-image")),
     swatch("none", { class: "cv cv-none", "aria-label": "Sin portada", onclick: () => { st.kind = "none"; paint(); } }, icon("i-close")));
   // transparencia de lo elegido en "Color de" (recuadro del nombre o un adorno)
-  const fadeInput = el("input", { type: "range", min: "0", max: "0.9", step: "0.05", value: "0", "aria-label": "Transparencia" });
+  const fadeInput = el("input", { type: "range", min: "0", max: "1", step: "0.05", value: "0", "aria-label": "Transparencia" });
   const fadeRow = el("label", { class: "size-row cover-fade", hidden: true }, "Transparencia", fadeInput);
   const fadeTarget = () => {
     const onImg = st.kind === "own" || st.kind === "lin";
@@ -468,6 +468,7 @@ async function coverPicker({ initial = null, initialOwn = null, title, reopen })
     decos.classList.toggle("dim", none); targets.classList.toggle("dim", none);
     editBtn.hidden = !(st.kind === "own" || st.kind === "lin");
     hint.textContent = none ? "Tu cuaderno empieza directo en la primera hoja."
+      : st.kind === "own" && own?.baked ? "Esta portada ya trae el nombre y los adornos. Para cambiarlos, sube la imagen original."
       : st.kind === "color" ? "Puedes poner varios adornos; con la ✕ quitas uno. En \"Color de\" eliges qué pintas: el fondo, el título, su recuadro, la estrella o un adorno."
       : "Toca dos veces la vista previa (o Editar imagen) para recortarla, darle forma o ponerle filtros. Puedes poner varios adornos encima; con la ✕ quitas uno.";
     const my = ++painting;
@@ -483,7 +484,8 @@ async function coverPicker({ initial = null, initialOwn = null, title, reopen })
     try { await editCoverImageNow(file); } finally { editing = false; }
   }
   async function editCoverImageNow(file) {
-    let src = file || own?.orig;
+    let src = file || own?.file; // la imagen como está ahora, con los cambios ya hechos
+    const baked = !file && !!own?.baked;
     if (!src && st.kind === "lin") src = await (await fetch(st.design.url)).blob();
     if (!src) return;
     if (/pdf/i.test(src.type || "") || /\.pdf$/i.test(src.name || "")) { // un PDF: se usa su primera página como imagen
@@ -494,7 +496,7 @@ async function coverPicker({ initial = null, initialOwn = null, title, reopen })
     const out = await editPhoto(src, PHOTO_UI, { aspect: 1240 / 1754, outW: 1240, title: "Imagen de portada" });
     reopen();
     if (!out) { paint(); return; }
-    own = { file: out, orig: src };
+    own = { file: out, orig: src, ...(baked ? { baked: true } : {}) };
     st.kind = "own";
     if (target === "bg" && st.decos.length) target = st.decos[st.decos.length - 1].k;
     paint();
@@ -512,7 +514,11 @@ async function coverPicker({ initial = null, initialOwn = null, title, reopen })
       el("div", { class: "cover-opts" }, others, el("div", { class: "cover-sub" }, "Color de", targets), colors, fadeRow, decos)),
     titleRow, fontRow, customPanel, hint, ownInput);
   paint();
-  return { node, paint, state: () => ({ cover: { ...st }, own }) };
+  return { node, paint, state: () => {
+    const cover = { ...st };
+    if (cover.kind === "own" && own?.baked) cover.baked = true; else delete cover.baked;
+    return { cover, own };
+  } };
 }
 /* La imagen propia de la portada se guarda aparte, así al editar la portada sigue puesta. */
 async function saveCoverImage(id, cover, own) {
@@ -530,7 +536,7 @@ async function firstPageImage(n) {
   const g = c.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height);
   await p.render({ canvasContext: g, canvas: c, viewport: vp, annotationMode: AnnotationMode.ENABLE }).promise;
   const blob = await new Promise(r => c.toBlob(r, "image/jpeg", 0.92));
-  return blob ? new File([blob], "portada.jpg", { type: "image/jpeg" }) : null;
+  return blob ? new File([blob], "hoja-portada.jpg", { type: "image/jpeg" }) : null;
 }
 async function loadCoverImage(id) {
   const file = await store.getFile("cover:" + id).catch(() => null);
@@ -539,7 +545,7 @@ async function loadCoverImage(id) {
 }
 const coverMeta = c => ({ kind: c.kind, ...(c.kind === "color" ? { color: c.color } : c.kind === "lin" ? { i: c.i, color: c.color } : { color: c.color }), decos: decoList(c).map(d => ({ ...d })), title: c.title !== false,
   ...(c.font ? { font: c.font } : {}), ...(c.kind === "color" && c.box ? { box: c.box } : {}), ...(c.boxFade ? { boxFade: c.boxFade } : {}),
-  ...(c.starColor ? { starColor: c.starColor } : {}), ...(c.starFade ? { starFade: c.starFade } : {}), ...(c.noStar ? { noStar: true } : {}), ...(c.titleColor ? { titleColor: c.titleColor } : {}) });
+  ...(c.starColor ? { starColor: c.starColor } : {}), ...(c.starFade ? { starFade: c.starFade } : {}), ...(c.noStar ? { noStar: true } : {}), ...(c.titleColor ? { titleColor: c.titleColor } : {}), ...(c.baked ? { baked: true } : {}) });
 /** Adornos de una portada, también de las guardadas antes (un solo adorno en "deco"). */
 function decoList(c) {
   if (Array.isArray(c?.decos)) return c.decos.filter(d => d && DECO_KINDS.includes(d.k)).map(d => ({ k: d.k, color: d.color || null, ...(d.fade ? { fade: d.fade } : {}) }));
@@ -718,11 +724,13 @@ async function coverAndPagesSheet() {
   let savedOwn = initial?.kind === "own" ? await loadCoverImage(m.id) : null;
   // sin imagen guardada (portadas de antes o un PDF importado): se usa la primera hoja tal como está,
   // así la vista previa muestra la portada de siempre y no un color liso
-  let fromPage = false;
+  // una imagen sacada de la hoja ya trae el nombre y los adornos dibujados: no se vuelven a poner encima
+  let fromPage = !!savedOwn && (initial?.baked || /^(hoja-)?portada\.jpg$/.test(savedOwn.orig?.name || ""));
   if (!savedOwn && (!initial || initial.kind === "own")) {
     const file = await firstPageImage(1).catch(() => null);
     if (file) { savedOwn = { file, orig: file }; fromPage = true; }
   }
+  if (fromPage) savedOwn.baked = true;
   const init = savedOwn ? { ...(initial || {}), kind: "own", ...(fromPage ? { title: false, decos: [] } : {}) } : initial;
   const picker = await coverPicker({ initial: init, initialOwn: savedOwn, title: () => m.name, reopen });
   const keep = el("input", { type: "checkbox" }); keep.checked = true;
