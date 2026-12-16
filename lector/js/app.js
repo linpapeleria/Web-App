@@ -577,6 +577,7 @@ const OPEN_VIEWS = [
   ["doble", "Doble página", { scroll: 0, spread: 1, scale: "page-fit" }],
 ];
 const openViewOf = k => OPEN_VIEWS.find(v => v[0] === k)?.[2] || null;
+const viewKeyOf = v => (OPEN_VIEWS.find(([k, , m]) => m && m.scroll === v.scroll && m.spread === v.spread) || [""])[0];
 function openViewChips(get, set) {
   const row = el("div", { class: "chips" }, ...OPEN_VIEWS.map(([k, label]) =>
     el("button", { class: "chip", type: "button", "data-k": k, "aria-pressed": String(k === get()), onclick: e => {
@@ -597,7 +598,7 @@ function openViewSheet(meta, { firstTime = false } = {}) {
         closeSheet();
         const v = openViewOf(pick);
         if (v && R.meta?.id === meta.id) { await setView(v); if (pick === "revista") checkBleed(); }
-        toast(pick ? `Este cuaderno se abre siempre en "${OPEN_VIEWS.find(x => x[0] === pick)[1]}"` : "Se abre con la última vista que usaste");
+        toast(pick ? `Este cuaderno se abre siempre en "${OPEN_VIEWS.find(x => x[0] === pick)[1]}"` : "Se abre con la última vista que usaste en él");
       }) }, "Guardar")),
   ]);
 }
@@ -998,7 +999,7 @@ async function openDoc(id) {
     meta.opened = Date.now();
     await store.putDoc(meta);
     R.meta = meta;
-    R.view = { ...R.view, ...(await store.getPref("view", {})), ...(openViewOf(meta.openView) || {}) };
+    R.view = { ...R.view, ...(await store.getPref("view", {})), ...(openViewOf(meta.openView || meta.lastView) || {}) };
     R.toolPrefs = { ...R.toolPrefs, ...(await store.getPref("tools", {})) };
     R.lectura = await store.getPref("lectura", false);
     $("#library").hidden = true; $("#reader").hidden = false;
@@ -1636,6 +1637,8 @@ async function setView(patch) {
   Object.assign(R.view, patch); applyView();
   if (page) R.viewer.currentPageNumber = page;
   await store.setPref("view", R.view);
+  const k = viewKeyOf(R.view);
+  if (R.meta && k && ("scroll" in patch || "spread" in patch) && R.meta.lastView !== k) { R.meta.lastView = k; await store.putDoc(R.meta); }
 }
 function zoomBy(f) {
   if (!R.viewer) return;
@@ -2617,8 +2620,8 @@ function viewSheet() {
     group("Tamaño",
       menuItem("i-book", "Hoja entera", () => setView({ scale: "page-fit" }), { on: v.scale === "page-fit" || (v.scale === "auto" && innerWidth > innerHeight), sub: "Ves toda la página de una vez" }),
       menuItem("i-book", "Al ancho", () => setView({ scale: "page-width" }), { on: v.scale === "page-width", sub: "La hoja ocupa todo el ancho; deslizas para ver abajo" }),
-      menuItem("i-book", "Recortar márgenes", () => toggleCrop(), { on: !!v.crop, sub: "Esconde el blanco de los costados y agranda la hoja (el PDF no cambia)" }),
-      menuItem("i-book", "Doble página", () => setView({ scroll: 0, spread: 1, scale: "page-fit" }), { on: v.spread === 1, sub: "Dos hojas una al lado de la otra, como un cuaderno abierto" }),
+      menuItem("i-v-recorte", "Recortar márgenes", () => toggleCrop(), { on: !!v.crop, sub: "Esconde el blanco de los costados y agranda la hoja (el PDF no cambia)" }),
+      menuItem("i-v-doble", "Doble página", () => setView({ scroll: 0, spread: 1, scale: "page-fit" }), { on: v.spread === 1, sub: "Dos hojas una al lado de la otra, como un cuaderno abierto" }),
       zoomBtns()),
   ]);
 }
@@ -2630,12 +2633,12 @@ $("#moreBtn").onclick = () => {
   openSheet("Opciones", [
     group("Vista",
       matchMedia("(max-width:520px)").matches ? menuItem("i-rotate", "Orientación y tamaño", () => viewSheet()) : null,
-      menuItem("i-book", "Continua (deslizar hacia abajo)", () => setView({ scroll: 0, spread: 0 }), { on: v.scroll === 0 && v.spread === 0 }),
-      menuItem("i-book", "Página por página", () => setView({ scroll: 3, spread: 0, scale: "page-fit" }), { on: v.scroll === 3 && v.spread === 0, sub: "Desliza a los costados para pasar de hoja" }),
-      menuItem("i-book", "Revista o libro", async () => { await setView({ scroll: 3, spread: 2, scale: "page-fit" }); checkBleed(); }, { on: v.scroll === 3 && v.spread === 2, sub: "A doble página, con portada y contraportada solas: la hoja pasa como en una revista" }),
-      menuItem("i-book", "Doble página", () => setView({ scroll: 0, spread: 1, scale: "page-fit" }), { on: v.scroll === 0 && v.spread === 1 }),
-      menuItem("i-book", "Recortar márgenes", () => toggleCrop(), { on: !!v.crop, sub: "Esconde el blanco de los costados y agranda la hoja, en cualquier vista (el PDF no cambia)" }),
-      menuItem("i-book", "Abrir siempre en…", () => openViewSheet(R.meta), { sub: R.meta?.openView ? OPEN_VIEWS.find(x => x[0] === R.meta.openView)[1] : "La última vista que usaste" }),
+      menuItem("i-v-continua", "Continua (deslizar hacia abajo)", () => setView({ scroll: 0, spread: 0 }), { on: v.scroll === 0 && v.spread === 0 }),
+      menuItem("i-v-pagina", "Página por página", () => setView({ scroll: 3, spread: 0, scale: "page-fit" }), { on: v.scroll === 3 && v.spread === 0, sub: "Desliza a los costados para pasar de hoja" }),
+      menuItem("i-v-revista", "Revista o libro", async () => { await setView({ scroll: 3, spread: 2, scale: "page-fit" }); checkBleed(); }, { on: v.scroll === 3 && v.spread === 2, sub: "A doble página, con portada y contraportada solas: la hoja pasa como en una revista" }),
+      menuItem("i-v-doble", "Doble página", () => setView({ scroll: 0, spread: 1, scale: "page-fit" }), { on: v.scroll === 0 && v.spread === 1 }),
+      menuItem("i-v-fijar", "Abrir siempre en…", () => openViewSheet(R.meta), { sub: R.meta?.openView ? OPEN_VIEWS.find(x => x[0] === R.meta.openView)[1] : "La última vista que usaste en este cuaderno" }),
+      menuItem("i-v-recorte", "Recortar márgenes", () => toggleCrop(), { on: !!v.crop, sub: "Esconde el blanco de los costados y agranda la hoja, en cualquier vista (el PDF no cambia)" }),
       el("div", { class: "row", style: "padding:6px 10px;flex-wrap:wrap" },
         el("button", { class: "btn ghost small", onclick: () => { closeSheet(); zoomBy(1 / 1.2); } }, "− Zoom"),
         el("button", { class: "btn ghost small", onclick: () => { closeSheet(); zoomBy(1.2); } }, "+ Zoom"),
