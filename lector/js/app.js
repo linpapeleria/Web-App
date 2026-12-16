@@ -492,6 +492,17 @@ async function saveCoverImage(id, cover, own) {
     await store.putFile("cover-orig:" + id, own.orig || own.file);
   }
 }
+/** Una hoja del cuaderno abierto como imagen (para usarla de fondo de portada). */
+async function firstPageImage(n) {
+  if (!R.pdf) return null;
+  const p = await R.pdf.getPage(n);
+  const vp1 = p.getViewport({ scale: 1 }), vp = p.getViewport({ scale: 1240 / vp1.width });
+  const c = document.createElement("canvas"); c.width = Math.round(vp.width); c.height = Math.round(vp.height);
+  const g = c.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height);
+  await p.render({ canvasContext: g, canvas: c, viewport: vp, annotationMode: AnnotationMode.ENABLE }).promise;
+  const blob = await new Promise(r => c.toBlob(r, "image/jpeg", 0.92));
+  return blob ? new File([blob], "portada.jpg", { type: "image/jpeg" }) : null;
+}
 async function loadCoverImage(id) {
   const file = await store.getFile("cover:" + id).catch(() => null);
   if (!file) return null;
@@ -656,8 +667,16 @@ async function coverAndPagesSheet() {
   let body;
   const reopen = () => openSheet("Portada y hojas", body);
   const initial = m.coverDesign ? { ...m.coverDesign, ...(m.coverDesign.kind === "lin" ? { design: (await loadLinCovers())[m.coverDesign.i] } : {}) } : null;
-  const savedOwn = initial?.kind === "own" ? await loadCoverImage(m.id) : null;
-  const picker = await coverPicker({ initial: initial?.kind === "own" && !savedOwn ? { ...initial, kind: "color" } : initial, initialOwn: savedOwn, title: () => m.name, reopen });
+  let savedOwn = initial?.kind === "own" ? await loadCoverImage(m.id) : null;
+  // sin imagen guardada (portadas de antes o un PDF importado): se usa la primera hoja tal como está,
+  // así la vista previa muestra la portada de siempre y no un color liso
+  let fromPage = false;
+  if (!savedOwn && (!initial || initial.kind === "own")) {
+    const file = await firstPageImage(1).catch(() => null);
+    if (file) { savedOwn = { file, orig: file }; fromPage = true; }
+  }
+  const init = savedOwn ? { ...(initial || {}), kind: "own", ...(fromPage ? { title: false, decos: [] } : {}) } : initial;
+  const picker = await coverPicker({ initial: init, initialOwn: savedOwn, title: () => m.name, reopen });
   const keep = el("input", { type: "checkbox" }); keep.checked = true;
   const replace = el("input", { type: "checkbox" }); replace.checked = !!m.coverMade;
   const count = el("input", { type: "number", value: String(total), min: "1", max: "1000", inputmode: "numeric" });
