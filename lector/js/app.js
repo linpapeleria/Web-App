@@ -1006,6 +1006,9 @@ async function openDoc(id) {
     if (!await checkPin(pre)) return;
     unlocked.add(id);
   }
+  // lo antes posible: el navegador lo pide junto al toque
+  { const v = { ...R.view, ...(await store.getPref("view", {})), ...(openViewOf(pre?.openView || pre?.lastView) || {}) };
+    applyOrientation(pre, v, true); }
   busy(true, "Abriendo tu cuaderno…");
   try {
     // antes de abrir, trae la versión más nueva de Drive (si hay internet)
@@ -1170,6 +1173,7 @@ window.addEventListener("pagehide", () => saveNow());
 
 async function closeReader() {
   stopReading(); unlocked.clear();
+  applyOrientation(null);
   await saveNow();
   // portada actualizada
   try {
@@ -1671,6 +1675,7 @@ async function toggleCrop() {
 async function setView(patch) {
   const page = R.viewer?.currentPageNumber;
   Object.assign(R.view, patch); applyView();
+  if ("spread" in patch) applyOrientation();
   if (page) R.viewer.currentPageNumber = page;
   await store.setPref("view", R.view);
   const k = viewKeyOf(R.view);
@@ -2674,6 +2679,7 @@ $("#moreBtn").onclick = () => {
       menuItem("i-v-pagina", "Página por página", () => setView({ scroll: 3, spread: 0, scale: "page-fit" }), { on: v.scroll === 3 && v.spread === 0, sub: "Desliza a los costados para pasar de hoja" }),
       menuItem("i-v-revista", "Revista o libro", async () => { await setView({ scroll: 3, spread: 2, scale: "page-fit" }); checkBleed(); }, { on: v.scroll === 3 && v.spread === 2, sub: "A doble página, con portada y contraportada solas: la hoja pasa como en una revista" }),
       menuItem("i-v-doble", "Doble página", () => setView({ scroll: 0, spread: 1, scale: "page-fit" }), { on: v.scroll === 0 && v.spread === 1 }),
+      menuItem("i-v-girar", "Pantalla", () => orientSheet(), { sub: ORIENTS.find(x => x[0] === (R.meta?.orient || ""))[1] + (R.girarRevista ? " · horizontal en Revista" : "") }),
       menuItem("i-v-fijar", "Abrir siempre en…", () => openViewSheet(R.meta), { sub: R.meta?.openView ? OPEN_VIEWS.find(x => x[0] === R.meta.openView)[1] : "La última vista que usaste en este cuaderno" }),
       menuItem("i-v-recorte", "Recortar márgenes", () => toggleCrop(), { on: !!v.crop, sub: "Esconde el blanco de los costados y agranda la hoja, en cualquier vista (el PDF no cambia)" }),
       el("div", { class: "row", style: "padding:6px 10px;flex-wrap:wrap" },
@@ -2998,6 +3004,59 @@ async function exportPdf(how) {
   } catch (e) { busy(false); toast("No se pudo exportar: " + e.message, 4000); }
 }
 
+/* ---------- pantalla vertical u horizontal ----------
+   Cada cuaderno puede trabar la pantalla (sirve sobre todo para Revista o libro, que se lee mejor
+   acostado). En la app del celu lo hace Android; en el navegador, solo si deja (Chrome pide
+   pantalla completa para trabar). */
+const ORIENTS = [["", "Girar sola"], ["portrait", "Vertical"], ["landscape", "Horizontal"]];
+const nativeOrient = () => (globalThis.Capacitor?.isNativePlatform?.() && globalThis.Capacitor.Plugins?.ScreenOrientation) || null;
+let fsForOrient = false, curOrient = "";
+/* qué orientación toca: horizontal en Revista o libro si está prendida esa opción; si no, la del cuaderno */
+function applyOrientation(meta = R.meta, view = R.view, quiet = false) {
+  const want = !meta ? "" : (R.girarRevista && view?.spread === 2) ? "landscape" : (meta.orient || "");
+  if (want === curOrient) return;
+  curOrient = want;
+  lockOrientation(want, quiet);
+}
+async function lockOrientation(o, quiet = false) {
+  const n = nativeOrient();
+  try {
+    if (n) { if (o) await n.lock({ orientation: o }); else await n.unlock(); return true; }
+    if (!o) {
+      try { screen.orientation?.unlock?.(); } catch {}
+      if (fsForOrient && document.fullscreenElement) await document.exitFullscreen().catch(() => {});
+      fsForOrient = false; return true;
+    }
+    if (!screen.orientation?.lock) throw 0;
+    try { await screen.orientation.lock(o); }
+    catch {
+      if (document.fullscreenElement || !document.documentElement.requestFullscreen) throw 0;
+      await document.documentElement.requestFullscreen({ navigationUI: "hide" }); fsForOrient = true;
+      await screen.orientation.lock(o);
+    }
+    return true;
+  } catch {
+    if (matchMedia("(pointer:coarse)").matches && !quiet) toast(o === "landscape" ? "Gira el celu para leerlo acostado" : "Gira el celu para leerlo parado", 3500);
+    return false;
+  }
+}
+function orientSheet() {
+  if (!R.meta) return;
+  const cur = R.meta.orient || "";
+  const chk = el("input", { type: "checkbox" }); chk.checked = !!R.girarRevista;
+  chk.onchange = async () => { R.girarRevista = chk.checked; await store.setPref("girarRevista", chk.checked); applyOrientation(); };
+  openSheet("Pantalla", [
+    el("p", { class: "muted", text: "Cómo se ve este cuaderno." }),
+    el("div", { class: "chips" }, ...ORIENTS.map(([k, t]) => el("button", { class: "chip", "data-k": k, text: t, "aria-pressed": String(k === cur),
+      onclick: async () => {
+        closeSheet();
+        R.meta.orient = k || undefined; await store.putDoc(R.meta);
+        applyOrientation();
+      } }))),
+    el("label", { class: "check-row" }, chk, el("span", { text: "Girar a horizontal en Revista o libro" })),
+  ]);
+}
+
 /* ---------- letra al tipear ----------
    La letra elegida se mete en el PDF del cuaderno: lo que se tipea en sus campos sale con esa letra
    en la app, al descargarlo y en otros lectores. */
@@ -3112,6 +3171,7 @@ async function doPrint(a, b) {
   const theme = await store.getPref("theme", null);
   if (theme) document.documentElement.dataset.theme = theme;
   applyAccent(await store.getPref("accent", null));
+  R.girarRevista = !!(await store.getPref("girarRevista", false));
   await loadMyFonts().catch(e => console.warn(e));
   await renderLibrary();
   // PDF abiertos desde Windows (doble clic o "Abrir con" cuando el Cuaderno está instalado)
