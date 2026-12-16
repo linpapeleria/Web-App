@@ -380,6 +380,7 @@ async function coverPicker({ initial = null, initialOwn = null, title, reopen })
   const customPanel = el("div", { class: "cw-inline", hidden: true });
   const applyColor = (hex, name) => {
     if (target === "box") { st.box = hex; paint(); return; }
+    if (target === "star") { st.starColor = hex; paint(); return; }
     // con imagen o diseño, "Fondo" es el recuadro del nombre: cambia su color sin sacar la imagen
     if (target === "bg") Object.assign(st, (st.kind === "own" || st.kind === "lin") ? { color: { name, bg: hex, ink: inkFor(hex) } } : { kind: "color", color: { name, bg: hex, ink: inkFor(hex) } });
     else { const d = decoOf(target); if (d) d.color = hex; }
@@ -391,7 +392,7 @@ async function coverPicker({ initial = null, initialOwn = null, title, reopen })
     swatch("c:#ffffff", { "aria-label": "Color blanco", style: "background:#FFFFFF", onclick: () => { customPanel.hidden = true; applyColor("#FFFFFF", "Blanco"); } }),
     swatch("c:wheel", { class: "cv sw-wheel", "aria-label": "Otro color: rueda y código", onclick: () => {
       customPanel.hidden = !customPanel.hidden;
-      const cur = target === "bg" ? st.color.bg : target === "box" ? (st.box || "#FAF6F2") : (decoOf(target)?.color || "#FAF6F2");
+      const cur = target === "bg" ? st.color.bg : target === "star" ? (st.starColor || st.color.ink) : target === "box" ? (st.box || "#FAF6F2") : (decoOf(target)?.color || "#FAF6F2");
       if (!customWheel) {
         customWheel = colorWheel(el, { value: cur, presets: COVER_COLORS.map(c => [c.name, c.bg]),
           onChange: hex => { colors.querySelector('[data-k="c:wheel"]')?.style.setProperty("--picked", hex); applyColor(hex, "Tu color"); } });
@@ -410,6 +411,22 @@ async function coverPicker({ initial = null, initialOwn = null, title, reopen })
       onclick: () => { Object.assign(st, { kind: "lin", design: d, i }); paint(); } })),
     swatch("own", { class: "cv cv-img", "aria-label": "Subir una imagen o un PDF mío", onclick: () => ownInput.click() }, icon("i-image")),
     swatch("none", { class: "cv cv-none", "aria-label": "Sin portada", onclick: () => { st.kind = "none"; paint(); } }, icon("i-close")));
+  // transparencia de lo elegido en "Color de" (recuadro del nombre o un adorno)
+  const fadeInput = el("input", { type: "range", min: "0", max: "0.9", step: "0.05", value: "0", "aria-label": "Transparencia" });
+  const fadeRow = el("label", { class: "size-row cover-fade", hidden: true }, "Transparencia", fadeInput);
+  const fadeTarget = () => {
+    const onImg = st.kind === "own" || st.kind === "lin";
+    if (target === "box" || (target === "bg" && onImg)) return "box";
+    if (target === "star") return st.noStar ? null : "star";
+    return decoOf(target) ? target : null;
+  };
+  fadeInput.oninput = () => {
+    const v = +fadeInput.value, t = fadeTarget();
+    if (t === "box") { if (v) st.boxFade = v; else delete st.boxFade; }
+    else if (t === "star") { if (v) st.starFade = v; else delete st.starFade; }
+    else if (t) { const d = decoOf(t); if (v) d.fade = v; else delete d.fade; }
+    paint();
+  };
   const hint = el("p", { class: "muted small-hint" });
   // tipografía del nombre
   const fontChips = el("div", { class: "chips" }, ...FONTS.map(f => el("button", { class: "chip", "data-k": f.name, text: f.name,
@@ -422,24 +439,34 @@ async function coverPicker({ initial = null, initialOwn = null, title, reopen })
     for (const b of others.children) b.setAttribute("aria-pressed", String(b.dataset.k === key));
     const onImg = st.kind === "own" || st.kind === "lin";
     if (target === "box" && onImg) target = "bg";
-    if (target !== "bg" && target !== "box" && !decoOf(target)) target = "bg";
+    const hasStar = !onImg || st.title !== false; // la estrella va debajo del nombre
+    if (target === "star" && (!hasStar || st.noStar)) target = "bg";
+    if (target !== "bg" && target !== "box" && target !== "star" && !decoOf(target)) target = "bg";
     titleRow.hidden = !onImg; titleChk.checked = st.title !== false;
-    const tlist = [["bg", onImg ? "Recuadro del nombre" : "Fondo"], ...(onImg ? [] : [["box", "Recuadro del nombre"]]), ...st.decos.map(d => [d.k, d.k])];
+    const tlist = [["bg", onImg ? "Recuadro del nombre" : "Fondo"], ...(onImg ? [] : [["box", "Recuadro del nombre"]]),
+      ...(hasStar ? [["star", st.noStar ? "+ Estrella" : "Estrella"]] : []), ...st.decos.map(d => [d.k, d.k])];
+    const withX = k => (k === "box" && st.box) || (k === "star" && !st.noStar);
     targets.replaceChildren(...tlist.map(([k, t]) => el("button", { class: "chip", "data-k": k, "aria-pressed": String(k === target),
       onclick: e => {
         if (k === "box" && e.target.closest(".chip-x")) { delete st.box; target = "bg"; paint(); return; }
+        if (k === "star" && e.target.closest(".chip-x")) { st.noStar = true; target = "bg"; paint(); return; }
+        if (k === "star" && st.noStar) delete st.noStar;
         target = k; paint();
-      } }, el("span", { text: t }), ...(k === "box" && st.box ? [el("span", { class: "chip-x", role: "button", "aria-label": "Quitar recuadro", text: "✕" })] : []))));
+      } }, el("span", { text: t }), ...(withX(k) ? [el("span", { class: "chip-x", role: "button", "aria-label": k === "star" ? "Quitar estrella" : "Quitar recuadro", text: "✕" })] : []))));
     for (const b of fontChips.children) b.setAttribute("aria-pressed", String(b.dataset.k === (st.font || FONTS[0].name)));
+    { const t = st.kind === "none" ? null : fadeTarget();
+      const shown = t === "box" ? (onImg ? st.title !== false : (!!st.box || st.decos.length > 0)) : !!t;
+      fadeRow.hidden = !shown;
+      if (shown && document.activeElement !== fadeInput) fadeInput.value = String(t === "box" ? (st.boxFade || 0) : t === "star" ? (st.starFade || 0) : (decoOf(t)?.fade || 0)); }
     fontRow.hidden = st.kind === "none" || (onImg && st.title === false);
-    const sel = target === "bg" ? (st.color?.bg || "") : target === "box" ? (st.box || "") : (decoOf(target)?.color || "");
+    const sel = target === "bg" ? (st.color?.bg || "") : target === "star" ? (st.starColor || "") : target === "box" ? (st.box || "") : (decoOf(target)?.color || "");
     for (const b of colors.children) b.setAttribute("aria-pressed", String(b.dataset.k === "c:" + sel.toLowerCase() || (b.dataset.k === "c:wheel" && !!sel && !colors.querySelector(`[data-k="c:${sel.toLowerCase()}"]`))));
     for (const b of decos.children) { const on = !!decoOf(b.dataset.k.slice(2)); b.setAttribute("aria-pressed", String(on)); b.classList.toggle("is-target", on && "d:" + target === b.dataset.k); }
     const none = st.kind === "none";
     decos.classList.toggle("dim", none); targets.classList.toggle("dim", none);
     editBtn.hidden = !(st.kind === "own" || st.kind === "lin");
     hint.textContent = none ? "Tu cuaderno empieza directo en la primera hoja."
-      : st.kind === "color" ? "Puedes poner varios adornos; con la ✕ quitas uno. En \"Color de\" eliges qué pintas: el fondo, el recuadro del nombre o un adorno."
+      : st.kind === "color" ? "Puedes poner varios adornos; con la ✕ quitas uno. En \"Color de\" eliges qué pintas: el fondo, el recuadro del nombre, la estrella o un adorno."
       : "Toca dos veces la vista previa (o Editar imagen) para recortarla, darle forma o ponerle filtros. Puedes poner varios adornos encima; con la ✕ quitas uno.";
     const my = ++painting;
     const c = document.createElement("canvas"); c.width = 168; c.height = 238;
@@ -480,7 +507,7 @@ async function coverPicker({ initial = null, initialOwn = null, title, reopen })
   preview.addEventListener("keydown", e => { if (e.key === "Enter" && (st.kind === "own" || st.kind === "lin")) editCoverImage(); });
   const node = el("div", { class: "field" }, "Portada",
     el("div", { class: "cover-row" }, el("div", { class: "cover-left" }, preview, editBtn),
-      el("div", { class: "cover-opts" }, others, el("div", { class: "cover-sub" }, "Color de", targets), colors, decos)),
+      el("div", { class: "cover-opts" }, others, el("div", { class: "cover-sub" }, "Color de", targets), colors, fadeRow, decos)),
     titleRow, fontRow, customPanel, hint, ownInput);
   paint();
   return { node, paint, state: () => ({ cover: { ...st }, own }) };
@@ -509,10 +536,11 @@ async function loadCoverImage(id) {
   return { file, orig: (await store.getFile("cover-orig:" + id).catch(() => null)) || file };
 }
 const coverMeta = c => ({ kind: c.kind, ...(c.kind === "color" ? { color: c.color } : c.kind === "lin" ? { i: c.i, color: c.color } : { color: c.color }), decos: decoList(c).map(d => ({ ...d })), title: c.title !== false,
-  ...(c.font ? { font: c.font } : {}), ...(c.kind === "color" && c.box ? { box: c.box } : {}) });
+  ...(c.font ? { font: c.font } : {}), ...(c.kind === "color" && c.box ? { box: c.box } : {}), ...(c.boxFade ? { boxFade: c.boxFade } : {}),
+  ...(c.starColor ? { starColor: c.starColor } : {}), ...(c.starFade ? { starFade: c.starFade } : {}), ...(c.noStar ? { noStar: true } : {}) });
 /** Adornos de una portada, también de las guardadas antes (un solo adorno en "deco"). */
 function decoList(c) {
-  if (Array.isArray(c?.decos)) return c.decos.filter(d => d && DECO_KINDS.includes(d.k)).map(d => ({ k: d.k, color: d.color || null }));
+  if (Array.isArray(c?.decos)) return c.decos.filter(d => d && DECO_KINDS.includes(d.k)).map(d => ({ k: d.k, color: d.color || null, ...(d.fade ? { fade: d.fade } : {}) }));
   return c?.deco && c.deco !== "Liso" ? [{ k: c.deco, color: c.decoColor || null }] : [];
 }
 
@@ -534,6 +562,22 @@ async function newNotebookSheet() {
   const { pdfs, onlyPdf, fillHint } = pdf; function syncPdfOpts() { pdf.sync(); }
   let openView = "";
   const viewRow = el("div", { class: "field" }, "Se abre en", openViewChips(() => openView, k => { openView = k; }));
+  // estantería donde queda guardado
+  let shelfId = "";
+  const shelfChips = el("div", { class: "chips" });
+  const paintShelves = async () => {
+    const list = await getShelves();
+    const chip = (id, text) => el("button", { class: "chip", type: "button", "data-k": id || "none", "aria-pressed": String(shelfId === id),
+      onclick: () => { shelfId = id; paintShelves(); } }, text);
+    shelfChips.replaceChildren(chip("", "Sin estantería"), ...list.map(sh => chip(sh.id, sh.name)),
+      el("button", { class: "chip", type: "button", "data-k": "new", onclick: async () => {
+        const sh = await newShelf(); reopen();
+        if (sh) shelfId = sh.id;
+        await paintShelves();
+      } }, "+ Nueva"));
+  };
+  await paintShelves();
+  const shelfRow = el("div", { class: "field" }, "Estantería", shelfChips);
   body = [
     el("label", { class: "field" }, "Nombre", name),
     picker.node,
@@ -542,6 +586,7 @@ async function newNotebookSheet() {
     countLabel,
     fillHint,
     viewRow,
+    shelfRow,
     el("div", { class: "row end" }, el("button", { class: "btn small", onclick: oneTap(async () => {
       const label = title();
       const raw = parseInt(count.value);
@@ -568,6 +613,7 @@ async function newNotebookSheet() {
         }
         const meta = await createDoc(label, bytes);
         Object.assign(meta, { coverMade: !!jpg, coverDesign: jpg ? coverMeta(cover) : null, paper: style, openView: openView || undefined });
+        if (shelfId && (await getShelves()).some(sh => sh.id === shelfId)) meta.shelf = shelfId;
         if (jpg) await saveCoverImage(meta.id, cover, own);
         await store.putDoc(meta);
         busy(false); await renderLibrary(); openDoc(meta.id);
@@ -778,19 +824,22 @@ async function drawCover(g, W, H, cover, own, text) {
     await drawOwn(g, W, H, { file: blob, isPdf: /pdf/i.test(blob.type) || /\.pdf$/i.test(cover.design.url) });
   } else { g.fillStyle = cover.color.bg; g.fillRect(0, 0, W, H); }
   const onColor = cover.kind === "color", list = decoList(cover);
-  for (const d of list) drawDeco(g, W, H, d.k, d.color || (onColor ? cover.color.ink : "#FFFFFF"), d.color ? 0.9 : onColor ? 0.16 : 0.85);
+  for (const d of list) drawDeco(g, W, H, d.k, d.color || (onColor ? cover.color.ink : "#FFFFFF"), d.color ? 0.9 : onColor ? 0.16 : 0.85, d.fade);
   const font = cover.font;
+  const sk = { starColor: cover.starColor, starFade: cover.starFade, noStar: cover.noStar };
   if (onColor) {
     // con un color elegido para el recuadro se dibuja siempre; si no, solo cuando hay adornos (para que se lea)
-    if (cover.box) await drawCoverTitle(g, W, H, { bg: cover.box, ink: inkFor(cover.box), solid: true, starInk: cover.color.ink }, "con", text, font);
-    else await drawCoverTitle(g, W, H, cover.color, list.length ? "con" : "Liso", text, font);
-  } else if (cover.title !== false && text) await drawCoverTitle(g, W, H, cover.color || COVER_COLORS[0], "con", text, font); // sobre imagen: siempre con recuadro para que se lea
+    const fade = cover.boxFade || 0;
+    if (cover.box) await drawCoverTitle(g, W, H, { bg: cover.box, ink: inkFor(cover.box), solid: true, starInk: cover.color.ink, fade, ...sk }, "con", text, font);
+    else await drawCoverTitle(g, W, H, { ...cover.color, fade, ...sk }, list.length ? "con" : "Liso", text, font);
+  } else if (cover.title !== false && text) await drawCoverTitle(g, W, H, { ...(cover.color || COVER_COLORS[0]), fade: cover.boxFade || 0, ...sk }, "con", text, font); // sobre imagen: siempre con recuadro para que se lea
 }
-function drawDeco(g, W, H, deco, color, alpha) {
+function drawDeco(g, W, H, deco, color, alpha, fade = 0) {
   const u = W / 1240; // escala respecto de la hoja grande
-  g.save(); g.globalAlpha = alpha; g.fillStyle = color; g.strokeStyle = color;
+  const keep = 1 - Math.min(Math.max(fade || 0, 0), 1); // transparencia elegida (0 = como viene)
+  g.save(); g.globalAlpha = alpha * keep; g.fillStyle = color; g.strokeStyle = color;
   if (deco === "Rayas") {
-    g.globalAlpha = Math.min(alpha, 0.6);
+    g.globalAlpha = Math.min(alpha, 0.6) * keep;
     g.lineWidth = 34 * u;
     for (let x = -H; x < W + H; x += 110 * u) { g.beginPath(); g.moveTo(x, 0); g.lineTo(x + H, H); g.stroke(); }
   } else if (deco === "Lunares") {
@@ -801,7 +850,7 @@ function drawDeco(g, W, H, deco, color, alpha) {
     let seed = 7; const rnd = () => (seed = (seed * 9301 + 49297) % 233280) / 233280;
     for (let i = 0; i < 46; i++) star(g, rnd() * W, rnd() * H, (14 + rnd() * 30) * u);
   } else if (deco === "Marco") {
-    g.globalAlpha = Math.max(alpha, 0.55); g.lineWidth = 6 * u; const m = 70 * u;
+    g.globalAlpha = Math.max(alpha, 0.55) * keep; g.lineWidth = 6 * u; const m = 70 * u;
     g.strokeRect(m, m, W - 2 * m, H - 2 * m); g.lineWidth = 2 * u; g.strokeRect(m + 22 * u, m + 22 * u, W - 2 * m - 44 * u, H - 2 * m - 44 * u);
   }
   g.restore();
@@ -817,11 +866,14 @@ async function drawCoverTitle(g, W, H, color, deco, text, fontName) {
   const lh = size * 1.18, y0 = H * 0.42 - (lines.length - 1) * lh / 2;
   if (deco !== "Liso") { // fondo suave detrás del nombre para que se lea
     const tw = Math.max(...lines.map(l => g.measureText(l).width)) + 90 * u, th = lines.length * lh + 50 * u;
-    g.save(); g.globalAlpha = color.solid ? 1 : 0.9; g.fillStyle = color.bg; roundRect(g, (W - tw) / 2, y0 - lh / 2 - 25 * u, tw, th, 28 * u); g.fill(); g.restore();
+    g.save(); g.globalAlpha = (color.solid ? 1 : 0.9) * (1 - (color.fade || 0)); g.fillStyle = color.bg; roundRect(g, (W - tw) / 2, y0 - lh / 2 - 25 * u, tw, th, 28 * u); g.fill(); g.restore();
   }
   lines.forEach((l, i) => g.fillText(l, W / 2, y0 + i * lh));
-  if (color.starInk) g.fillStyle = color.starInk; // la estrella va sobre el fondo, no sobre el recuadro
+  if (color.noStar) return;
+  g.save(); g.globalAlpha = 1 - (color.starFade || 0);
+  g.fillStyle = color.starColor || color.starInk || color.ink; // la estrella va sobre el fondo, no sobre el recuadro
   star(g, W / 2, y0 + lines.length * lh + 70 * u, 46 * u);
+  g.restore();
 }
 function star(g, cx, cy, r) {
   g.beginPath();
