@@ -594,8 +594,10 @@ async function coverPicker({ initial = null, initialOwn = null, title, reopen, a
   };
   const stSize = el("input", { type: "range", min: "0.06", max: "0.9", step: "0.01", "aria-label": "Tamaño del sticker" });
   const stRot = el("input", { type: "range", min: "-180", max: "180", step: "1", "aria-label": "Girar el sticker" });
-  stSize.oninput = () => { const s = stickerOf(target); if (s) { s.w = +stSize.value; paint(); } };
-  stRot.oninput = () => { const s = stickerOf(target); if (s) { s.rot = +stRot.value; paint(); } };
+  stSize.oninput = () => { const s = stickerOf(target); if (s) { s.w = +stSize.value; fastPaint(); } };
+  stRot.oninput = () => { const s = stickerOf(target); if (s) { s.rot = +stRot.value; fastPaint(); } };
+  stSize.onchange = stRot.onchange = () => paint();
+  for (const z of [stSize, stRot]) z.addEventListener("pointerdown", () => { const pv = preview.querySelector("canvas"); if (pv) prepBase(pv.width, pv.height); });
   const stickerCtl = el("div", { class: "cover-sub", hidden: true },
     el("label", { class: "size-row" }, "Tamaño", stSize), el("label", { class: "size-row" }, "Girar", stRot),
     el("p", { class: "muted small-hint", text: "Toca la portada para verla en grande y acomodar los stickers." }));
@@ -631,6 +633,41 @@ async function coverPicker({ initial = null, initialOwn = null, title, reopen, a
   const fontRow = el("div", { class: "cover-sub" }, "Letra del nombre", fontChips);
 
   let painting = 0;
+  /* al arrastrar o girar un sticker no se vuelve a dibujar toda la portada en cada movimiento:
+     se guarda la portada sin stickers y encima se dibujan los stickers, una vez por cuadro */
+  const loadedImgs = new Map();
+  const bases = new Map();
+  const baseKey = (W, H) => JSON.stringify({ ...st, stickers: undefined }) + "|" + (own?.file ? own.file.size + own.file.name : "") + "|" + title() + "|" + W + "x" + H;
+  async function prepBase(W, H) {
+    const key = baseKey(W, H);
+    if (bases.get(W + "x" + H)?.key === key) return;
+    const c = document.createElement("canvas"); c.width = W; c.height = H;
+    await drawCover(c.getContext("2d"), W, H, { ...st, stickers: [] }, own, title()).catch(() => {});
+    for (const s of st.stickers) { try { loadedImgs.set(s.src, await stickerImg(s.src)); } catch {} }
+    if (baseKey(W, H) === key) bases.set(W + "x" + H, { key, c });
+  }
+  function drawFast(cv) {
+    const W = cv.width, H = cv.height, b = bases.get(W + "x" + H);
+    if (!b || b.key !== baseKey(W, H)) return false;
+    const g = cv.getContext("2d"); g.clearRect(0, 0, W, H); g.drawImage(b.c, 0, 0);
+    for (const s of st.stickers) {
+      const img = loadedImgs.get(s.src); if (!img) return false;
+      const w = s.w * W, h = w * img.height / img.width;
+      g.save(); g.translate(s.x * W, s.y * H); g.rotate((s.rot || 0) * Math.PI / 180); g.drawImage(img, -w / 2, -h / 2, w, h); g.restore();
+    }
+    return true;
+  }
+  let frame = 0;
+  const fastPaint = () => {
+    if (frame) return;
+    frame = requestAnimationFrame(() => {
+      frame = 0;
+      const pv = preview.querySelector("canvas");
+      const okP = pv && drawFast(pv);
+      const okZ = !zoom || zoom.fast();
+      if (!okP || !okZ) paint();
+    });
+  };
   async function paint() {
     record();
     const key = st.kind === "lin" ? "l:" + st.i : st.kind;
@@ -721,11 +758,12 @@ async function coverPicker({ initial = null, initialOwn = null, title, reopen, a
     const s = stickerOf(target); if (!s) return;
     const r = preview.getBoundingClientRect();
     s.x = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)); s.y = Math.min(1, Math.max(0, (e.clientY - r.top) / r.height));
-    paint();
+    fastPaint();
   };
   let down = null, tapTimer = 0;
   preview.addEventListener("pointerdown", e => {
     down = { id: e.pointerId, x: e.clientX, y: e.clientY, moved: false };
+    { const pv = preview.querySelector("canvas"); if (pv && stickerOf(target)) prepBase(pv.width, pv.height); }
     if (stickerOf(target)) { try { preview.setPointerCapture(e.pointerId); } catch {} e.preventDefault(); }
   });
   preview.addEventListener("pointermove", e => {
@@ -736,7 +774,7 @@ async function coverPicker({ initial = null, initialOwn = null, title, reopen, a
   preview.addEventListener("pointercancel", () => { stDrag = null; down = null; });
   preview.addEventListener("pointerup", e => {
     const moved = down?.moved; down = null;
-    if (stDrag !== null || moved) { stDrag = null; lastTap = 0; return; }
+    if (stDrag !== null || moved) { stDrag = null; lastTap = 0; paint(); return; }
     const now = Date.now(), img = st.kind === "own" || st.kind === "lin";
     clearTimeout(tapTimer);
     // dos toques: editar la imagen; uno: la portada en grande
@@ -754,8 +792,10 @@ async function coverPicker({ initial = null, initialOwn = null, title, reopen, a
     const tray = el("div", { class: "cover-stickers cz-tray" });
     const zSize = el("input", { type: "range", min: "0.06", max: "0.9", step: "0.01", "aria-label": "Tamaño del sticker" });
     const zRot = el("input", { type: "range", min: "-180", max: "180", step: "1", "aria-label": "Girar el sticker" });
-    zSize.oninput = () => { const s = stickerOf(target); if (s) { s.w = +zSize.value; paint(); } };
-    zRot.oninput = () => { const s = stickerOf(target); if (s) { s.rot = +zRot.value; paint(); } };
+    zSize.oninput = () => { const s = stickerOf(target); if (s) { s.w = +zSize.value; fastPaint(); } };
+    zRot.oninput = () => { const s = stickerOf(target); if (s) { s.rot = +zRot.value; fastPaint(); } };
+    zSize.onchange = zRot.onchange = () => paint();
+    for (const z of [zSize, zRot]) z.addEventListener("pointerdown", () => { prepBase(cv.width, cv.height); const pv = preview.querySelector("canvas"); if (pv) prepBase(pv.width, pv.height); });
     const ctl = el("div", { class: "cz-ctl", hidden: true }, el("label", { class: "size-row" }, "Tamaño", zSize), el("label", { class: "size-row" }, "Girar", zRot));
     const zUndo = el("button", { class: "icon-btn cp-undo", "aria-label": "Deshacer", onclick: () => step(true) }, icon("i-undo"));
     const zRedo = el("button", { class: "icon-btn cp-undo", "aria-label": "Rehacer", onclick: () => step(false) }, icon("i-redo"));
@@ -789,6 +829,13 @@ async function coverPicker({ initial = null, initialOwn = null, title, reopen, a
       zUndo.disabled = !hist.undo.length; zRedo.disabled = !hist.redo.length;
       hintZ.textContent = st.stickers.length ? "Toca un sticker para elegirlo. Arrástralo con un dedo; con dos dedos lo agrandas, achicas y giras." : "Toca un sticker de abajo para ponerlo en la portada.";
     }
+    function fast() {
+      if (!drawFast(cv)) return false;
+      drawSel();
+      const s = stickerOf(target);
+      if (s) { if (document.activeElement !== zSize) zSize.value = s.w; if (document.activeElement !== zRot) zRot.value = s.rot || 0; }
+      return true;
+    }
     function drawSel() {
       const g = sel.getContext("2d"), W = sel.width, H = sel.height; g.clearRect(0, 0, W, H);
       const s = stickerOf(target); if (!s) return;
@@ -819,6 +866,7 @@ async function coverPicker({ initial = null, initialOwn = null, title, reopen, a
     };
     stage.addEventListener("pointerdown", e => {
       e.preventDefault(); try { stage.setPointerCapture(e.pointerId); } catch {}
+      prepBase(cv.width, cv.height); { const pv = preview.querySelector("canvas"); if (pv) prepBase(pv.width, pv.height); }
       pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
       if (pts.size === 1) {
         const [px, py, r] = at(e), i = hit(px, py, r);
@@ -841,13 +889,13 @@ async function coverPicker({ initial = null, initialOwn = null, title, reopen, a
         s.x = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width + gest.ox));
         s.y = Math.min(1, Math.max(0, (e.clientY - r.top) / r.height + gest.oy));
       }
-      paint();
+      fastPaint();
     });
-    const up = e => { pts.delete(e.pointerId); startGest(); };
+    const up = e => { pts.delete(e.pointerId); startGest(); if (!pts.size) paint(); };
     stage.addEventListener("pointerup", up); stage.addEventListener("pointercancel", up);
     const onResize = () => { fit(); redraw(); };
     addEventListener("resize", onResize);
-    zoom = { ov, tray, redraw, onResize };
+    zoom = { ov, tray, redraw, onResize, fast };
     fillTray(tray);
     redraw();
   }

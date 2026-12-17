@@ -720,3 +720,4 @@ body.msel-on .dock-wrap{z-index:27}
 .frame-pick:active{background:var(--card)}
 .frame-thumb{width:100%;height:72px;object-fit:contain}
 .field .name-area{font:inherit;font-size:1rem;resize:none;line-height:1.35}
+.field .name-area{text-align:center}
