@@ -671,12 +671,12 @@ body.msel-on .dock-wrap{z-index:27}
 .video-viewer .vv-close{position:absolute;top:12px;right:12px;color:#fff;background:rgb(255 255 255 / .15)}
 .video-viewer .vv-name{color:#fff;font-size:.9rem}
 .nb-clasp{position:absolute;top:0;left:0;right:0;aspect-ratio:.72;pointer-events:none;z-index:2}
-.nb-clasp .strap{position:absolute;right:-5px;top:50%;transform:translateY(-50%);width:28%;height:15%;border-radius:10px 4px 4px 10px;background:linear-gradient(180deg,#8a6aa3,var(--deep) 45%,#4e3762);box-shadow:0 2px 6px rgb(0 0 0 / .3)}
-.nb-clasp .strap::after{content:"";position:absolute;inset:3px 6px 3px 5px;border:1.4px dashed rgb(255 255 255 / .55);border-radius:7px 2px 2px 7px}
-.nb-clasp .lockie{position:absolute;right:-12px;top:50%;transform:translateY(-38%);width:30px;height:34px;filter:drop-shadow(0 2px 3px rgb(0 0 0 / .35))}
-.nb-clasp .padlock{width:100%;height:100%;color:#d9b45a}
-.nb-clasp .padlock .shackle{stroke:#b7b1bd;stroke-width:2.6}
-.nb-clasp .padlock rect{fill:url(#none);fill:#d9b45a;stroke:#a9842f;stroke-width:.8}
+.nb-clasp .strap{position:absolute;right:-4px;top:66%;transform:translateY(-50%);width:17%;height:10%;border-radius:10px 4px 4px 10px;background:linear-gradient(180deg,#8a6aa3,var(--deep) 45%,#4e3762);box-shadow:0 2px 6px rgb(0 0 0 / .3)}
+.nb-clasp .strap::after{content:"";position:absolute;inset:2.5px 4px 2.5px 4px;border:1.4px dashed rgb(255 255 255 / .55);border-radius:7px 2px 2px 7px}
+.nb-clasp .lockie{position:absolute;right:-10px;top:66%;transform:translateY(-38%);width:23px;height:26px;filter:drop-shadow(0 2px 3px rgb(0 0 0 / .35))}
+.nb-clasp .padlock{width:100%;height:100%;color:var(--soft)}
+.nb-clasp .padlock .shackle{stroke:var(--acc);stroke-width:2.6}
+.nb-clasp .padlock rect{fill:var(--soft);stroke:var(--deep);stroke-width:1.1}
 .pp-overlay{position:fixed;inset:0;z-index:400;background:rgb(20 16 24 / .55);display:grid;place-items:center;padding:16px;animation:ppIn .18s ease-out}
 .pp-overlay.out{opacity:0;transition:opacity .2s}
 @keyframes ppIn{from{opacity:0}}
@@ -699,4 +699,4 @@ body.msel-on .dock-wrap{z-index:27}
 .pp-key.pp-ok{background:var(--deep);color:var(--bg);border-color:transparent}
 .pp-key svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:2.6}
 .pp-cancel{margin-top:4px}
-.nb-clasp .padlock circle{fill:#6b5320}
+.nb-clasp .padlock circle{fill:var(--deep)}
