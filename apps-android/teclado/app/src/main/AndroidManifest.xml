@@ -5,6 +5,8 @@
 
     <application
         android:label="Teclado Todo en Uno"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher_round"
         android:allowBackup="true"
         android:supportsRtl="false"
         android:theme="@android:style/Theme.DeviceDefault.Light">
