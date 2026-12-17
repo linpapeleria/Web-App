@@ -103,7 +103,9 @@ async function loadImage(file) {
 
 /**
  * ui: { openSheet, closeSheet, el, toast }
- * opts: { aspect?: number (fija la proporción), shape?: string (fija la forma), outW?: number, title?: string }
+ * opts: { aspect?: number (fija la proporción), shape?: string (fija la forma), outW?: number, title?: string,
+ *         initial?: ajustes de una edición anterior (encuadre, filtro, borde), overlay?: canvas que se dibuja encima
+ *         de la vista previa (por ejemplo el nombre y los adornos de la portada) y no forma parte de la foto }
  */
 export async function editPhoto(file, ui, opts = {}) {
   const { openSheet, closeSheet, el } = ui;
@@ -115,6 +117,7 @@ export async function editPhoto(file, ui, opts = {}) {
     shape: opts.shape || "recta", filter: "original", amount: 1, border: null,
     ratio: locked ? null : "orig",
   };
+  if (opts.initial) for (const k of ["cx", "cy", "zoom", "shape", "filter", "amount", "border", "ratio"]) if (opts.initial[k] !== undefined) st[k] = opts.initial[k];
   const aspect = () => {
     if (locked) return opts.aspect;
     if (SQUARE_SHAPES.has(st.shape)) return 1;
@@ -135,6 +138,7 @@ export async function editPhoto(file, ui, opts = {}) {
       const a = aspect(), box = Math.min(320, (stage.clientWidth || 320) - 16), dpr = Math.min(2, window.devicePixelRatio || 1);
       let w = box, h = box / a; if (h > 300) { h = 300; w = h * a; }
       drawPhoto(view, st, Math.round(w * dpr), Math.round(h * dpr));
+      if (opts.overlay) view.getContext("2d").drawImage(opts.overlay, 0, 0, view.width, view.height);
       view.style.width = w + "px"; view.style.height = h + "px";
     }); };
 
@@ -204,7 +208,9 @@ export async function editPhoto(file, ui, opts = {}) {
       const jpg = locked && st.shape === "recta";
       const blob = await new Promise(r => c.toBlob(r, jpg ? "image/jpeg" : "image/png", 0.92));
       if (done) return;
-      finish(blob ? new File([blob], jpg ? "foto.jpg" : "foto.png", { type: jpg ? "image/jpeg" : "image/png" }) : null);
+      const out = blob ? new File([blob], jpg ? "foto.jpg" : "foto.png", { type: jpg ? "image/jpeg" : "image/png" }) : null;
+      if (out) { const { img: _i, ...keep } = st; out.peState = keep; } // para volver a editar desde la foto original
+      finish(out);
       closeSheet();
     };
     const okBtn = el("button", { class: "btn small pe-ok", onclick: ok }, "Listo");
@@ -222,7 +228,10 @@ export async function editPhoto(file, ui, opts = {}) {
         cancelBtn, okBtn),
     ].filter(Boolean);
     openSheet(opts.title || "Tu foto", body, () => { if (!working) finish(null); });
-    mark(shapes, st.shape); mark(ratios, st.ratio); mark(filters, "original"); mark(borders, "none");
+    mark(shapes, st.shape); mark(ratios, st.ratio); mark(filters, st.filter);
+    mark(borders, st.border ? (BORDERS.find(b => b[2] === st.border)?.[0] || "otro") : "none");
+    if (st.border && !BORDERS.some(b => b[2] === st.border)) otherDot.style.background = st.border;
+    zoom.value = st.zoom; amount.value = st.amount; amountRow.hidden = st.filter === "original";
     ratios.classList.toggle("dim", SQUARE_SHAPES.has(st.shape));
     requestAnimationFrame(paint);
   });
