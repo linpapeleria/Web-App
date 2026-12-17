@@ -135,10 +135,6 @@ public class TecladoService extends InputMethodService implements TecladoView.Oy
         LinearLayout barra = new LinearLayout(this);
         barra.setGravity(Gravity.CENTER_VERTICAL);
 
-        TextView emoji = botonBarra("😊");
-        emoji.setOnClickListener(v -> { tocar(v); mostrarEmojis(); });
-        barra.addView(emoji, new LinearLayout.LayoutParams((int) (42 * d), LinearLayout.LayoutParams.MATCH_PARENT));
-
         TextView pegar = botonBarra("📋");
         pegar.setOnClickListener(v -> { tocar(v); pegar(); });
         barra.addView(pegar, new LinearLayout.LayoutParams((int) (42 * d), LinearLayout.LayoutParams.MATCH_PARENT));
@@ -422,6 +418,7 @@ public class TecladoService extends InputMethodService implements TecladoView.Oy
             case Teclas.LETRAS: modo = LETRAS; aplicarModo(); actualizarMayus(); return;
             case Teclas.ENTER: enter(); return;
             case Teclas.CAMBIAR: switchToNextInputMethod(false); return;
+            case Teclas.EMOJI: mostrarEmojis(); return;
         }
         if (t.texto != null) {
             String s = t.texto;

@@ -187,7 +187,7 @@ class TecladoView extends View {
 
             String et = etiqueta(t);
             if (et.isEmpty()) continue;
-            boolean larga = et.length() > 2 && t.especial;
+            boolean larga = et.length() > 2 && t.especial && t.codigo != Teclas.EMOJI;
             int colTexto = (t.codigo == Teclas.ENTER || (t.codigo == Teclas.SHIFT && mayus == 2))
                     ? contraste(tema.acento) : tema.letra;
             Paint p = pTexto;
@@ -199,8 +199,14 @@ class TecladoView extends View {
             float y = k.centerY() - (p.descent() + p.ascent()) / 2;
             c.drawText(et, k.centerX(), y, p);
 
-            // puntito que avisa que hay más opciones al mantener apretada
-            if (t.variantes != null && t.variantes.length > 0 && !t.especial) {
+            // numerito o puntito que avisa que hay más opciones al mantener apretada
+            if (t.pista != null) {
+                pChico.setColor(tema.letra);
+                pChico.setAlpha(150);
+                pChico.setTypeface(Typeface.DEFAULT);
+                pChico.setTextSize(k.height() * 0.22f);
+                c.drawText(t.pista, k.right - k.width() * 0.17f, k.top + k.height() * 0.28f, pChico);
+            } else if (t.variantes != null && t.variantes.length > 0 && !t.especial) {
                 pChico.setColor(tema.letra);
                 pChico.setAlpha(90);
                 pChico.setTextSize(k.height() * 0.2f);
