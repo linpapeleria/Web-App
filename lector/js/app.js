@@ -909,7 +909,8 @@ function paperChips(get, set, { withNone = false, multi = null } = {}) {
   const sw = el("div", { class: "seg paper-mode", role: "group", "aria-label": "Tipo de hoja" },
     ...[["tipear", "Para tipear"], ["lapiz", "A lápiz"]].map(([k, t]) => el("button", { "data-k": k, text: t, onclick: () => {
       if (mode === k) return; mode = k; PAPER_MODE = k; store.setPref("paperMode", k);
-      if (multi) multi.convert(s => paperTwin(s, k)); else set(paperTwin(get(), k));
+      // con varias elegidas se pueden mezclar: cambiar de modo no toca las que ya marcaste
+      if (!multi) set(paperTwin(get(), k));
       paint();
     } })));
   let showNone = false;
