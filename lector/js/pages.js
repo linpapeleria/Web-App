@@ -122,17 +122,30 @@ function check(doc, page, x, y, s) {
 /* Lugar para una foto (plantillas de álbum): un marco punteado con una camarita, que se ve impreso,
    y encima un botón invisible llamado "foto_<forma>" que la app convierte en lugar para fotos:
    se toca, se elige la foto y se abre el editor (recorte, filtro y borde) con esa forma. */
-function photoSlot(doc, page, x, y, w, h, shape = "recta") {
-  const dash = { borderColor: PLUM_C, borderWidth: 1, borderDashArray: [4, 3], borderOpacity: 0.55, color: SOFT, opacity: 0.6 };
-  if (shape === "circulo") page.drawEllipse({ x: x + w / 2, y: y + h / 2, xScale: w / 2, yScale: h / 2, ...dash });
+/* dibuja la forma de un lugar para foto (o su sombra) */
+function slotShape(page, shape, x, y, w, h, o) {
+  if (shape === "circulo") page.drawEllipse({ x: x + w / 2, y: y + h / 2, xScale: w / 2, yScale: h / 2, ...o });
   else if (shape === "corazon") {
     const sx = w / 100, sy = h / 92, P = (X, Y) => `${(X * sx).toFixed(2)} ${(Y * sy).toFixed(2)}`;
-    page.drawSvgPath(`M${P(50, 92)} C${P(20, 70)} ${P(0, 52)} ${P(0, 28)} C${P(0, 12)} ${P(12, 0)} ${P(27, 0)} C${P(38, 0)} ${P(46, 6)} ${P(50, 14)} C${P(54, 6)} ${P(62, 0)} ${P(73, 0)} C${P(88, 0)} ${P(100, 12)} ${P(100, 28)} C${P(100, 52)} ${P(80, 70)} ${P(50, 92)} Z`, { x, y: y + h, ...dash });
+    page.drawSvgPath(`M${P(50, 92)} C${P(20, 70)} ${P(0, 52)} ${P(0, 28)} C${P(0, 12)} ${P(12, 0)} ${P(27, 0)} C${P(38, 0)} ${P(46, 6)} ${P(50, 14)} C${P(54, 6)} ${P(62, 0)} ${P(73, 0)} C${P(88, 0)} ${P(100, 12)} ${P(100, 28)} C${P(100, 52)} ${P(80, 70)} ${P(50, 92)} Z`, { x, y: y + h, ...o });
   }
   else if (shape === "redondeada") {
     const r = Math.min(w, h) * 0.1;
-    page.drawSvgPath(`M ${r} 0 H ${w - r} Q ${w} 0 ${w} ${r} V ${h - r} Q ${w} ${h} ${w - r} ${h} H ${r} Q 0 ${h} 0 ${h - r} V ${r} Q 0 0 ${r} 0 Z`, { x, y: y + h, ...dash });
-  } else page.drawRectangle({ x, y, width: w, height: h, ...dash });
+    page.drawSvgPath(`M ${r} 0 H ${w - r} Q ${w} 0 ${w} ${r} V ${h - r} Q ${w} ${h} ${w - r} ${h} H ${r} Q 0 ${h} 0 ${h - r} V ${r} Q 0 0 ${r} 0 Z`, { x, y: y + h, ...o });
+  } else page.drawRectangle({ x, y, width: w, height: h, ...o });
+}
+/* sombra suave abajo a la derecha, como algo pegado sobre el papel */
+function softShadow(page, shape, x, y, w, h) {
+  const k = Math.max(2.5, Math.min(w, h) * 0.018);
+  for (let i = 4; i >= 1; i--) {
+    const d = k * i / 2.2, g = k * (i - 1) * 0.25;
+    slotShape(page, shape, x + d - g, y - d - g, w + 2 * g, h + 2 * g, { color: rgb(0.27, 0.2, 0.3), opacity: 0.045 });
+  }
+}
+function photoSlot(doc, page, x, y, w, h, shape = "recta", shadow = true) {
+  if (shadow) softShadow(page, shape, x, y, w, h);
+  slotShape(page, shape, x, y, w, h, { color: rgb(1, 1, 1) });
+  slotShape(page, shape, x, y, w, h, { borderColor: PLUM_C, borderWidth: 1, borderDashArray: [4, 3], borderOpacity: 0.55, color: SOFT, opacity: 0.6 });
   // camarita en el centro
   const c = Math.min(w, h) * 0.16, cx = x + w / 2, cy = y + h / 2;
   page.drawRectangle({ x: cx - c / 2, y: cy - c * 0.36, width: c, height: c * 0.72, borderColor: PLUM_C, borderWidth: 1.1, borderOpacity: 0.5 });
@@ -604,10 +617,10 @@ const TEMPLATES = {
     const x0 = (w - (cols * fw + gap)) / 2, y0 = h - (h - (rows * fh + gap)) / 2, pad = fw * 0.07;
     for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
       const x = x0 + c * (fw + gap), yTop = y0 - r * (fh + gap);
-      page.drawRectangle({ x: x + 2, y: yTop - fh - 2, width: fw, height: fh, color: rgb(0.9, 0.88, 0.91) });
-      page.drawRectangle({ x, y: yTop - fh, width: fw, height: fh, color: rgb(1, 1, 1), borderColor: LINE, borderWidth: 0.8 });
+      softShadow(page, "recta", x, yTop - fh, fw, fh);
+      page.drawRectangle({ x, y: yTop - fh, width: fw, height: fh, color: rgb(1, 1, 1), borderColor: LINE, borderWidth: 0.6 });
       const ps = fw - 2 * pad;
-      photoSlot(doc, page, x + pad, yTop - pad - ps, ps, ps);
+      photoSlot(doc, page, x + pad, yTop - pad - ps, ps, ps, "recta", false);
       const ly = yTop - fh + (fh - ps - pad) / 2 - 4;
       page.drawLine({ start: { x: x + pad, y: ly }, end: { x: x + fw - pad, y: ly }, thickness: 0.5, color: LINE });
       lineField(doc, page, x + pad + 2, ly, ps - 4, 12, "epigrafe");
