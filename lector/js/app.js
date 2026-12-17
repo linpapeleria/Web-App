@@ -753,19 +753,47 @@ function decoList(c) {
 }
 
 async function newNotebookSheet() {
-  let style = PAPER_MODE === "tipear" ? "tipeable" : "rayada";
+  // como en Agregar hojas: se tocan varias y van en ese orden, cada una con su cantidad
+  let picks = [{ s: PAPER_MODE === "tipear" ? "tipeable" : "rayada", n: 60 }];
+  const styleOf = () => picks[0]?.s || "rayada";
   const name = el("input", { type: "text", maxlength: "60", placeholder: "Por ejemplo: Diario de ideas", autocomplete: "off" });
-  const count = el("input", { type: "number", value: "60", min: "1", max: "500", inputmode: "numeric" });
-  const countLabel = el("label", { class: "field" }, "¿Cuántas hojas?", count);
-  const title = () => name.value.trim() || "Cuaderno " + PAPER_NAME[style];
+  const count = el("input", { type: "number", value: "60", min: "1", max: "500", inputmode: "numeric", hidden: true }); // lo usa la parte de los PDF
+  const pickList = el("div", { class: "pick-list" });
+  const countLabel = el("div", { class: "field" }, "¿Cuántas de cada una?", pickList);
+  const title = () => name.value.trim() || "Cuaderno " + (PAPER_NAME[styleOf()] || "");
+  const pickName = s => s === "ninguna" ? "Con mis PDF" : s.startsWith("mine:") ? (MY_TPL.find(t => "mine:" + t.id === s)?.name || "Mi plantilla") : PAPER_LABEL[s] || s;
+  const drawPicks = () => pickList.replaceChildren(...picks.map((p, i) => {
+    const inp = el("input", { type: "number", value: String(p.n), min: "1", max: "500", inputmode: "numeric", "aria-label": "Cuántas hojas" });
+    inp.oninput = () => { p.n = Math.max(1, Math.min(500, parseInt(inp.value) || 1)); };
+    return el("div", { class: "pick-row" }, el("b", { class: "paper-order", text: String(i + 1) }), el("span", { text: pickName(p.s) }), inp, el("small", { text: "hojas" }),
+      el("button", { class: "icon-btn", "aria-label": "Quitar", onclick: () => { picks.splice(i, 1); papers.repaint(); paintMine(); drawPicks(); picker.paint(); } }, icon("i-close")));
+  }));
+  const togglePick = s => {
+    const i = picks.findIndex(p => p.s === s);
+    if (i >= 0) picks.splice(i, 1);
+    else if (s === "ninguna") picks = [{ s, n: picks.reduce((a, p) => a + p.n, 0) || 60 }]; // "con mis PDF" va sola
+    else { picks = picks.filter(p => p.s !== "ninguna"); picks.push({ s, n: picks.length ? 10 : 60 }); }
+    drawPicks(); paintMine(); picker.paint(); syncPdfOpts();
+  };
+  const mine = el("div", { class: "papers" });
+  const paintMine = () => mine.replaceChildren(...MY_TPL.map(t => {
+    const s = "mine:" + t.id, pos = picks.findIndex(p => p.s === s);
+    return el("button", { class: "paper", "aria-pressed": String(pos >= 0), style: `background-image:url(${t.thumb})`, onclick: () => { togglePick(s); papers.repaint(); } },
+      el("span", { text: t.name }), pos >= 0 ? el("b", { class: "paper-order", text: String(pos + 1) }) : null);
+  }));
   let body, step1, step2, step = 1;
   // en dos pasos, como en Kilonotes: primero el nombre y la portada, después las hojas
   const reopen = () => step === 1 ? openSheet("Cuaderno nuevo", step1) : openSheet("Las hojas", step2);
   const picker = await coverPicker({ title, reopen });
   let t; name.oninput = () => { clearTimeout(t); t = setTimeout(picker.paint, 150); };
-  const papers = paperChips(() => style, s => { style = s; picker.paint(); syncPdfOpts(); }, { withNone: true });
+  const papers = paperChips(styleOf, () => {}, { withNone: true, multi: {
+    list: () => picks.map(p => p.s),
+    toggle: s => togglePick(s),
+    convert: f => { picks = picks.map(p => ({ ...p, s: p.s === "ninguna" || p.s.startsWith("mine:") ? p.s : f(p.s) })).filter((p, i, a) => a.findIndex(q => q.s === p.s) === i); drawPicks(); picker.paint(); },
+  } });
+  drawPicks(); paintMine();
   // hojas de otros PDF que se suman al cuaderno nuevo
-  const pdf = pdfSources({ papers, count, countLabel, getStyle: () => style, fewer: true,
+  const pdf = pdfSources({ papers, count, countLabel, getStyle: styleOf, fewer: true,
     hintCycle: "Las hojas se arman con tus PDF, uno detrás del otro y volviendo a empezar, hasta llegar a la cantidad.",
     hintAppend: "Primero van las hojas en blanco que elegiste y al final las de tus PDF." });
   const { pdfs, onlyPdf, fillHint } = pdf; function syncPdfOpts() { pdf.sync(); }
@@ -798,19 +826,25 @@ async function newNotebookSheet() {
     el("div", { class: "row end" }, el("button", { class: "btn small", onclick: () => { step = 2; reopen(); } }, "Siguiente")),
   ];
   body = step2 = [
-    el("div", { class: "field" }, "Hojas", papers),
-    pdf.node,
+    el("div", { class: "field" }, "Hojas (toca varias para que vayan en ese orden)", papers),
+    MY_TPL.length ? el("div", { class: "field" }, "Mis plantillas", mine) : null,
     countLabel,
+    pdf.node,
+    count,
     sizeRow,
     fillHint,
     viewRow,
     shelfRow,
     el("div", { class: "row end" }, el("button", { class: "btn ghost small", onclick: () => { step = 1; reopen(); } }, "Atrás"), el("button", { class: "btn small", onclick: oneTap(async () => {
       const label = title();
-      const raw = parseInt(count.value);
-      const want = Math.max(1, Math.min(500, Number.isFinite(raw) ? raw : 60));
-      const usePdfsOnly = pdfs.length && onlyPdf.checked, cycle = pdfs.length && !usePdfsOnly && style === "ninguna";
-      const n = usePdfsOnly || cycle ? 0 : Math.max(pdfs.length ? 0 : 1, Math.min(500, Number.isFinite(raw) ? raw : 60));
+      const usePdfsOnly = pdfs.length && onlyPdf.checked, cycle = pdfs.length && !usePdfsOnly && styleOf() === "ninguna";
+      if (!usePdfsOnly && !picks.length && !pdfs.length) { toast("Elige al menos un tipo de hoja"); return; }
+      const want = cycle ? picks[0].n : 0;
+      const blank = usePdfsOnly || cycle ? [] : picks.filter(p => p.s !== "ninguna");
+      if (!usePdfsOnly && !cycle && !blank.length && !pdfs.length) { toast("Elige al menos un tipo de hoja"); return; }
+      const first = blank[0] && !blank[0].s.startsWith("mine:") ? blank[0] : null;
+      const n = first ? first.n : 0;
+      const style = styleOf();
       const { cover, own } = picker.state();
       closeSheet();
       busy(true, "Creando tu cuaderno…");
@@ -818,8 +852,15 @@ async function newNotebookSheet() {
         let jpg = null;
         const size = PAPER_SIZES.find(x => x[0] === paperSize)[2];
         if (cover.kind !== "none") jpg = await coverJpg(cover, own, label, size);
-        let { bytes } = await pageOp("newNotebook", style === "ninguna" ? "lisa" : style, n, jpg, label, size);
+        let { bytes } = await pageOp("newNotebook", first ? first.s : "lisa", n, jpg, label, size);
         let total = n + (jpg ? 1 : 0);
+        for (const p of blank.slice(first ? 1 : 0)) { // las demás hojas, en el orden en que se tocaron
+          $("#busyText").textContent = `Sumando hojas ${pickName(p.s)}…`;
+          if (p.s.startsWith("mine:")) {
+            const tpl = new Uint8Array(await (await store.getFile("tpl:" + p.s.slice(5))).arrayBuffer());
+            for (let j = 0; j < p.n; j++) { const res = await pageOp("insertPdf", bytes, tpl.slice(), total - 1); bytes = res.bytes; total += res.count || 0; }
+          } else { const res = await pageOp("insertBlank", bytes, total - 1, p.s, p.n, null); bytes = res.bytes; total += res.count || 0; }
+        }
         if (cycle) {
           $("#busyText").textContent = `Armando ${want} hojas con tus PDF…`;
           const list = await Promise.all(pdfs.map(async f => new Uint8Array(await f.arrayBuffer())));
@@ -831,7 +872,7 @@ async function newNotebookSheet() {
           bytes = res.bytes; total += res.count || 0;
         }
         const meta = await createDoc(label, bytes);
-        Object.assign(meta, { coverMade: !!jpg, coverDesign: jpg ? coverMeta(cover) : null, paper: style, openView: openView || undefined });
+        Object.assign(meta, { coverMade: !!jpg, coverDesign: jpg ? coverMeta(cover) : null, paper: style.startsWith("mine:") ? "lisa" : style, openView: openView || undefined });
         if (shelfId && (await getShelves()).some(sh => sh.id === shelfId)) meta.shelf = shelfId;
         if (jpg) await saveCoverImage(meta.id, cover, own);
         await store.putDoc(meta);
@@ -871,7 +912,7 @@ function pdfSources({ papers, count, countLabel, getStyle, hintCycle, hintAppend
     sync();
   };
   pdfInput.onchange = () => { for (const f of pdfInput.files) pdfs.push(f); pdfInput.value = ""; render(); };
-  const node = el("div", { class: "field" }, "Hojas de otro PDF (si quieres)", pdfList, pdfBtn, pdfInput, onlyRow);
+  const node = el("div", { class: "field" }, "Hojas de otro PDF", pdfList, pdfBtn, pdfInput, onlyRow);
   return { node, pdfs, onlyPdf, fillHint, sync, bytesList: () => Promise.all(pdfs.map(async f => new Uint8Array(await f.arrayBuffer()))) };
 }
 const paperClass = s => "paper " + s.replace(/-lapiz$/, "") + (s.endsWith("-lapiz") ? " lapiz" : "");
@@ -4536,7 +4577,7 @@ function addPagesSheet(where = "after") {
       addPagesInOrder(picks, at, bg, where === "replace" ? n - 1 : null);
     } }, "Agregar")),
     group("También puedes agregar",
-      other("i-file", "Páginas de otro PDF", "Por ejemplo hojas extra de tu agenda", () => $("#insertPdfInput").click()),
+      other("i-file", "Páginas de otro PDF", null, () => $("#insertPdfInput").click()),
       other("i-image", "Una imagen como hoja", "Una foto, un dibujo o una lámina", () => $("#imagePageInput").click()),
       menuItem("i-book", `Copia en blanco de la página ${n}`, () => copyTimes(n, "duplicateBlank"), { sub: "Para seguir escribiendo en la misma plantilla" })),
   ]);
