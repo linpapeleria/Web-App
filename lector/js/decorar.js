@@ -22,7 +22,7 @@ const toFile = (canvas, name) => new Promise(r => canvas.toBlob(b => r(b ? new F
 /* ---------- formas ---------- */
 export function drawShape(canvas, { shape, color, stroke = 8, fill = false }) {
   const line = shape === "linea" || shape === "flecha";
-  const W = line ? 900 : 600, H = line ? 120 : (shape === "burbuja" ? 480 : 600);
+  const W = line ? 900 : 600, H = line ? 120 : (shape === "burbuja" ? 480 : shape === "corazon" ? 560 : 600);
   canvas.width = W; canvas.height = H;
   const g = canvas.getContext("2d");
   g.clearRect(0, 0, W, H);
@@ -48,9 +48,18 @@ export function drawShape(canvas, { shape, color, stroke = 8, fill = false }) {
     }
     g.closePath();
   } else if (shape === "corazon") {
-    const x = W / 2, t = p + 60, b = H - p;
-    g.moveTo(x, b); g.bezierCurveTo(x - 330, t + 200, x - 180, t - 110, x, t + 70);
-    g.bezierCurveTo(x + 180, t - 110, x + 330, t + 200, x, b); g.closePath();
+    // corazón clásico (curva de corazón), con las proporciones de siempre: ni estirado ni aplastado
+    const pts = [];
+    for (let i = 0; i <= 240; i++) {
+      const a = (i / 240) * Math.PI * 2;
+      pts.push([16 * Math.sin(a) ** 3, -(13 * Math.cos(a) - 5 * Math.cos(2 * a) - 2 * Math.cos(3 * a) - Math.cos(4 * a))]);
+    }
+    const xs = pts.map(q => q[0]), ys = pts.map(q => q[1]);
+    const minX = Math.min(...xs), maxX = Math.max(...xs), minY = Math.min(...ys), maxY = Math.max(...ys);
+    const k = Math.min((W - 2 * p) / (maxX - minX), (H - 2 * p) / (maxY - minY));
+    const ox = W / 2 - (minX + maxX) / 2 * k, oy = H / 2 - (minY + maxY) / 2 * k;
+    pts.forEach(([qx, qy], i) => i ? g.lineTo(ox + qx * k, oy + qy * k) : g.moveTo(ox + qx * k, oy + qy * k));
+    g.closePath();
   } else if (shape === "burbuja") {
     rr(g, p, p, W - 2 * p, H - 2 * p - 90, 60);
     g.stroke(); if (fill) g.fill();
