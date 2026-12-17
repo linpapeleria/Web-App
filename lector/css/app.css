@@ -624,3 +624,6 @@ body.msel-on .dock-wrap{z-index:27}
 .dock-wrap.opts #toolOpts .swatches .sw.sw-now{display:block;width:34px;height:34px;box-shadow:0 0 0 2px var(--deep)}
 .pal-row h3{font-size:.8rem;color:var(--muted);margin:10px 0 6px;font-weight:600}
 .swatches.pal{justify-content:flex-start}
+.dock-wrap.opts #toolOpts .size-presets{flex:none;flex-wrap:nowrap;gap:4px}
+.dock-wrap.opts #toolOpts .size-presets .chip{padding:6px 10px;font-size:.78rem}
+.dock-wrap.opts #toolOpts .size-presets{order:3}.dock-wrap.opts #toolOpts .size-row{order:4}.dock-wrap.opts #toolOpts .fancy-text-btn{order:5}.dock-wrap.opts #toolOpts .opts-back{order:0}.dock-wrap.opts #toolOpts .opts-name{order:1}.dock-wrap.opts #toolOpts .swatches{order:2}

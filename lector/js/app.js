@@ -2655,7 +2655,7 @@ function colorPanel(t) {
 }
 function showToolOpts(force = false) {
   const t = R.tool, box = $("#toolOpts"), p = R.toolPrefs[t];
-  $("#typeOpts").hidden = t !== "type";
+  $("#typeOpts").hidden = t !== "type"; $("#sizePresets").hidden = true;
   if (t === "type") {
     // Tipear: la letra y las casillas (solo al tocar Tipear otra vez)
     if (!force) { box.hidden = true; return; }
@@ -2676,7 +2676,7 @@ function showToolOpts(force = false) {
   $("#optsName").textContent = { pen: "Lápiz", marker: "Resaltar", text: "Nota", eraser: "Borrar" }[t] || "";
   $("#optHint").textContent = "";
   if (hints[t] && !R.hintsSeen?.[t]) { R.hintsSeen = { ...(R.hintsSeen || {}), [t]: 1 }; store.setPref("hintsSeen", R.hintsSeen); toast(hints[t], 3200); }
-  $("#fancyTextBtn").hidden = t !== "text";
+  $("#fancyTextBtn").hidden = t !== "text"; $("#sizePresets").hidden = true;
   $("#whiteoutBtn").hidden = t !== "eraser";
   const sw = $("#swatches"); sw.replaceChildren(); sw.hidden = !p;
   $("#sizeRange").parentElement.hidden = !p;
@@ -2697,6 +2697,9 @@ function showToolOpts(force = false) {
   } }));
   sw.append(el("button", { class: "sw sw-drop", "aria-label": "Cuentagotas: tomar un color de la hoja", title: "Cuentagotas",
     onclick: () => { box.hidden = true; R.picking = t; container.classList.add("picking"); toast("Toca la hoja donde está el color que quieres", 3000); } }, icon("i-drop")));
+  const sp = $("#sizePresets"); sp.hidden = t !== "text";
+  if (t === "text") sp.replaceChildren(...[["Título", 30], ["Subtítulo", 20], ["Texto", 13]].map(([l, v]) => el("button", { class: "chip", text: l, "aria-pressed": String(+p.size === v),
+    onclick: () => { p.size = v; applyToolParams(); store.setPref("tools", R.toolPrefs); showToolOpts(); } })));
   const r = $("#sizeRange");
   const ranges = { pen: [1, 12], marker: [6, 30], text: [8, 40] };
   [r.min, r.max] = ranges[t]; r.value = p.size;
@@ -3144,7 +3147,7 @@ async function fillSlot(pageIndex, slot, g, btn) {
 $("#selectBtn").onclick = () => { if (!R.viewer) return; MS.on ? stopMultiSelect() : startMultiSelect(); };
 $("#insertBtn").onclick = () => { if (R.viewer) { if (MS.on) stopMultiSelect(); addMenu(); } };
 const DECO_CTX = { openSheet, closeSheet, el, toast, colorWheel, store, icon: n => icon(n),
-  addImage: f => f && addStamp(f, "Muévelo o agrándalo. Toca Tipear para terminar. Después: mantenlo apretado para moverlo.") };
+  addImage: (f, o) => f && addStamp(f, "Muévelo o agrándalo. Toca Tipear para terminar. Después: mantenlo apretado para moverlo.", o?.width) };
 function addMenu() {
   openSheet("Insertar", [
     menuItem("i-addpage", "Agregar hojas", () => addPagesSheet(), { sub: "Lisas, rayadas, plantillas, de otro PDF o una imagen" }),
@@ -3155,7 +3158,7 @@ function addMenu() {
     menuItem("i-sticker", "Cinta", () => tapeSheet(DECO_CTX), { sub: "Washi tape con rayas, lunares, cuadrillé o tu diseño" }),
   ]);
 }
-async function addStamp(file, msg) {
+async function addStamp(file, msg, width = 0.5) {
   if (!R.viewer) return;
   await setTool("image");
   const layer = R.ui?.currentLayer || R.ui?.getLayer?.(R.viewer.currentPageNumber - 1);
@@ -3163,8 +3166,8 @@ async function addStamp(file, msg) {
   const before = new Set([...R.ui.getEditors(layer.pageIndex)].map(e => e.id));
   layer.addNewEditor({ bitmapFile: file });
   const ed = await waitNewEditor(layer.pageIndex, before);
-  if (ed && !ed.parentRotation && ed.width > 0.5) { // que entre a la mitad del ancho, centrada
-    const k = 0.5 / ed.width, w = ed.width * k, h = ed.height * k;
+  if (ed && !ed.parentRotation && (ed.width > width || width !== 0.5)) { // que entre a la mitad del ancho (o el ancho pedido), centrada
+    const k = width / ed.width, w = ed.width * k, h = ed.height * k;
     placeEditor(ed, ed.x + (ed.width - w) / 2, ed.y + (ed.height - h) / 2, w, h);
   }
   markDirty();

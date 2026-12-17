@@ -86,7 +86,7 @@ function rr(g, x, y, w, h, r) {
 }
 
 /* ---------- texto con tipografía ---------- */
-export async function drawText(canvas, { text, font, color, align = "center" }) {
+export async function drawText(canvas, { text, font, color, align = "center", bold = false, under = false, strike = false }) {
   const f = FONTS.find(x => x.name === font) || FONTS[0];
   const size = 120, css = f.css.replace("{s}", size);
   await document.fonts.load(css).catch(() => {});
@@ -97,10 +97,17 @@ export async function drawText(canvas, { text, font, color, align = "center" }) 
   const lh = size * 1.25, pad = 30;
   const W = Math.ceil(Math.max(...widths) + pad * 2), H = Math.ceil(lines.length * lh + pad * 2);
   canvas.width = Math.min(W, 4000); canvas.height = Math.min(H, 4000);
-  g.font = css; g.fillStyle = color; g.textBaseline = "middle";
+  g.font = css; g.fillStyle = color; g.strokeStyle = color; g.textBaseline = "middle";
   g.textAlign = align;
   const x = align === "left" ? pad : align === "right" ? canvas.width - pad : canvas.width / 2;
-  lines.forEach((l, i) => g.fillText(l, x, pad + lh * i + lh / 2));
+  lines.forEach((l, i) => {
+    const y = pad + lh * i + lh / 2;
+    g.fillText(l, x, y);
+    if (bold) { g.lineWidth = size * 0.05; g.lineJoin = "round"; g.strokeText(l, x, y); }
+    const w = widths[i], x0 = align === "left" ? pad : align === "right" ? canvas.width - pad - w : (canvas.width - w) / 2, t = size * 0.06;
+    if (under && l.trim()) g.fillRect(x0, y + size * 0.42, w, t);
+    if (strike && l.trim()) g.fillRect(x0, y - t / 2, w, t);
+  });
   return canvas;
 }
 
@@ -225,9 +232,10 @@ export function tapeSheet(ctx) {
   ]);
 }
 
+const TEXT_SIZES = [["titulo", "Título", 30], ["sub", "Subtítulo", 20], ["texto", "Texto", 13]];
 export function textSheet(ctx, opts = {}) {
   const { el } = ctx;
-  const st = { text: "", font: "Caveat", color: opts.color || DECO_COLORS[0], align: "center" };
+  const st = { text: "", font: "Caveat", color: opts.color || DECO_COLORS[0], align: "center", size: "sub", bold: false, under: false, strike: false };
   const cv = el("canvas", { class: "deco-preview" });
   let t = 0;
   const paint = () => { clearTimeout(t); t = setTimeout(() => drawText(cv, st), 80); };
@@ -237,9 +245,15 @@ export function textSheet(ctx, opts = {}) {
     style: `font:${f.css.replace("{s}", "15")}`, onclick: () => { st.font = f.name; mark(); paint(); } })));
   const aligns = el("div", { class: "chips" }, ...[["left", "Izquierda"], ["center", "Centro"], ["right", "Derecha"]].map(([k, l]) =>
     el("button", { class: "chip", "data-a": k, text: l, onclick: () => { st.align = k; mark(); paint(); } })));
+  const sizes = el("div", { class: "chips" }, ...TEXT_SIZES.map(([k, l]) =>
+    el("button", { class: "chip", "data-s": k, text: l, onclick: () => { st.size = k; mark(); } })));
+  const styles = el("div", { class: "chips" }, ...[["bold", "Negrita", "font-weight:800"], ["under", "Subrayado", "text-decoration:underline"], ["strike", "Tachado", "text-decoration:line-through"]].map(([k, l, css]) =>
+    el("button", { class: "chip", "data-t": k, text: l, style: css, onclick: () => { st[k] = !st[k]; mark(); paint(); } })));
   const mark = () => {
     for (const b of fonts.children) b.setAttribute("aria-pressed", String(b.dataset.k === st.font));
     for (const b of aligns.children) b.setAttribute("aria-pressed", String(b.dataset.a === st.align));
+    for (const b of sizes.children) b.setAttribute("aria-pressed", String(b.dataset.s === st.size));
+    for (const b of styles.children) b.setAttribute("aria-pressed", String(!!st[b.dataset.t]));
   };
   mark(); paint();
   ctx.openSheet("Letras lindas", [
@@ -247,11 +261,17 @@ export function textSheet(ctx, opts = {}) {
     el("label", { class: "field" }, "Texto", ta),
     el("div", { class: "field" }, "Tipografía", fonts),
     el("div", { class: "field" }, "Color", colorRow(ctx, () => st.color, c => { st.color = c; paint(); })),
+    el("div", { class: "field" }, "Tamaño", sizes),
+    el("div", { class: "field" }, "Estilo", styles),
     el("div", { class: "field" }, "Alineación", aligns),
-    el("p", { class: "muted small-hint", text: "Se agrega como imagen: la mueves y la agrandas como las fotos. Las notas comunes siguen con la letra de siempre." }),
+    el("p", { class: "muted small-hint", text: "Se agrega como imagen: la mueves y la agrandas como las fotos." }),
     el("div", { class: "row end" }, el("button", { class: "btn small", onclick: async () => {
       if (!st.text.trim()) { ctx.toast("Escribe el texto primero"); return; }
-      ctx.closeSheet(); ctx.addImage(await toFile(await drawText(document.createElement("canvas"), st), "texto.png"));
+      ctx.closeSheet();
+      const c = await drawText(document.createElement("canvas"), st);
+      // ancho en la hoja según el tamaño: la letra dibujada mide 120 px y la hoja A4 595 pt
+      const pt = TEXT_SIZES.find(s => s[0] === st.size)[2];
+      ctx.addImage(await toFile(c, "texto.png"), { width: Math.min(0.95, c.width * pt / 120 / 595) });
     } }, "Agregar a la hoja")),
   ]);
 }
