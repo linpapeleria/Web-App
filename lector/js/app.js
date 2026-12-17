@@ -2423,26 +2423,45 @@ function renderMarks() {
   const box = $("#tab-marks"); if (!R.meta) return;
   const marks = (R.meta.bookmarks || []).slice().sort((a, b) => a.page - b.page);
   box.replaceChildren(...(marks.length ? marks.map(m => el("div", { class: "mark" },
-    el("button", { class: "ol-item", onclick: () => goTo(m.page) }, m.label || `Página ${m.page}`, " ", el("small", { text: `p. ${m.page}` })),
-    el("button", { class: "icon-btn", "aria-label": "Quitar marcador", onclick: () => toggleBookmark(m.page) }, icon("i-close"))))
-    : [el("p", { class: "side-empty", text: "Toca la estrella de arriba para guardar la página donde estás." })]));
+    el("button", { class: "ol-item", onclick: () => goTo(m.page) }, el("i", { class: "tag-dot", style: `background:${m.color || "var(--acc)"}` }), " ", m.label || `Página ${m.page}`, " ", el("small", { text: `p. ${m.page}` })),
+    el("button", { class: "icon-btn", "aria-label": "Quitar pestaña", onclick: async () => { R.meta.bookmarks = R.meta.bookmarks.filter(x => x !== m); await store.putDoc(R.meta); updateBookmarkBtn(); renderMarks(); } }, icon("i-close"))))
+    : [el("p", { class: "side-empty", text: "Toca la estrella de arriba para ponerle una pestaña a la página donde estás." })]));
 }
 function updateBookmarkBtn() {
   const n = R.viewer?.currentPageNumber;
   const on = !!R.meta?.bookmarks?.some(m => m.page === n);
   $("#bookmarkBtn").classList.toggle("on", on);
-  $("#bookmarkBtn").setAttribute("aria-label", on ? "Quitar marcador" : "Marcar esta página");
+  $("#bookmarkBtn").setAttribute("aria-label", on ? "Editar la pestaña de esta página" : "Poner una pestaña en esta página");
+  renderTabStrip();
+}
+/* pestañas de colores al costado: son los marcadores, con color */
+function renderTabStrip() {
+  const box = $("#tabStrip"); if (!box) return;
+  const marks = (R.meta?.bookmarks || []).slice().sort((a, b) => a.page - b.page), n = R.viewer?.currentPageNumber;
+  box.hidden = !marks.length || R.meta?.hideTabs;
+  box.replaceChildren(...marks.map((m, i) => el("button", { class: "side-tab" + (m.page === n ? " on" : ""),
+    style: `background:${m.color || TAG_COLORS[i % TAG_COLORS.length]}`, "aria-label": `Ir a ${m.label || "la página " + m.page}`, title: m.label || `Página ${m.page}`,
+    onclick: () => goTo(m.page) }, el("span", { text: m.label || String(m.page) }))));
 }
 async function toggleBookmark(page) {
   const m = R.meta; m.bookmarks ||= [];
-  const i = m.bookmarks.findIndex(b => b.page === page);
-  if (i >= 0) { m.bookmarks.splice(i, 1); toast("Marcador quitado"); }
-  else {
-    const label = await ask("Nuevo marcador", { label: "Nombre (opcional)", value: `Página ${page}`, ok: "Guardar" });
-    if (label === null) return;
-    m.bookmarks.push({ page, label: label.trim() || `Página ${page}` }); toast("Página marcada ★");
-  }
-  await store.putDoc(m); updateBookmarkBtn(); renderMarks();
+  const cur = m.bookmarks.find(b => b.page === page);
+  let color = cur?.color || TAG_COLORS[m.bookmarks.length % TAG_COLORS.length];
+  const name = el("input", { type: "text", value: cur?.label || `Página ${page}`, maxlength: "30", "aria-label": "Nombre de la pestaña" });
+  const dots = el("div", { class: "tag-colors" }, ...TAG_COLORS.map(c => el("button", { class: "tag-color" + (c === color ? " on" : ""), style: `background:${c}`, "aria-label": "Color " + c, onclick: e => {
+    color = c; dots.querySelectorAll(".tag-color").forEach(b => b.classList.toggle("on", b === e.currentTarget)); } })));
+  const done = async msg => { await store.putDoc(m); updateBookmarkBtn(); renderMarks(); closeSheet(); toast(msg); };
+  const save = () => {
+    const label = name.value.trim() || `Página ${page}`;
+    if (cur) Object.assign(cur, { label, color }); else m.bookmarks.push({ page, label, color });
+    done(cur ? "Pestaña cambiada" : "Pestaña puesta");
+  };
+  name.addEventListener("keydown", e => { if (e.key === "Enter") save(); });
+  openSheet(cur ? "Pestaña de esta página" : "Nueva pestaña", [
+    el("div", { class: "tag-new" }, name, dots, el("button", { class: "btn", onclick: save }, "Guardar"),
+      cur ? el("button", { class: "btn ghost", onclick: () => { m.bookmarks.splice(m.bookmarks.indexOf(cur), 1); done("Pestaña quitada"); } }, "Quitar pestaña") : null),
+  ]);
+  setTimeout(() => name.select(), 50);
 }
 $("#bookmarkBtn").onclick = () => R.viewer && toggleBookmark(R.viewer.currentPageNumber);
 

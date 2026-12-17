@@ -113,7 +113,7 @@
     <button class="icon-btn" id="modeBtn" aria-label="Pasar a modo lectura" title="Modo lectura"><svg><use href="#i-read"/></svg></button>
     <button class="icon-btn" id="selectBtn" aria-label="Seleccionar o rodear varias cosas" title="Seleccionar" aria-pressed="false"><svg><use href="#i-select"/></svg></button>
     <button class="icon-btn" id="insertBtn" aria-label="Insertar imagen, sticker, texto o forma" title="Insertar"><svg><use href="#i-insert"/></svg></button>
-    <button class="icon-btn" id="bookmarkBtn" aria-label="Marcar esta página"><svg><use href="#i-star"/></svg></button>
+    <button class="icon-btn" id="bookmarkBtn" aria-label="Poner una pestaña en esta página"><svg><use href="#i-star"/></svg></button>
     <button class="icon-btn" id="searchBtn" aria-label="Buscar"><svg><use href="#i-search"/></svg></button>
     <button class="icon-btn" id="undoBtn" aria-label="Deshacer" disabled><svg><use href="#i-undo"/></svg></button>
     <button class="icon-btn" id="redoBtn" aria-label="Rehacer" disabled><svg><use href="#i-redo"/></svg></button>
@@ -136,13 +136,14 @@
       <div class="tabs" role="tablist">
         <button role="tab" data-tab="thumbs" aria-selected="true">Páginas</button>
         <button role="tab" data-tab="outline" aria-selected="false">Índice</button>
-        <button role="tab" data-tab="marks" aria-selected="false">Marcadores</button>
+        <button role="tab" data-tab="marks" aria-selected="false">Pestañas</button>
       </div>
       <div class="tabpanel" id="tab-thumbs"></div>
       <div class="tabpanel" id="tab-outline" hidden></div>
       <div class="tabpanel" id="tab-marks" hidden></div>
     </aside>
     <div class="stage">
+      <div id="tabStrip" class="tab-strip" hidden></div>
       <div id="viewerContainer" class="viewer-container" tabindex="0">
         <div id="viewer" class="pdfViewer"></div>
       </div>
