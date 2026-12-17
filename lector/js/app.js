@@ -195,7 +195,8 @@ function createCard() {
 function nbCard(d) {
   return el("div", { class: "nb" + (d.lock ? " locked" : "") },
     el("button", { class: "nb-cover", "aria-label": "Abrir " + d.name + (d.lock ? " (con candado)" : ""), onclick: () => openDoc(d.id) },
-      d.thumb ? el("img", { src: d.thumb, alt: "" }) : null),
+      d.thumb ? el("img", { src: d.thumb, alt: "" }) : null,
+      d.lock && !unlocked.has(d.id) ? el("span", { class: "nb-padlock", "aria-hidden": "true" }, padlockSvg()) : null),
     el("b", {}, d.lock ? el("span", { class: "name-lock", title: "Con candado" }, icon("i-lock")) : null, d.name),
     el("small", { text: `${d.pages === 1 ? "1 página" : `${d.pages || "?"} páginas`} · ${fmtDate(d.updated)}` }),
     d.tags?.length && TAGS_NOW.length ? el("div", { class: "nb-tags" }, ...TAGS_NOW.filter(t => d.tags.includes(t.id)).map(t => el("i", { class: "tag-dot", style: `background:${t.color}`, title: t.name }))) : null,
@@ -1517,24 +1518,90 @@ async function pinHash(pin, salt) {
   const b = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(salt + ":" + pin));
   return [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, "0")).join("");
 }
+/* teclado de caja fuerte: puntitos, un sonido por tecla y el candado que se abre */
+let padAudio = null;
+function padSound(kind) {
+  try {
+    padAudio ||= new (window.AudioContext || window.webkitAudioContext)();
+    const a = padAudio, t = a.currentTime;
+    const tone = (f, start, dur, type = "square", vol = 0.06, f2 = null) => {
+      const o = a.createOscillator(), g = a.createGain();
+      o.type = type; o.frequency.setValueAtTime(f, t + start); if (f2) o.frequency.exponentialRampToValueAtTime(f2, t + start + dur);
+      g.gain.setValueAtTime(0.0001, t + start); g.gain.exponentialRampToValueAtTime(vol, t + start + 0.005); g.gain.exponentialRampToValueAtTime(0.0001, t + start + dur);
+      o.connect(g).connect(a.destination); o.start(t + start); o.stop(t + start + dur + 0.02);
+    };
+    if (kind === "key") tone(2100, 0, 0.07, "square", 0.045);
+    else if (kind === "del") tone(1300, 0, 0.06, "square", 0.04);
+    else if (kind === "ok") { tone(1600, 0, 0.06); tone(2200, 0.08, 0.08); tone(220, 0.2, 0.22, "triangle", 0.18, 70); tone(900, 0.2, 0.03, "square", 0.08); }
+    else if (kind === "bad") { tone(240, 0, 0.14, "square", 0.07); tone(200, 0.18, 0.2, "square", 0.07); }
+  } catch {}
+}
+function padlockSvg() {
+  const ns = "http://www.w3.org/2000/svg", svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("viewBox", "0 0 24 24"); svg.classList.add("padlock");
+  svg.innerHTML = '<path class="shackle" d="M8 11V8a4 4 0 0 1 8 0v3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><rect x="5" y="11" width="14" height="10" rx="2.5" fill="currentColor"/><circle cx="12" cy="16" r="1.6" fill="var(--card, #fff)"/>';
+  return svg;
+}
+/* pide un PIN con el teclado. check(pin) dice si sirve; len, si se sabe, lo envía solo al completarlo */
+function pinPad({ title, sub, len = 0, check, tries = 5 }) {
+  return new Promise(resolve => {
+    let pin = "", left = tries, done = false, busyNow = false;
+    const lock = padlockSvg();
+    const dots = el("div", { class: "pp-dots" });
+    const msg = el("div", { class: "pp-sub", text: sub || "" });
+    const paint = () => dots.replaceChildren(...Array.from({ length: Math.max(len || 4, pin.length) }, (_, i) => el("i", { class: i < pin.length ? "on" : "" })));
+    const finish = v => { if (done) return; done = true; removeEventListener("keydown", onKey); ov.classList.add("out"); setTimeout(() => ov.remove(), 220); resolve(v); };
+    const submit = async () => {
+      if (busyNow || done) return;
+      if (pin.length < 4) { msg.textContent = "Son de 4 a 8 números"; padSound("bad"); box.classList.remove("shake"); void box.offsetWidth; box.classList.add("shake"); return; }
+      busyNow = true;
+      const ok = await check(pin);
+      busyNow = false;
+      if (ok) {
+        padSound("ok"); navigator.vibrate?.([20, 40, 30]); box.classList.add("open");
+        setTimeout(() => finish(pin), 520);
+      } else {
+        left--; padSound("bad"); navigator.vibrate?.([60, 40, 60]);
+        box.classList.remove("shake"); void box.offsetWidth; box.classList.add("shake");
+        pin = ""; paint();
+        if (left <= 0) { msg.textContent = "Demasiados intentos. Espera un poco y prueba de nuevo."; setTimeout(() => finish(null), 1400); }
+        else msg.textContent = typeof ok === "string" ? ok : "Ese PIN no es. Prueba otra vez";
+      }
+    };
+    const press = k => {
+      if (done || busyNow) return;
+      if (k === "del") { if (pin) { pin = pin.slice(0, -1); padSound("del"); paint(); } return; }
+      if (k === "ok") { submit(); return; }
+      if (pin.length >= 8) return;
+      pin += k; padSound("key"); navigator.vibrate?.(8); paint();
+      if (len && pin.length === len) setTimeout(submit, 120);
+    };
+    const keys = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "del", "0", "ok"].map(k => el("button", {
+      class: "pp-key" + (k === "ok" ? " pp-ok" : k === "del" ? " pp-del" : ""), "aria-label": k === "del" ? "Borrar" : k === "ok" ? "Listo" : k,
+      onclick: () => press(k) }, k === "del" ? "⌫" : k === "ok" ? icon("i-check") : k));
+    const onKey = e => { if (/^\d$/.test(e.key)) press(e.key); else if (e.key === "Backspace") press("del"); else if (e.key === "Enter") press("ok"); else if (e.key === "Escape") finish(null); };
+    const box = el("div", { class: "pp-box", role: "dialog", "aria-label": title },
+      el("div", { class: "pp-lock" }, lock), el("div", { class: "pp-title", text: title }), msg, dots,
+      el("div", { class: "pp-keys" }, ...keys),
+      el("button", { class: "btn ghost small pp-cancel", text: "Cancelar", onclick: () => finish(null) }));
+    const ov = el("div", { class: "pp-overlay", onclick: e => { if (e.target === ov) finish(null); } }, box);
+    paint(); document.body.append(ov); addEventListener("keydown", onKey);
+  });
+}
 async function checkPin(d, title = "Cuaderno con candado") {
-  for (let tries = 0; tries < 5; tries++) {
-    const pin = await ask(title, { label: tries ? "Ese PIN no es. Prueba otra vez" : `Escribe el PIN de "${d.name}"`, type: "password", ok: "Abrir", inputmode: "numeric" });
-    if (pin === null) return false;
-    if (await pinHash(pin.trim(), d.lock.salt) === d.lock.hash) return true;
-  }
-  toast("Demasiados intentos. Espera un poco y prueba de nuevo.", 4000);
-  return false;
+  const pin = await pinPad({ title, sub: `Escribe el PIN de "${d.name}"`, len: d.lock.len || 0,
+    check: async p => await pinHash(p, d.lock.salt) === d.lock.hash });
+  return pin !== null;
 }
 async function setLock(d) {
-  const pin = await ask("Poner candado", { label: "Elige un PIN de 4 a 8 números", type: "password", ok: "Siguiente", inputmode: "numeric" });
-  if (pin === null) return;
-  if (!/^\d{4,8}$/.test(pin.trim())) { toast("El PIN tiene que tener de 4 a 8 números"); return; }
-  const again = await ask("Poner candado", { label: "Escríbelo otra vez", type: "password", ok: "Poner candado", inputmode: "numeric" });
-  if (again === null) return;
-  if (again.trim() !== pin.trim()) { toast("Los dos PIN no coinciden. Prueba de nuevo."); return; }
+  let first = null;
+  const a = await pinPad({ title: "Poner candado", sub: "Elige un PIN de 4 a 8 números", check: async p => { first = p; return true; } });
+  if (a === null) return;
+  const b = await pinPad({ title: "Poner candado", sub: "Escríbelo otra vez", len: first.length,
+    check: async p => p === first || "No coincide. Escríbelo otra vez" });
+  if (b === null) return;
   const salt = store.newId();
-  d.lock = { salt, hash: await pinHash(pin.trim(), salt) };
+  d.lock = { salt, hash: await pinHash(first, salt), len: first.length };
   await store.putDoc(d); unlocked.delete(d.id); renderLibrary();
   toast("Listo. Este cuaderno pide el PIN para abrirse. Si te olvidas el PIN, no hay forma de recuperarlo.", 5000);
 }
