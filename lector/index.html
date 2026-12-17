@@ -36,6 +36,7 @@
     <symbol id="i-sparkle" viewBox="0 0 24 24"><path d="M9 4l1.6 4.4L15 10l-4.4 1.6L9 16l-1.6-4.4L3 10l4.4-1.6z"/><path d="M17.5 13l.9 2.1 2.1.9-2.1.9-.9 2.1-.9-2.1-2.1-.9 2.1-.9z"/></symbol>
     <symbol id="i-swap" viewBox="0 0 24 24"><path d="M12 3v18"/><path d="M8 7L3 12l5 5V7zM16 7l5 5-5 5V7z"/></symbol>
     <symbol id="i-scissors" viewBox="0 0 24 24"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M8.1 8.1L20 20M8.1 15.9L20 4"/></symbol>
+    <symbol id="i-import" viewBox="0 0 24 24"><path d="M12 3v11"/><path d="M7.5 9.5L12 14l4.5-4.5"/><path d="M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></symbol>
     <symbol id="i-star" viewBox="0 0 24 24"><path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8L3.5 9.7l5.9-.9z"/></symbol>
     <symbol id="i-type" viewBox="0 0 24 24"><path d="M4 7V5h16v2M12 5v14M9 19h6"/></symbol>
     <symbol id="i-pen" viewBox="0 0 24 24"><path d="M4 20l1-4L16 5l3 3L8 19z"/><path d="M14 7l3 3"/></symbol>
@@ -74,17 +75,14 @@
     <div class="brand"><img src="icons/estrella_lin.svg" alt="" class="brand-star"> Lin · Papelería Digital</div>
     <div class="lib-top-r">
       <button class="sync-pill" id="syncPill" hidden><svg><use href="#i-cloud"/></svg><span id="syncText"></span></button>
+      <button class="icon-btn" id="importBtn" aria-label="Importar PDF" title="Importar PDF"><svg><use href="#i-import"/></svg></button>
+      <button class="icon-btn" id="newShelfBtn" aria-label="Nueva estantería" title="Nueva estantería"><svg><use href="#i-book"/></svg></button>
       <button class="icon-btn" id="libMenuBtn" aria-label="Más opciones"><svg><use href="#i-dots"/></svg></button>
     </div>
   </header>
   <section class="lib-hero">
     <h1>Cuaderno Todo en Uno</h1>
     <p class="hand">Tu agenda, siempre a mano</p>
-    <div class="lib-actions">
-      <button class="btn" id="importBtn"><svg><use href="#i-file"/></svg> Importar PDF</button>
-      <button class="btn ghost" id="newNbBtn"><svg><use href="#i-plus"/></svg> Cuaderno nuevo</button>
-      <button class="btn ghost" id="newShelfBtn"><svg><use href="#i-book"/></svg> Nueva estantería</button>
-    </div>
   </section>
   <div id="libSearchWrap" class="lib-search" hidden>
     <svg><use href="#i-search"/></svg>
@@ -101,6 +99,7 @@
     <img src="icons/estrella_lin.svg" alt="" width="54" height="54">
     <h2>Aún no hay cuadernos</h2>
     <p>Importa tu agenda en PDF (la interactiva o la manuscrita) y empieza a usarla aquí. Se guarda en este dispositivo, sin internet.</p>
+    <button class="btn" id="importBtn2"><svg><use href="#i-import"/></svg> Importar PDF</button>
     <div class="want-agenda">
       <p><strong>¿Todavía no tienes tu agenda?</strong><br>La Agenda Todo en Uno está hecha por una chica con TDAH, para mentes como la tuya.</p>
       <a class="btn" href="https://wa.me/5491173551963?text=Hola%20Lin%2C%20quiero%20mi%20Agenda%20Todo%20en%20Uno%20%F0%9F%92%9C" target="_blank" rel="noopener">Háblame al WhatsApp</a>

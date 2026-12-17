@@ -187,6 +187,11 @@ async function newShelf() {
   return sh;
 }
 let TAGS_NOW = [];
+/* "+ Crear" va primero en la grilla, como en Kilonotes */
+function createCard() {
+  return el("div", { class: "nb nb-create" },
+    el("button", { class: "nb-cover", id: "newNbBtn", "aria-label": "Crear un cuaderno nuevo", onclick: () => newNotebookSheet() }, icon("i-plus"), el("span", { text: "Crear" })));
+}
 function nbCard(d) {
   return el("div", { class: "nb" + (d.lock ? " locked" : "") },
     el("button", { class: "nb-cover", "aria-label": "Abrir " + d.name + (d.lock ? " (con candado)" : ""), onclick: () => openDoc(d.id) },
@@ -268,6 +273,8 @@ async function renderLibrary() {
   $("#shelfRestTitle").hidden = !shelves.length || !rest.length;
   shelf.classList.toggle("with-plank", shelves.length > 0 && rest.length > 0);
   for (const d of rest) shelf.append(nbCard(d));
+  // la tarjeta para crear va primera, en la primera grilla que se ve (o sola, si no hay cuadernos)
+  if (!q && !tagFilter) { const first = wrap.querySelector(".shelf") || shelf; first.prepend(createCard()); }
   const est = await store.storageEstimate();
   if (sync.connected()) {
     $("#storageInfo").textContent = `Tus cuadernos se guardan en este dispositivo y en tu Google Drive${sync.status.email ? ` (${sync.status.email})` : ""}, en la carpeta "Cuaderno Todo en Uno".`;
@@ -371,7 +378,7 @@ async function createDoc(name, bytes) {
 
 $("#importBtn").onclick = () => $("#importInput").click();
 $("#importInput").onchange = e => { const fs = [...e.target.files]; e.target.value = ""; if (fs.length) importFiles(fs); };
-$("#newNbBtn").onclick = () => newNotebookSheet();
+$("#importBtn2").onclick = () => $("#importInput").click();
 { let t = 0; $("#libSearch").addEventListener("input", () => { clearTimeout(t); t = setTimeout(renderLibrary, 150); }); }
 /* buscar dentro de las hojas de todos los cuadernos: el texto del PDF, lo tipeado y las notas */
 let deepQ = "";
@@ -721,8 +728,9 @@ async function newNotebookSheet() {
   const count = el("input", { type: "number", value: "60", min: "1", max: "500", inputmode: "numeric" });
   const countLabel = el("label", { class: "field" }, "¿Cuántas hojas?", count);
   const title = () => name.value.trim() || "Cuaderno " + PAPER_NAME[style];
-  let body;
-  const reopen = () => openSheet("Cuaderno nuevo", body);
+  let body, step1, step2, step = 1;
+  // en dos pasos, como en Kilonotes: primero el nombre y la portada, después las hojas
+  const reopen = () => step === 1 ? openSheet("Cuaderno nuevo", step1) : openSheet("Las hojas", step2);
   const picker = await coverPicker({ title, reopen });
   let t; name.oninput = () => { clearTimeout(t); t = setTimeout(picker.paint, 150); };
   const papers = paperChips(() => style, s => { style = s; picker.paint(); syncPdfOpts(); }, { withNone: true });
@@ -747,16 +755,19 @@ async function newNotebookSheet() {
       onclick: () => { shelfId = id; paintShelves(); } }, text);
     shelfChips.replaceChildren(chip("", "Sin estantería"), ...list.map(sh => chip(sh.id, sh.name)),
       el("button", { class: "chip", type: "button", "data-k": "new", onclick: async () => {
-        const sh = await newShelf(); reopen();
+        const sh = await newShelf(); step = 2; reopen();
         if (sh) shelfId = sh.id;
         await paintShelves();
       } }, "+ Nueva"));
   };
   await paintShelves();
   const shelfRow = el("div", { class: "field" }, "Estantería", shelfChips);
-  body = [
+  step1 = [
     el("label", { class: "field" }, "Nombre", name),
-    picker.node,
+    el("div", { class: "cover-big" }, picker.node),
+    el("div", { class: "row end" }, el("button", { class: "btn small", onclick: () => { step = 2; reopen(); } }, "Siguiente")),
+  ];
+  body = step2 = [
     el("div", { class: "field" }, "Hojas", papers),
     pdf.node,
     countLabel,
@@ -764,7 +775,7 @@ async function newNotebookSheet() {
     fillHint,
     viewRow,
     shelfRow,
-    el("div", { class: "row end" }, el("button", { class: "btn small", onclick: oneTap(async () => {
+    el("div", { class: "row end" }, el("button", { class: "btn ghost small", onclick: () => { step = 1; reopen(); } }, "Atrás"), el("button", { class: "btn small", onclick: oneTap(async () => {
       const label = title();
       const raw = parseInt(count.value);
       const want = Math.max(1, Math.min(500, Number.isFinite(raw) ? raw : 60));
