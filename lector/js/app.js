@@ -569,8 +569,7 @@ async function coverPicker({ initial = null, initialOwn = null, title, reopen })
   stRot.oninput = () => { const s = stickerOf(target); if (s) { s.rot = +stRot.value; paint(); } };
   const stickerCtl = el("div", { class: "cover-sub", hidden: true },
     el("label", { class: "size-row" }, "Tamaño", stSize), el("label", { class: "size-row" }, "Girar", stRot),
-    el("p", { class: "muted small-hint", text: "Arrastra el sticker en la vista previa para moverlo." }),
-    el("button", { class: "btn ghost small danger-text", onclick: () => { const i = /^s:\d+$/.test(target) ? +target.slice(2) : -1; if (i >= 0) { st.stickers.splice(i, 1); target = "bg"; paint(); } } }, icon("i-trash"), "Quitar este sticker"));
+    el("p", { class: "muted small-hint", text: "Arrastra el sticker en la vista previa para moverlo." }));
   // deshacer y rehacer: se guarda cómo estaba la portada antes de cada cambio
   const hist = { undo: [], redo: [], last: null, t: 0, busy: false };
   const snap = () => ({ s: JSON.stringify(st), own, target });
