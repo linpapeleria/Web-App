@@ -6,6 +6,7 @@ import { editPhoto } from "./photo.js";
 import { makeCurl, snapPage } from "./curl.js";
 import { shapesSheet, textSheet, stickersSheet, tapeSheet, lineFile, FONTS, allStickers, shrinkToDataUrl, rasterIfSvg } from "./decorar.js";
 import { cutoutSticker } from "./recorte.js";
+import { FRAMES, frameCanvas, frameFile, readFrameMark, frameSlot } from "./marcos.js";
 import { applyAccent, colorDialog, colorWheel, wheelButton, pickColor, normHex, ACCENT_PRESETS } from "./theme.js";
 import * as store from "./store.js";
 import { loadMyFonts, addMyFont, removeMyFont, typeFonts, typeFont, typeFontBytes } from "./letras.js";
@@ -2008,6 +2009,7 @@ async function loadPdf(bytes, page = 1) {
   R.task = pdfjsLib.getDocument({ ...DOC_OPTS, data: bytes });
   const pdf = await R.task.promise;
   R.pdf = pdf;
+  R.wideDoc = await isWideDoc(pdf);
   pdf.annotationStorage.onSetModified = () => markDirty();
   viewer.setDocument(pdf);
   link.setDocument(pdf);
@@ -2025,7 +2027,7 @@ function teardownViewer() {
   try { R.viewer?.setDocument(null); } catch {}
   try { R.link?.setDocument(null); } catch {}
   if (R.task) { R.task.destroy(); R.task = null; }
-  R.pdf = null;
+  R.pdf = null; R.wideDoc = false;
   R.viewer = R.ui = null;
   thumbObserver?.disconnect();
 }
@@ -2169,10 +2171,10 @@ function showBars() {
    La hoja se curva desde la esquina y sigue el dedo, como en Play Libros (ver curl.js). */
 let flipping = false;
 R.flat = false; store.getPref("flatPages", false).then(v => { R.flat = !!v; });
-const curlMode = () => !R.flat && R.view.scroll === 3 && (R.view.spread === 0 || R.view.spread === 2) && !matchMedia("(prefers-reduced-motion: reduce)").matches;
+const curlMode = () => !R.flat && R.view.scroll === 3 && (spreadEff() === 0 || spreadEff() === 2) && !matchMedia("(prefers-reduced-motion: reduce)").matches;
 /* modo revista o libro: página por página a doble página, con la portada y la contraportada solas
    (en PDF.js, spread 2 deja la primera hoja sola y después 2-3, 4-5…) */
-const bookMode = () => R.view.scroll === 3 && R.view.spread === 2;
+const bookMode = () => R.view.scroll === 3 && spreadEff() === 2;
 function spreadOf(p, N) {
   if (p <= 1) return [1];
   const a = p % 2 === 0 ? p : p - 1;
@@ -2490,10 +2492,21 @@ function stopReading() {
 }
 
 /* ---------- vista ---------- */
+/* Si las hojas del PDF ya son dobles (más anchas que altas, como una revista exportada en pliegos),
+   en Revista o Doble página se muestran de a una: si no, quedaban dos pliegos juntos. */
+async function isWideDoc(pdf) {
+  const n = pdf.numPages; if (n < 2) return false;
+  let wide = 0, seen = 0;
+  for (let i = 2; i <= Math.min(n, 13); i++) {
+    try { const vp = (await pdf.getPage(i)).getViewport({ scale: 1 }); seen++; if (vp.width > vp.height * 1.15) wide++; } catch {}
+  }
+  return seen > 0 && wide / seen >= 0.6;
+}
+const spreadEff = () => (R.view.spread && R.wideDoc) ? 0 : R.view.spread;
 function applyView() {
   const v = R.viewer; if (!v) return;
   v.scrollMode = R.view.scroll;
-  v.spreadMode = R.view.spread;
+  v.spreadMode = spreadEff();
   if (v.pagesRotation !== (R.view.rot || 0)) v.pagesRotation = R.view.rot || 0;
   // en compu (pantalla más ancha que alta) arranca con la hoja entera a la vista
   if (!applyFitScale()) {
@@ -2516,7 +2529,7 @@ function applyTypeFontCss() {
 function applyFitScale() {
   const v = R.viewer;
   const fitting = R.view.scale === "auto" || R.view.scale === "page-fit";
-  const cols = R.view.spread ? 2 : 1;
+  const cols = spreadEff() ? 2 : 1;
   // una hoja sola en compu queda como antes (entera a la vista); a doble página se ajusta siempre
   if (!v || !fitting || (cols === 1 && innerWidth > innerHeight)) return false;
   const pv = v.getPageView((v.currentPageNumber || 1) - 1);
@@ -4027,6 +4040,7 @@ function addMenu() {
   openSheet("Insertar", [
     menuItem("i-addpage", "Agregar hojas", () => addPagesSheet(), { sub: "Lisas, rayadas, plantillas, de otro PDF o una imagen" }),
     menuItem("i-sticker", "Sticker", () => stickersSheet(DECO_CTX), { sub: "Los de Lin y los tuyos, tal cual, sin editar" }),
+    menuItem("i-image", "Marcos", () => framesSheet(), { sub: "Para poner fotos adentro: polaroid, círculo, corazón y más" }),
     menuItem("i-scissors", "Recortar sticker", async () => cutoutSticker(DECO_CTX, await pickImageFile()), { sub: "De una foto: rodeas lo que quieres o quitas el fondo" }),
     menuItem("i-mic", "Audio", () => recordSheet(), { sub: "Graba una nota de voz en esta hoja" }),
     menuItem("i-video", "Video", () => pickVideo(), { sub: "De la galería o la cámara, hasta 3 minutos. Queda guardado en la app" }),
@@ -4035,6 +4049,25 @@ function addMenu() {
     menuItem("i-book", "Bloques", () => blocksSheet(), { sub: "Un mapa mental, una lista con casillas y más, sacados de las plantillas" }),
     menuItem("i-sticker", "Cinta", () => tapeSheet(DECO_CTX), { sub: "Washi tape con rayas, lunares, cuadrillé o tu diseño" }),
   ]);
+}
+/* ---------- marcos para fotos ---------- */
+function framesSheet() {
+  const grid = el("div", { class: "frames-grid" }, ...FRAMES.map(([id, name]) => {
+    const cv = frameCanvas(id, null, 160); cv.className = "frame-thumb";
+    return el("button", { class: "frame-pick", "aria-label": name, onclick: async () => {
+      closeSheet();
+      await addStamp(await frameFile(id), "Ubícalo y agrándalo. Para poner la foto, tócalo dos veces.", 0.45);
+    } }, cv, el("span", { text: name }));
+  }));
+  openSheet("Marcos", [el("p", { class: "muted", text: "Pon el marco donde quieras. Para poner la foto, tócalo dos veces." }), grid]);
+}
+async function fillFrame(mark) {
+  const file = await pickImageFile(); if (!file) return null;
+  const sl = frameSlot(mark.id);
+  const out = await editPhoto(file, PHOTO_UI, { aspect: sl.aspect, shape: sl.shape, outW: sl.outW, title: "Foto para el marco" });
+  if (!out) return null;
+  const bmp = await createImageBitmap(out);
+  return frameFile(mark.id, bmp);
 }
 /* ---------- mis plantillas: una hoja tuya guardada para volver a agregarla ----------
    Se guarda tal cual (con lo dibujado y escrito) y aparece en Agregar hojas. */
@@ -4463,7 +4496,16 @@ async function editImage(hit) {
   } catch (e) { console.warn(e); }
   if (!file) { toast("No pude abrir esta imagen para editarla"); await backToType(); return; }
   const { x, y, width: w, height: h0 } = ed, page = hit.page;
-  const out = await editPhoto(file, PHOTO_UI, { title: "Editar imagen" });
+  const mark = await readFrameMark(file);
+  let out;
+  if (mark && !mark.filled) out = await fillFrame(mark);
+  else if (mark) {
+    const what = await new Promise(res => openSheet("Marco", [
+      menuItem("i-image", "Cambiar la foto", () => { res("foto"); closeSheet(); }, { keep: true }),
+      menuItem("i-palette", "Editar como imagen", () => { res("img"); closeSheet(); }, { keep: true, sub: "Recortar, filtros o borde a todo el marco" }),
+    ], () => res(null)));
+    out = what === "foto" ? await fillFrame(mark) : what === "img" ? await editPhoto(file, PHOTO_UI, { title: "Editar imagen" }) : null;
+  } else out = await editPhoto(file, PHOTO_UI, { title: "Editar imagen" });
   if (!out) { await backToType(); return; }
   await setMode(ED.STAMP);
   const layer = R.ui?.getLayer?.(page);
@@ -4481,7 +4523,7 @@ async function editImage(hit) {
   R.ui.unselectAll?.();
   markDirty();
   await backToType();
-  toast("Imagen editada");
+  toast(mark && out ? "Foto lista. Para cambiarla, tócala dos veces." : "Imagen editada");
 }
 
 /* ---------- firma ---------- */
@@ -4863,7 +4905,7 @@ $("#imagePageInput").onchange = async e => {
 
 /* ---------- sangrado: si el PDF trae bordes de más, en doble página el centro no encaja ---------- */
 async function checkBleed() {
-  if (!R.viewer || !R.meta || R.meta.bleedAsked || R.meta.bleedTrimmed) return;
+  if (!R.viewer || !R.meta || R.meta.bleedAsked || R.meta.bleedTrimmed || R.wideDoc) return;
   try {
     const { count } = await pageOp("bleedInfo", await currentBytes());
     R.meta.bleedAsked = true; await store.putDoc(R.meta);

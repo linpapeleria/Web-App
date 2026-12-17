@@ -715,3 +715,7 @@ body.msel-on .dock-wrap{z-index:27}
 .cz-ctl,.cz-overlay .cover-sub,.cz-hint{width:100%;max-width:520px}
 .cz-ctl{display:grid;gap:6px}
 .cz-hint{margin:0;text-align:center}
+.frames-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}
+.frame-pick{display:flex;flex-direction:column;align-items:center;gap:4px;background:none;border:0;padding:6px;border-radius:12px;color:var(--ink);font:inherit;font-size:.8rem}
+.frame-pick:active{background:var(--card)}
+.frame-thumb{width:100%;height:72px;object-fit:contain}
