@@ -2627,6 +2627,32 @@ function applyToolParams() {
   if (t === "marker") { dispatchParam(EP.HIGHLIGHT_COLOR, p.color); dispatchParam(EP.HIGHLIGHT_THICKNESS, p.size); }
   if (t === "text") { dispatchParam(EP.FREETEXT_COLOR, p.color); dispatchParam(EP.FREETEXT_SIZE, p.size); }
 }
+/* Panel de colores (como el de Kilonotes): los de la herramienta, los usados hace poco y paletas con nombre */
+const PALETTES = [
+  ["Pastel", ["#F8C8D4", "#F7D9B5", "#FFF1A8", "#CDEBC5", "#C6E2F5", "#E3D0F0"]],
+  ["Morandi", ["#B5A397", "#A3A79A", "#8E9AA6", "#C4A49B", "#9C8BA3", "#D2C4B5"]],
+  ["Cálidos", ["#C0504D", "#E06C5A", "#E39A57", "#E3C157", "#A86B4C", "#D9768F"]],
+  ["Fríos", ["#4F8DBF", "#3E9C9A", "#6E9E6A", "#5B6FB5", "#7FB3D5", "#2F4858"]],
+  ["Lin", ["#2F2A36", "#6B4D84", "#9A72B5", "#E3D0F0", "#FAF6F2", "#D9768F"]],
+];
+function colorPanel(t) {
+  const p = R.toolPrefs[t]; if (!p) return;
+  const list = t === "marker" ? MARK_COLORS : PEN_COLORS;
+  const pick = c => { p.color = c; R.recentColors = [c, ...(R.recentColors || []).filter(x => x.toLowerCase() !== c.toLowerCase())].slice(0, 8);
+    store.setPref("recentColors", R.recentColors); applyToolParams(); store.setPref("tools", R.toolPrefs); closeSheet(); showToolOpts(); };
+  const row = (title, cols) => cols.length ? el("div", { class: "pal-row" }, el("h3", { text: title }), el("div", { class: "swatches pal" },
+    ...cols.map(c => el("button", { class: "sw", style: `background:${c}`, "aria-label": "Color " + c, "aria-pressed": String(c.toLowerCase() === p.color.toLowerCase()), onclick: () => pick(c) })))) : null;
+  openSheet(t === "marker" ? "Color del resaltador" : t === "text" ? "Color de la nota" : "Color del lápiz", [
+    row("Los de siempre", list),
+    row("Usados hace poco", R.recentColors || []),
+    ...(t === "marker" ? [] : PALETTES.map(([n, cols]) => row(n, cols))),
+    el("div", { class: "row" },
+      el("button", { class: "btn ghost small", onclick: async () => {
+        const c = await pickColor(PHOTO_UI, { title: "Otro color", current: p.color, presets: list.map(x => [x, x]) });
+        if (c) pick(c); } }, icon("i-palette"), "Otro color"),
+      el("button", { class: "btn ghost small", onclick: () => { closeSheet(); $("#toolOpts").hidden = true; R.picking = t; container.classList.add("picking"); toast("Toca la hoja donde está el color que quieres", 3000); } }, icon("i-drop"), "Tomar de la hoja")),
+  ]);
+}
 function showToolOpts(force = false) {
   const t = R.tool, box = $("#toolOpts"), p = R.toolPrefs[t];
   $("#typeOpts").hidden = t !== "type";
@@ -2634,7 +2660,7 @@ function showToolOpts(force = false) {
     // Tipear: la letra y las casillas (solo al tocar Tipear otra vez)
     if (!force) { box.hidden = true; return; }
     box.hidden = false;
-    $("#optHint").textContent = "";
+    $("#optHint").textContent = ""; $("#optsName").textContent = "Tipear";
     $("#swatches").hidden = true; $("#sizeRange").parentElement.hidden = true; $("#fancyTextBtn").hidden = true; $("#whiteoutBtn").hidden = true;
     $("#typeFontBtn span").textContent = "Letra: " + (typeFont(R.meta?.typeFont)?.name || "la del PDF");
     return;
@@ -2647,13 +2673,17 @@ function showToolOpts(force = false) {
   };
   if (!p && t !== "eraser") { box.hidden = true; return; }
   box.hidden = false;
-  $("#optHint").textContent = hints[t] || "";
+  $("#optsName").textContent = { pen: "Lápiz", marker: "Resaltar", text: "Nota", eraser: "Borrar" }[t] || "";
+  $("#optHint").textContent = "";
+  if (hints[t] && !R.hintsSeen?.[t]) { R.hintsSeen = { ...(R.hintsSeen || {}), [t]: 1 }; store.setPref("hintsSeen", R.hintsSeen); toast(hints[t], 3200); }
   $("#fancyTextBtn").hidden = t !== "text";
   $("#whiteoutBtn").hidden = t !== "eraser";
   const sw = $("#swatches"); sw.replaceChildren(); sw.hidden = !p;
   $("#sizeRange").parentElement.hidden = !p;
   if (!p) return;
   const list = t === "marker" ? MARK_COLORS : PEN_COLORS;
+  // en la barra: un botón con el color de ahora que abre todos los colores
+  sw.append(el("button", { class: "sw sw-now", style: `background:${p.color}`, "aria-label": "Color: " + p.color, onclick: () => colorPanel(t) }));
   for (const c of list) {
     sw.append(el("button", { class: "sw", style: `background:${c}`, "aria-label": "Color " + c, "aria-pressed": String(c.toLowerCase() === p.color.toLowerCase()),
       onclick: () => { p.color = c; applyToolParams(); showToolOpts(); store.setPref("tools", R.toolPrefs); } }));
@@ -2675,13 +2705,13 @@ function showToolOpts(force = false) {
 { // la hoja no queda debajo de la barra de herramientas
   let last = -1;
   const fit = () => {
-    const d = document.querySelector(".dock"); if (!d || $("#reader").hidden) return;
+    const d = document.querySelector(".dock-wrap"); if (!d || $("#reader").hidden) return;
     const h = $("#reader").classList.contains("lectura") ? 0 : Math.max(0, Math.round(innerHeight - d.getBoundingClientRect().top + 6));
     if (h === last) return; last = h;
     $("#reader").style.setProperty("--dock-h", h + "px");
     if (R.viewer) requestAnimationFrame(() => { const s = R.viewer.currentScaleValue; if (typeof s === "string" && /page|auto/.test(s)) R.viewer.currentScaleValue = s; });
   };
-  new ResizeObserver(fit).observe(document.querySelector(".dock"));
+  new ResizeObserver(fit).observe(document.querySelector(".dock-wrap"));
   addEventListener("resize", fit);
   new MutationObserver(fit).observe($("#reader"), { attributes: true, attributeFilter: ["class", "hidden"] });
 }
@@ -2975,7 +3005,9 @@ $("#sizeRange").oninput = e => {
   p.size = +e.target.value; applyToolParams(); store.setPref("tools", R.toolPrefs);
 };
 // cerrar opciones al tocar la página
-container.addEventListener("pointerdown", () => { if (R.tool !== "eraser") $("#toolOpts").hidden = true; }, true);
+/* como en Kilonotes: al elegir una herramienta, la barra de abajo pasa a mostrar sus opciones; la ✕ vuelve a las herramientas */
+$("#optsBack").onclick = () => { $("#toolOpts").hidden = true; };
+new MutationObserver(() => $(".dock-wrap").classList.toggle("opts", !$("#toolOpts").hidden)).observe($("#toolOpts"), { attributes: true, attributeFilter: ["hidden"] });
 // cuentagotas: el próximo toque en la hoja toma el color de ese punto
 window.addEventListener("pointerdown", e => {
   const t = R.picking; if (!t || !container.contains(e.target)) return;
@@ -4440,6 +4472,8 @@ async function doPrint(a, b) {
   const theme = await store.getPref("theme", null);
   if (theme) document.documentElement.dataset.theme = theme;
   applyAccent(await store.getPref("accent", null));
+  R.recentColors = await store.getPref("recentColors", []);
+  R.hintsSeen = await store.getPref("hintsSeen", {});
   R.girarRevista = !!(await store.getPref("girarRevista", false));
   R.libVertical = !!(await store.getPref("libVertical", false));
   await loadMyFonts().catch(e => console.warn(e));

@@ -600,3 +600,27 @@ body.msel-on .dock-wrap{z-index:27}
 .fcard.big.done{display:grid;place-items:center;background:var(--card);border-radius:14px;box-shadow:0 3px 10px rgb(0 0 0 / .12);aspect-ratio:1.6}
 .fcr-end{text-align:center}.fcr-score{font-size:2.4rem;font-weight:700;color:var(--deep);margin:0}
 .fcr-actions{display:flex;gap:12px;flex-wrap:wrap;justify-content:center}
+
+/* opciones de la herramienta en la misma barra de abajo, como en Kilonotes */
+.dock-wrap.opts .dock{display:none}
+.dock-wrap.opts #toolOpts{flex-direction:row;align-items:center;gap:10px;border-radius:22px;padding:6px 10px 6px 6px;min-width:0;max-width:calc(100vw - 16px);overflow-x:auto;box-shadow:0 8px 28px rgba(47,42,54,.18);scrollbar-width:none}
+.dock-wrap.opts #toolOpts::-webkit-scrollbar{display:none}
+.opts-back{flex:none;width:40px;height:40px;border-radius:50%;border:0;background:var(--bg);color:var(--ink);display:grid;place-items:center}
+.opts-back svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:2.2}
+.opts-name{flex:none;font-size:.75rem;font-weight:600;color:var(--deep);padding-right:2px}
+.dock-wrap.opts #toolOpts .swatches{flex-wrap:nowrap;flex:none;gap:6px}
+.dock-wrap.opts #toolOpts .sw{width:28px;height:28px;flex:none}
+.dock-wrap.opts #toolOpts .size-row{flex:none;gap:6px;font-size:.72rem}
+.dock-wrap.opts #toolOpts .size-row input{width:96px;flex:none}
+.dock-wrap.opts #toolOpts .fancy-text-btn,.dock-wrap.opts #toolOpts .type-opts{flex:none;white-space:nowrap}
+.dock-wrap.opts #toolOpts .opt-hint{display:none}
+.opts-back,.opts-name{display:none}
+.dock-wrap.opts .opts-back{display:grid}.dock-wrap.opts .opts-name{display:inline}
+.dock-wrap.opts #toolOpts{min-height:65px;box-sizing:border-box}
+
+/* en la barra solo va el color elegido; los demás están en el panel de colores */
+#toolOpts .sw-now{display:none}
+.dock-wrap.opts #toolOpts .swatches .sw{display:none}
+.dock-wrap.opts #toolOpts .swatches .sw.sw-now{display:block;width:34px;height:34px;box-shadow:0 0 0 2px var(--deep)}
+.pal-row h3{font-size:.8rem;color:var(--muted);margin:10px 0 6px;font-weight:600}
+.swatches.pal{justify-content:flex-start}
