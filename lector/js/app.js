@@ -4,7 +4,7 @@ import * as pdfjsLib from "../vendor/pdfjs/pdf.min.mjs";
 import { createBackup, restoreBackup } from "./backup.js";
 import { editPhoto } from "./photo.js";
 import { makeCurl, snapPage } from "./curl.js";
-import { shapesSheet, textSheet, stickersSheet, lineFile, FONTS, allStickers } from "./decorar.js";
+import { shapesSheet, textSheet, stickersSheet, tapeSheet, lineFile, FONTS, allStickers } from "./decorar.js";
 import { applyAccent, colorDialog, colorWheel, wheelButton, pickColor, normHex, ACCENT_PRESETS } from "./theme.js";
 import * as store from "./store.js";
 import { loadMyFonts, addMyFont, removeMyFont, typeFonts, typeFont, typeFontBytes } from "./letras.js";
@@ -334,6 +334,8 @@ function inkFor(hex) {
   return (0.299 * r + 0.587 * g + 0.114 * b) < 150 ? "#FAF6F2" : "#4A3A57";
 }
 const COVER_STYLES = ["Liso", "Rayas", "Lunares", "Estrellas", "Marco"];
+// tamaños de hoja para un cuaderno nuevo (en puntos de PDF)
+const PAPER_SIZES = [["a4", "A4", [595.28, 841.89]], ["a5", "A5", [419.53, 595.28]], ["carta", "Carta", [612, 792]]];
 const DECO_KINDS = COVER_STYLES.filter(d => d !== "Liso");
 const TEMPLATE_KEYS = ["semanal", "mensual", "habitos", "pendientes", "rutina", "alastair"];
 const PAPER_NAME = { lisa: "liso", rayada: "rayado", punteada: "punteado", cuadriculada: "cuadriculado",
@@ -619,6 +621,11 @@ async function newNotebookSheet() {
   const { pdfs, onlyPdf, fillHint } = pdf; function syncPdfOpts() { pdf.sync(); }
   let openView = "";
   const viewRow = el("div", { class: "field" }, "Se abre en", openViewChips(() => openView, k => { openView = k; }));
+  // tamaño de las hojas
+  let paperSize = "a4";
+  const sizeChips = el("div", { class: "chips" }, ...PAPER_SIZES.map(([k, label]) => el("button", { class: "chip", type: "button", "data-k": k,
+    "aria-pressed": String(k === paperSize), onclick: e => { paperSize = k; sizeChips.querySelectorAll(".chip").forEach(c => c.setAttribute("aria-pressed", String(c === e.currentTarget))); } }, label)));
+  const sizeRow = el("div", { class: "field" }, "Tamaño", sizeChips);
   // estantería donde queda guardado
   let shelfId = "";
   const shelfChips = el("div", { class: "chips" });
@@ -641,6 +648,7 @@ async function newNotebookSheet() {
     el("div", { class: "field" }, "Hojas", papers),
     pdf.node,
     countLabel,
+    sizeRow,
     fillHint,
     viewRow,
     shelfRow,
@@ -655,8 +663,9 @@ async function newNotebookSheet() {
       busy(true, "Creando tu cuaderno…");
       try {
         let jpg = null;
-        if (cover.kind !== "none") jpg = await coverJpg(cover, own, label);
-        let { bytes } = await pageOp("newNotebook", style === "ninguna" ? "lisa" : style, n, jpg, label);
+        const size = PAPER_SIZES.find(x => x[0] === paperSize)[2];
+        if (cover.kind !== "none") jpg = await coverJpg(cover, own, label, size);
+        let { bytes } = await pageOp("newNotebook", style === "ninguna" ? "lisa" : style, n, jpg, label, size);
         let total = n + (jpg ? 1 : 0);
         if (cycle) {
           $("#busyText").textContent = `Armando ${want} hojas con tus PDF…`;
@@ -845,7 +854,9 @@ async function coverAndPagesSheet(libId = null) {
         if (replace.checked) allowed += 1;
         if (cover.kind === "none") { if (replace.checked && total > 1) bytes = (await pageOp("deletePage", bytes, 0)).bytes; }
         else {
-          const jpg = await coverJpg(cover, own, m.name);
+          let size = null;
+          try { const vp = (await (libPdf || R.pdf).getPage(1)).getViewport({ scale: 1 }); size = [vp.width, vp.height]; } catch {}
+          const jpg = await coverJpg(cover, own, m.name, size);
           bytes = (await pageOp("setCover", bytes, jpg, replace.checked)).bytes;
         }
       }
@@ -1016,8 +1027,8 @@ async function drawOwn(g, W, H, own) {
   src.close?.(); task?.destroy();
 }
 /** Dibuja la portada final (A4, 1240×1754 px) y la devuelve como JPG. */
-async function coverJpg(cover, own, text) {
-  const W = 1240, H = 1754;
+async function coverJpg(cover, own, text, size = null) {
+  const W = 1240, H = size ? Math.round(W * size[1] / size[0]) : 1754;
   const c = document.createElement("canvas"); c.width = W; c.height = H;
   const g = c.getContext("2d");
   await drawCover(g, W, H, cover, own, text);
@@ -1836,6 +1847,14 @@ async function pageTextFor(n) {
   const typed = [...document.querySelectorAll(`.page[data-page-number="${n}"] .annotationLayer input[type=text], .page[data-page-number="${n}"] .annotationLayer textarea`)].map(i => i.value.trim()).filter(Boolean);
   return [text, ...typed].join(". ").replace(/\s+/g, " ").replace(/(\.\s*){2,}/g, ". ").trim();
 }
+/* traducir: lo que marcaste, o el texto de la hoja, se abre en el traductor de Google */
+async function translatePage() {
+  let text = (window.getSelection?.()?.toString() || "").trim();
+  if (!text && R.viewer) text = (await pageTextFor(R.viewer.currentPageNumber)).trim();
+  if (!text.replace(/[.\s]/g, "")) { toast("Esta hoja no tiene texto para traducir. Si es una imagen o un escaneo, no hay letras."); return; }
+  text = text.replace(/\s+/g, " ").slice(0, 4500);
+  window.open("https://translate.google.com/?sl=auto&tl=es&op=translate&text=" + encodeURIComponent(text), "_blank", "noopener");
+}
 async function readAloud() {
   const native = nativeTTS();
   if (!native && !("speechSynthesis" in window)) { toast("Este navegador no puede leer en voz alta"); return; }
@@ -2389,6 +2408,8 @@ function showToolOpts() {
     if (!c) return;
     p.color = c; applyToolParams(); showToolOpts(); store.setPref("tools", R.toolPrefs);
   } }));
+  sw.append(el("button", { class: "sw sw-drop", "aria-label": "Cuentagotas: tomar un color de la hoja", title: "Cuentagotas",
+    onclick: () => { box.hidden = true; R.picking = t; container.classList.add("picking"); toast("Toca la hoja donde está el color que quieres", 3000); } }, icon("i-drop")));
   const r = $("#sizeRange");
   const ranges = { pen: [1, 12], marker: [6, 30], text: [8, 40] };
   [r.min, r.max] = ranges[t]; r.value = p.size;
@@ -2402,6 +2423,25 @@ $("#sizeRange").oninput = e => {
 };
 // cerrar opciones al tocar la página
 container.addEventListener("pointerdown", () => { if (R.tool !== "eraser") $("#toolOpts").hidden = true; }, true);
+// cuentagotas: el próximo toque en la hoja toma el color de ese punto
+window.addEventListener("pointerdown", e => {
+  const t = R.picking; if (!t || !container.contains(e.target)) return;
+  e.preventDefault(); e.stopImmediatePropagation();
+  R.picking = null; container.classList.remove("picking");
+  const cv = [...document.querySelectorAll(".page .canvasWrapper canvas")].find(c => { const r = c.getBoundingClientRect(); return e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom; });
+  if (!cv) { toast("Toca dentro de la hoja"); return; }
+  const r = cv.getBoundingClientRect();
+  let hex = null;
+  try {
+    const d = cv.getContext("2d", { willReadFrequently: true }).getImageData(Math.floor((e.clientX - r.left) * cv.width / r.width), Math.floor((e.clientY - r.top) * cv.height / r.height), 1, 1).data;
+    hex = "#" + [d[0], d[1], d[2]].map(v => v.toString(16).padStart(2, "0")).join("").toUpperCase();
+  } catch (err) { console.warn(err); }
+  if (!hex) { toast("No pude tomar ese color"); return; }
+  const p = R.toolPrefs[t]; if (!p) return;
+  p.color = hex; store.setPref("tools", R.toolPrefs);
+  if (R.tool !== t) setTool(t); else { applyToolParams(); showToolOpts(); }
+  toast("Color tomado: " + hex);
+}, true);
 
 // Borrador: toca un elemento agregado para eliminarlo (no dibuja)
 container.addEventListener("pointerdown", e => {
@@ -2525,6 +2565,7 @@ function addMenu() {
     menuItem("i-addpage", "Hojas", () => addPagesSheet(), { sub: "Lisas, rayadas, plantillas, de otro PDF o una imagen" }),
     menuItem("i-sticker", "Sticker", () => stickersSheet(DECO_CTX), { sub: "Los de Lin y los tuyos, tal cual, sin editar" }),
     menuItem("i-palette", "Forma", () => shapesSheet(DECO_CTX), { sub: "Líneas, flechas, rectángulos, círculos, corazones" }),
+    menuItem("i-sticker", "Cinta", () => tapeSheet(DECO_CTX), { sub: "Washi tape con rayas, lunares, cuadrillé o tu diseño" }),
   ]);
 }
 async function addStamp(file, msg) {
@@ -3006,6 +3047,7 @@ $("#moreBtn").onclick = () => {
       menuItem("i-palette", v.warm ? "Papel blanco" : "Papel cálido", () => setView({ warm: !v.warm }), { sub: v.warm ? "Vuelve al blanco de siempre" : "Un tono crema que cansa menos la vista" }),
       menuItem("i-sound", R.sound ? "Sin sonido al pasar hoja" : "Sonido al pasar hoja", () => toggleSound(), { sub: "En Página por página y Revista o libro" }),
       menuItem("i-type", "Leer en voz alta", () => readAloud(), { sub: "Lee el texto de esta hoja" }),
+      menuItem("i-search", "Traducir", () => translatePage(), { sub: "Lo que marcaste, o el texto de esta hoja, en el traductor de Google" }),
       menuItem("i-type", v.showFields ? "Ocultar las casillas para tipear" : "Mostrar las casillas para tipear", () => setView({ showFields: !v.showFields }),
         { sub: v.showFields ? "La agenda se ve más limpia" : "Marca en lila dónde puedes escribir" }),
       menuItem("i-type", "Letra al tipear", () => typeFontSheet(), { sub: typeFont(R.meta?.typeFont)?.name || "La del PDF" })),

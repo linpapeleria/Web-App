@@ -20,7 +20,7 @@ export const SHAPES = [
 const toFile = (canvas, name) => new Promise(r => canvas.toBlob(b => r(b ? new File([b], name, { type: "image/png" }) : null), "image/png"));
 
 /* ---------- formas ---------- */
-export function drawShape(canvas, { shape, color, stroke = 8, fill = false, fillColor = null }) {
+export function drawShape(canvas, { shape, color, stroke = 8, fill = false, fillColor = null, fillFade = 0 }) {
   const line = shape === "linea" || shape === "flecha";
   const W = line ? 900 : 600, H = line ? 120 : (shape === "burbuja" ? 480 : shape === "corazon" ? 560 : 600);
   canvas.width = W; canvas.height = H;
@@ -29,7 +29,8 @@ export function drawShape(canvas, { shape, color, stroke = 8, fill = false, fill
   g.strokeStyle = color; g.fillStyle = fillColor || color;
   g.lineWidth = stroke; g.lineCap = "round"; g.lineJoin = "round";
   const p = stroke / 2 + 6;
-  const done = () => { if (fill && !line) g.fill(); g.stroke(); };
+  const doFill = () => { g.save(); g.globalAlpha = 1 - (fillFade || 0); g.fill(); g.restore(); };
+  const done = () => { if (fill && !line) doFill(); g.stroke(); };
   g.beginPath();
   if (shape === "linea") { g.moveTo(p, H / 2); g.lineTo(W - p, H / 2); g.stroke(); return canvas; }
   if (shape === "flecha") {
@@ -62,9 +63,9 @@ export function drawShape(canvas, { shape, color, stroke = 8, fill = false, fill
     g.closePath();
   } else if (shape === "burbuja") {
     rr(g, p, p, W - 2 * p, H - 2 * p - 90, 60);
-    g.stroke(); if (fill) g.fill();
+    if (fill) doFill(); g.stroke();
     g.beginPath(); g.moveTo(W * 0.28, H - 90 - p); g.lineTo(W * 0.22, H - p); g.lineTo(W * 0.42, H - 90 - p);
-    if (fill) { g.fill(); g.beginPath(); g.moveTo(W * 0.28, H - 90 - p); g.lineTo(W * 0.22, H - p); g.lineTo(W * 0.42, H - 90 - p); }
+    if (fill) { doFill(); g.beginPath(); g.moveTo(W * 0.28, H - 90 - p); g.lineTo(W * 0.22, H - p); g.lineTo(W * 0.42, H - 90 - p); }
     g.stroke(); return canvas;
   }
   done();
@@ -128,7 +129,10 @@ export function shapesSheet(ctx) {
   const mark = () => { for (const b of chips.children) b.setAttribute("aria-pressed", String(b.dataset.k === st.shape)); };
   const stroke = el("input", { type: "range", min: "2", max: "40", step: "1", value: String(st.stroke), "aria-label": "Grosor" });
   stroke.oninput = () => { st.stroke = +stroke.value; paint(); };
-  const fillColors = el("div", { class: "field", hidden: true }, "Color del relleno", colorRow(ctx, () => st.fillColor, c => { st.fillColor = c; paint(); }));
+  const fillFade = el("input", { type: "range", min: "0", max: "1", step: "0.05", value: "0", "aria-label": "Transparencia del relleno" });
+  fillFade.oninput = () => { st.fillFade = +fillFade.value; paint(); };
+  const fillColors = el("div", { class: "field", hidden: true }, "Color del relleno", colorRow(ctx, () => st.fillColor, c => { st.fillColor = c; paint(); }),
+    el("label", { class: "size-row" }, "Transparencia", fillFade));
   const fill = el("input", { type: "checkbox" }); fill.onchange = () => { st.fill = fill.checked; fillColors.hidden = !st.fill; paint(); };
   mark(); paint();
   ctx.openSheet("Formas", [
@@ -140,6 +144,74 @@ export function shapesSheet(ctx) {
     fillColors,
     el("div", { class: "row end" }, el("button", { class: "btn small", onclick: async () => {
       ctx.closeSheet(); ctx.addImage(await toFile(drawShape(document.createElement("canvas"), st), "forma.png"));
+    } }, "Agregar a la hoja")),
+  ]);
+}
+
+/* ---------- cinta (washi tape) ---------- */
+export const TAPES = [["liso", "Lisa"], ["rayas", "Rayas"], ["lunares", "Lunares"], ["cuadros", "Cuadrillé"], ["estrellas", "Estrellas"], ["corazones", "Corazones"], ["propio", "Tu diseño"]];
+export async function drawTape(canvas, { pattern = "rayas", color = "#E3A6B8", color2 = "#FFFFFF", alpha = 0.85, img = null }) {
+  const W = 900, H = 150; canvas.width = W; canvas.height = H;
+  const g = canvas.getContext("2d"); g.clearRect(0, 0, W, H);
+  // bordes cortados en zigzag, como cinta rasgada
+  const path = () => {
+    g.beginPath(); const z = 10;
+    g.moveTo(z, 0); g.lineTo(W - z, 0);
+    for (let y = 0, i = 0; y <= H; y += H / 8, i++) g.lineTo(W - (i % 2 ? 0 : z), y);
+    g.lineTo(z, H);
+    for (let y = H, i = 0; y >= 0; y -= H / 8, i++) g.lineTo(i % 2 ? 0 : z, y);
+    g.closePath();
+  };
+  g.save(); path(); g.clip(); g.globalAlpha = alpha;
+  g.fillStyle = color; g.fillRect(0, 0, W, H);
+  g.fillStyle = g.strokeStyle = color2;
+  if (pattern === "rayas") { g.lineWidth = 18; for (let x = -H; x < W + H; x += 48) { g.beginPath(); g.moveTo(x, H); g.lineTo(x + H, 0); g.stroke(); } }
+  else if (pattern === "lunares") { for (let y = 20, r = 0; y < H + 20; y += 38, r++) for (let x = r % 2 ? 40 : 20; x < W; x += 40) { g.beginPath(); g.arc(x, y, 7, 0, Math.PI * 2); g.fill(); } }
+  else if (pattern === "cuadros") { g.globalAlpha = alpha * 0.55; for (let x = 0; x < W; x += 40) g.fillRect(x, 0, 20, H); for (let y = 0; y < H; y += 40) g.fillRect(0, y, W, 20); }
+  else if (pattern === "estrellas" || pattern === "corazones") {
+    for (let y = 30, r = 0; y < H; y += 48, r++) for (let x = r % 2 ? 60 : 25; x < W; x += 70) {
+      g.save(); g.translate(x, y);
+      g.beginPath();
+      if (pattern === "estrellas") for (let i = 0; i < 10; i++) { const a = -Math.PI / 2 + i * Math.PI / 5, rr = i % 2 ? 6 : 15; g.lineTo(Math.cos(a) * rr, Math.sin(a) * rr); }
+      else { g.moveTo(0, 12); g.bezierCurveTo(-18, 0, -12, -14, 0, -6); g.bezierCurveTo(12, -14, 18, 0, 0, 12); }
+      g.closePath(); g.fill(); g.restore();
+    }
+  } else if (pattern === "propio" && img) {
+    const h = H, w = h * img.width / img.height;
+    for (let x = 0; x < W; x += w) g.drawImage(img, x, 0, w, h);
+  }
+  g.restore();
+  return canvas;
+}
+export function tapeSheet(ctx) {
+  const { el } = ctx;
+  const st = { pattern: "rayas", color: "#E3A6B8", color2: "#FFFFFF", alpha: 0.85, img: null };
+  const cv = el("canvas", { class: "deco-preview" });
+  const paint = () => drawTape(cv, st);
+  const file = el("input", { type: "file", accept: "image/*", hidden: true });
+  file.onchange = async () => {
+    const f = file.files?.[0]; file.value = ""; if (!f) return;
+    try { st.img = await createImageBitmap(f); st.pattern = "propio"; mark(); paint(); } catch { ctx.toast("No pude abrir esa imagen"); }
+  };
+  const chips = el("div", { class: "chips" }, ...TAPES.map(([k, t]) => el("button", { class: "chip", "data-k": k, text: t, onclick: () => {
+    if (k === "propio" && !st.img) { file.click(); return; }
+    st.pattern = k; mark(); paint();
+  } })));
+  const mark = () => { for (const b of chips.children) b.setAttribute("aria-pressed", String(b.dataset.k === st.pattern)); color2Row.hidden = st.pattern === "liso" || st.pattern === "propio"; };
+  const alpha = el("input", { type: "range", min: "0.3", max: "1", step: "0.05", value: String(st.alpha), "aria-label": "Transparencia de la cinta" });
+  alpha.oninput = () => { st.alpha = +alpha.value; paint(); };
+  const color2Row = el("div", { class: "field" }, "Color del dibujo", colorRow(ctx, () => st.color2, c => { st.color2 = c; paint(); }));
+  mark(); paint();
+  ctx.openSheet("Cinta", [
+    el("div", { class: "deco-stage" }, cv),
+    chips,
+    el("div", { class: "field" }, "Color de la cinta", colorRow(ctx, () => st.color, c => { st.color = c; paint(); })),
+    color2Row,
+    el("label", { class: "size-row" }, "Intensidad", alpha),
+    el("p", { class: "muted small-hint", text: "Se agrega como imagen: la mueves, la agrandas y con doble toque la giras." }),
+    file,
+    el("div", { class: "row end" }, el("button", { class: "btn small", onclick: async () => {
+      ctx.closeSheet(); ctx.addImage(await toFile(await drawTape(document.createElement("canvas"), st), "cinta.png"));
     } }, "Agregar a la hoja")),
   ]);
 }
@@ -196,27 +268,38 @@ export async function stickersSheet(ctx) {
   const { el, store } = ctx;
   const lin = await loadLinStickers();
   let mine = await store.getPref("stickers", []);
+  let names = await store.getPref("stickerNames", []); // nombre de cada sticker tuyo (sale del archivo), para buscarlo
+  while (names.length < mine.length) names.push("");
   const input = el("input", { type: "file", accept: "image/png,image/webp,image/jpeg,image/gif", multiple: true, hidden: true });
   const use = async url => { ctx.closeSheet(); const b = await (await fetch(url)).blob(); ctx.addImage(new File([b], "sticker.png", { type: b.type || "image/png" })); };
+  const norm = t => (t || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+  const search = el("input", { type: "search", placeholder: "Buscar sticker", class: "stk-search", autocomplete: "off" });
   const grid = el("div", { class: "stickers" });
   const render = () => {
+    const q = norm(search.value.trim());
+    const ok = n => !q || norm(n).includes(q);
+    const linShown = lin.filter(s => ok(s.name));
+    const mineShown = mine.map((u, i) => [u, i]).filter(([, i]) => ok(names[i] || "mio"));
     grid.replaceChildren(
-      ...lin.map(s => el("button", { class: "stk", "aria-label": "Sticker " + s.name, onclick: () => use(s.url) }, el("img", { src: s.url, alt: "" }))),
-      ...mine.map((u, i) => el("div", { class: "stk-wrap" },
-        el("button", { class: "stk", "aria-label": "Mi sticker " + (i + 1), onclick: () => use(u) }, el("img", { src: u, alt: "" })),
-        el("button", { class: "x", "aria-label": "Quitar este sticker", onclick: async () => { mine.splice(i, 1); await store.setPref("stickers", mine); render(); } }, "✕"))),
-      el("button", { class: "stk stk-add", "aria-label": "Agregar mis stickers", onclick: () => input.click() }, ctx.icon("i-plus")));
+      ...linShown.map(s => el("button", { class: "stk", "aria-label": "Sticker " + s.name, title: s.name, onclick: () => use(s.url) }, el("img", { src: s.url, alt: "" }))),
+      ...mineShown.map(([u, i]) => el("div", { class: "stk-wrap" },
+        el("button", { class: "stk", "aria-label": "Mi sticker " + (names[i] || i + 1), title: names[i] || "", onclick: () => use(u) }, el("img", { src: u, alt: "" })),
+        el("button", { class: "x", "aria-label": "Quitar este sticker", onclick: async () => { mine.splice(i, 1); names.splice(i, 1); await store.setPref("stickers", mine); await store.setPref("stickerNames", names); render(); } }, "✕"))),
+      ...(q ? [] : [el("button", { class: "stk stk-add", "aria-label": "Agregar mis stickers", onclick: () => input.click() }, ctx.icon("i-plus"))]),
+      ...(q && !linShown.length && !mineShown.length ? [el("p", { class: "muted small-hint", text: "No hay stickers con ese nombre." })] : []));
   };
+  search.oninput = render;
   input.onchange = async () => {
     for (const f of input.files) {
       const url = await shrinkToDataUrl(f, 512);
-      if (url) mine.unshift(url);
+      if (url) { mine.unshift(url); names.unshift(f.name.replace(/\.[^.]+$/, "").replace(/[-_]+/g, " ")); }
     }
-    input.value = ""; mine = mine.slice(0, 60);
-    await store.setPref("stickers", mine); render();
+    input.value = ""; mine = mine.slice(0, 60); names = names.slice(0, 60);
+    await store.setPref("stickers", mine); await store.setPref("stickerNames", names); render();
   };
   render();
   ctx.openSheet("Stickers", [
+    search,
     el("p", { class: "muted small-hint", text: lin.length ? "Toca un sticker para pegarlo en la hoja. Con + sumas los tuyos (mejor en PNG con fondo transparente)." : "Toca + para sumar tus stickers (mejor en PNG con fondo transparente). Quedan guardados para usarlos cuando quieras." }),
     grid, input,
   ]);
