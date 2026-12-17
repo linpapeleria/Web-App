@@ -299,7 +299,6 @@ function docMenu(d) {
     menuItem("i-palette", "Color de la interfaz", () => docColorSheet(d), { sub: !d.accent ? "Igual que la app" : d.accent === "auto" ? "Automático" : "Color propio" }),
     menuItem("i-v-fijar", "Abrir siempre en…", () => openViewSheet(d), { sub: d.openView ? OPEN_VIEWS.find(x => x[0] === d.openView)[1] : "La última vista que usaste en este cuaderno" }),
     menuItem("i-type", "Letra al tipear", async () => { await openDoc(d.id); if (R.viewer) typeFontSheet(); }, { sub: typeFont(d.typeFont)?.name || "La del PDF" }),
-    menuItem("i-addpage", "Agregar hojas", async () => { await openDoc(d.id); if (R.viewer) addPagesSheet("end"); }, { sub: "Lisas, rayadas, para tipear, punteadas, cuadriculadas, de otro PDF o una imagen" }),
     menuItem("i-note", "Cambiar nombre", async () => {
       const n = await ask("Cambiar nombre", { label: "Nombre del cuaderno", value: d.name });
       if (n && n.trim()) { d.name = n.trim(); await store.putDoc(d); renderLibrary(); }
@@ -322,6 +321,7 @@ function docMenu(d) {
         ? `Se borrará "${d.name}" de este dispositivo y de tus otros dispositivos. En tu Google Drive queda 30 días en la papelera, por si te arrepientes.`
         : `Se borrará "${d.name}" de este dispositivo, con todo lo que escribiste. No se puede deshacer.`;
       if (await confirmBox("¿Eliminar este cuaderno?", where, "Eliminar", true)) {
+        for (const a of d.audios || []) await store.deleteFile("audio:" + a.id).catch(() => {});
         await store.deleteDoc(d.id); await sync.forget(d); renderLibrary(); toast("Cuaderno eliminado");
       }
     }, { danger: true }),
@@ -1567,7 +1567,7 @@ async function loadPdf(bytes, page = 1) {
     markDirty();
   });
   bus.on("annotationlayerrendered", ({ source }) => { addPhotoSlots(source).catch(e => console.warn(e)); });
-  bus.on("pagerendered", ({ source }) => { addPhotoSlots(source).catch(e => console.warn(e)); });
+  bus.on("pagerendered", ({ source }) => { addPhotoSlots(source).catch(e => console.warn(e)); renderAudioChips(source.div, source.id); });
   bus.on("pagesinit", () => {
     applyView();
     viewer.currentPageNumber = Math.min(R.jumpPage || page, viewer.pagesCount);
@@ -2620,6 +2620,120 @@ function showToolOpts(force = false) {
   addEventListener("resize", fit);
   new MutationObserver(fit).observe($("#reader"), { attributes: true, attributeFilter: ["class", "hidden"] });
 }
+/* ---------- notas de voz ----------
+   Se graban con el micrófono y quedan como un botoncito sobre la hoja (fuera del PDF): se tocan
+   para escuchar, se arrastran para moverlas y con ⋯ se renombran o borran. El audio se guarda
+   en este dispositivo, junto al cuaderno. */
+async function recordSheet() {
+  if (!R.viewer) return;
+  if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) { toast("Este navegador no deja grabar audio"); return; }
+  const page = R.viewer.currentPageNumber;
+  let rec = null, chunks = [], t0 = 0, timer = 0, stream = null, blob = null;
+  const time = el("div", { class: "rec-time", text: "0:00" });
+  const btn = el("button", { class: "rec-btn", "aria-label": "Grabar" }, el("span"));
+  const save = el("div", { class: "rec-save", hidden: true });
+  const fmt = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+  const stopAll = () => { clearInterval(timer); stream?.getTracks().forEach(t => t.stop()); stream = null; };
+  btn.onclick = async () => {
+    if (rec?.state === "recording") { rec.stop(); return; }
+    try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); }
+    catch { toast("No me dejaron usar el micrófono. Revisa el permiso de la app.", 4000); return; }
+    chunks = []; rec = new MediaRecorder(stream);
+    rec.ondataavailable = e => e.data.size && chunks.push(e.data);
+    rec.onstop = () => {
+      stopAll(); btn.classList.remove("on");
+      blob = new Blob(chunks, { type: rec.mimeType || "audio/webm" });
+      const dur = (Date.now() - t0) / 1000, n = (R.meta.audios || []).length + 1;
+      const name = el("input", { type: "text", value: `Audio ${n}`, maxlength: "40", "aria-label": "Nombre del audio" });
+      const player = el("audio", { controls: true, src: URL.createObjectURL(blob) });
+      save.replaceChildren(player, el("label", { class: "field" }, "Nombre", name),
+        el("div", { class: "row end" },
+          el("button", { class: "btn ghost small", onclick: () => { save.hidden = true; blob = null; time.textContent = "0:00"; } }, "Grabar de nuevo"),
+          el("button", { class: "btn small", onclick: async () => {
+            const a = { id: store.newId(), page, name: name.value.trim() || `Audio ${n}`, dur: Math.round(dur), x: 0.72, y: 0.04 + ((R.meta.audios || []).filter(x => x.page === page).length % 8) * 0.06 };
+            await store.putFile("audio:" + a.id, blob);
+            (R.meta.audios ||= []).push(a); await store.putDoc(R.meta);
+            closeSheet(); refreshAudioChips(); toast("Audio guardado en la hoja " + page);
+          } }, "Guardar en la hoja")));
+      save.hidden = false;
+    };
+    rec.start(); t0 = Date.now(); btn.classList.add("on"); save.hidden = true;
+    timer = setInterval(() => { time.textContent = fmt((Date.now() - t0) / 1000); }, 250);
+  };
+  openSheet("Nota de voz", [
+    el("p", { class: "muted small-hint", text: `Se guarda en la hoja ${page}. Toca el círculo para empezar y otra vez para terminar.` }),
+    el("div", { class: "rec-box" }, btn, time), save,
+  ], () => { if (rec?.state === "recording") { rec.onstop = null; rec.stop(); } stopAll(); });
+}
+let audioNow = null; // { id, el: HTMLAudioElement, chip }
+function refreshAudioChips() { document.querySelectorAll("#viewer .page").forEach(p => renderAudioChips(p, +p.dataset.pageNumber)); }
+function renderAudioChips(div, n) {
+  if (!div || !R.meta) return;
+  div.querySelector(".audio-layer")?.remove();
+  const list = (R.meta.audios || []).filter(a => a.page === n);
+  if (!list.length) return;
+  const layer = el("div", { class: "audio-layer" });
+  for (const a of list) {
+    const chip = el("div", { class: "audio-chip" + (audioNow?.id === a.id ? " playing" : ""), style: `left:${a.x * 100}%;top:${a.y * 100}%` },
+      el("button", { class: "ac-play", "aria-label": "Escuchar " + a.name }, icon(audioNow?.id === a.id ? "i-pause" : "i-play")),
+      el("span", { class: "ac-name", text: a.name }),
+      el("button", { class: "ac-more", "aria-label": "Opciones de " + a.name, onclick: e => { e.stopPropagation(); audioMenu(a); } }, icon("i-dots")));
+    chip.querySelector(".ac-play").onclick = () => playAudio(a);
+    // arrastrar para moverlo (el toque corto escucha)
+    chip.addEventListener("pointerdown", e => {
+      if (e.target.closest(".ac-more")) return;
+      e.stopPropagation();
+      const b = div.getBoundingClientRect();
+      const d = { sx: e.clientX, sy: e.clientY, x: a.x, y: a.y, w: b.width, h: b.height, moved: false };
+      const move = ev => {
+        const dx = ev.clientX - d.sx, dy = ev.clientY - d.sy;
+        if (!d.moved && Math.hypot(dx, dy) < 8) return;
+        d.moved = true; ev.preventDefault();
+        a.x = Math.min(0.85, Math.max(0.12, d.x + dx / d.w)); a.y = Math.min(0.97, Math.max(0, d.y + dy / d.h));
+        chip.style.left = a.x * 100 + "%"; chip.style.top = a.y * 100 + "%";
+      };
+      const up = () => {
+        removeEventListener("pointermove", move); removeEventListener("pointerup", up); removeEventListener("pointercancel", up);
+        if (d.moved) { store.putDoc(R.meta); const p = chip.querySelector(".ac-play"); p.dataset.skip = "1"; setTimeout(() => delete p.dataset.skip, 60); }
+      };
+      addEventListener("pointermove", move, { passive: false }); addEventListener("pointerup", up); addEventListener("pointercancel", up);
+    });
+    chip.querySelector(".ac-play").addEventListener("click", e => { if (e.currentTarget.dataset.skip) e.stopImmediatePropagation(); }, true);
+    layer.append(chip);
+  }
+  div.append(layer);
+}
+async function playAudio(a) {
+  if (audioNow?.id === a.id) { audioNow.el.pause(); audioNow = null; refreshAudioChips(); return; }
+  audioNow?.el.pause();
+  const blob = await store.getFile("audio:" + a.id);
+  if (!blob) { toast("No encontré ese audio en este dispositivo"); return; }
+  const au = new Audio(URL.createObjectURL(blob));
+  audioNow = { id: a.id, el: au };
+  au.onended = () => { if (audioNow?.id === a.id) { audioNow = null; refreshAudioChips(); } };
+  au.play().catch(() => toast("No se pudo reproducir"));
+  refreshAudioChips();
+}
+function audioMenu(a) {
+  openSheet(a.name, [
+    menuItem("i-play", audioNow?.id === a.id ? "Pausar" : "Escuchar", () => playAudio(a), { sub: a.dur ? `Dura ${Math.floor(a.dur / 60)}:${String(a.dur % 60).padStart(2, "0")}` : null }),
+    menuItem("i-note", "Cambiar nombre", async () => {
+      const n = await ask("Cambiar nombre", { label: "Nombre del audio", value: a.name });
+      if (n && n.trim()) { a.name = n.trim(); await store.putDoc(R.meta); refreshAudioChips(); }
+    }),
+    menuItem("i-download", "Descargar", async () => {
+      const blob = await store.getFile("audio:" + a.id); if (!blob) return;
+      downloadBlob(blob, safeName(a.name).replace(/\.pdf$/i, "") + (blob.type.includes("mp4") ? ".m4a" : blob.type.includes("ogg") ? ".ogg" : ".webm"));
+    }),
+    menuItem("i-trash", "Borrar", async () => {
+      if (!await confirmBox(`¿Borrar "${a.name}"?`, "Se borra la grabación.", "Borrar", true)) return;
+      if (audioNow?.id === a.id) { audioNow.el.pause(); audioNow = null; }
+      R.meta.audios = R.meta.audios.filter(x => x !== a); await store.putDoc(R.meta);
+      await store.deleteFile("audio:" + a.id); refreshAudioChips();
+    }, { danger: true }),
+  ]);
+}
+
 /* corrector: se marca un rectángulo en la hoja y se tapa con el color del fondo de esa zona
    (va como una imagen más: se mueve, se deshace y sale en el PDF exportado) */
 $("#whiteoutBtn").onclick = () => {
@@ -2825,8 +2939,9 @@ const DECO_CTX = { openSheet, closeSheet, el, toast, colorWheel, store, icon: n 
   addImage: f => f && addStamp(f, "Muévelo o agrándalo. Toca Tipear para terminar. Después: mantenlo apretado para moverlo.") };
 function addMenu() {
   openSheet("Insertar", [
-    menuItem("i-addpage", "Hojas", () => addPagesSheet(), { sub: "Lisas, rayadas, plantillas, de otro PDF o una imagen" }),
+    menuItem("i-addpage", "Agregar hojas", () => addPagesSheet(), { sub: "Lisas, rayadas, plantillas, de otro PDF o una imagen" }),
     menuItem("i-sticker", "Sticker", () => stickersSheet(DECO_CTX), { sub: "Los de Lin y los tuyos, tal cual, sin editar" }),
+    menuItem("i-mic", "Audio", () => recordSheet(), { sub: "Graba una nota de voz en esta hoja" }),
     menuItem("i-palette", "Forma", () => shapesSheet(DECO_CTX), { sub: "Líneas, flechas, rectángulos, círculos, corazones" }),
     menuItem("i-sticker", "Cinta", () => tapeSheet(DECO_CTX), { sub: "Washi tape con rayas, lunares, cuadrillé o tu diseño" }),
   ]);

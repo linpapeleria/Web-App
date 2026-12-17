@@ -533,3 +533,18 @@ body.msel-on .dock-wrap{z-index:27}
 
 .wo-band{position:absolute;border:2px dashed var(--deep);background:rgb(154 114 181 / .15);border-radius:3px;pointer-events:none}
 .wo-hint{font-size:.85rem;padding:0 8px;color:var(--ink)}
+
+.rec-box{display:flex;flex-direction:column;align-items:center;gap:10px;padding:12px 0}
+.rec-btn{width:76px;height:76px;border-radius:50%;border:4px solid var(--line);background:var(--card);display:grid;place-items:center;cursor:pointer}
+.rec-btn span{width:44px;height:44px;border-radius:50%;background:#D9485F;transition:all .2s}
+.rec-btn.on span{width:28px;height:28px;border-radius:7px}
+.rec-time{font-variant-numeric:tabular-nums;font-size:1.4rem;color:var(--ink)}
+.rec-save{display:flex;flex-direction:column;gap:10px}.rec-save audio{width:100%}
+.audio-layer{position:absolute;inset:0;pointer-events:none;z-index:5}
+.audio-chip{position:absolute;pointer-events:auto;display:flex;align-items:center;gap:4px;background:var(--card);border:1px solid var(--line);border-radius:999px;padding:3px 4px 3px 3px;box-shadow:0 2px 8px rgb(0 0 0 / .18);max-width:44%;touch-action:none;transform:translateX(-50%)}
+.audio-chip .ac-play{width:28px;height:28px;border-radius:50%;border:0;background:var(--deep);color:var(--bg);display:grid;place-items:center;flex:none;cursor:pointer}
+.audio-chip .ac-play svg{width:14px;height:14px;fill:currentColor;stroke:currentColor;stroke-width:2.5}
+.audio-chip .ac-name{font-size:.75rem;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.audio-chip .ac-more{border:0;background:none;width:22px;height:22px;display:grid;place-items:center;color:var(--muted);flex:none;cursor:pointer}
+.audio-chip .ac-more svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:2.4}
+.audio-chip.playing{border-color:var(--deep);box-shadow:0 0 0 2px var(--acc)}
