@@ -530,3 +530,6 @@ body.msel-on .dock-wrap{z-index:27}
 #reader .pdfViewer{padding-bottom:24px}
 .dock-wrap{bottom:max(6px,env(safe-area-inset-bottom))}
 .type-opts{display:flex;gap:8px;flex-wrap:wrap}.type-opts .btn{display:inline-flex;align-items:center;gap:6px}.type-opts svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2}
+
+.wo-band{position:absolute;border:2px dashed var(--deep);background:rgb(154 114 181 / .15);border-radius:3px;pointer-events:none}
+.wo-hint{font-size:.85rem;padding:0 8px;color:var(--ink)}

@@ -2570,7 +2570,7 @@ function showToolOpts(force = false) {
     if (!force) { box.hidden = true; return; }
     box.hidden = false;
     $("#optHint").textContent = "";
-    $("#swatches").hidden = true; $("#sizeRange").parentElement.hidden = true; $("#fancyTextBtn").hidden = true;
+    $("#swatches").hidden = true; $("#sizeRange").parentElement.hidden = true; $("#fancyTextBtn").hidden = true; $("#whiteoutBtn").hidden = true;
     $("#typeFontBtn span").textContent = "Letra: " + (typeFont(R.meta?.typeFont)?.name || "la del PDF");
     return;
   }
@@ -2584,6 +2584,7 @@ function showToolOpts(force = false) {
   box.hidden = false;
   $("#optHint").textContent = hints[t] || "";
   $("#fancyTextBtn").hidden = t !== "text";
+  $("#whiteoutBtn").hidden = t !== "eraser";
   const sw = $("#swatches"); sw.replaceChildren(); sw.hidden = !p;
   $("#sizeRange").parentElement.hidden = !p;
   if (!p) return;
@@ -2618,6 +2619,63 @@ function showToolOpts(force = false) {
   new ResizeObserver(fit).observe(document.querySelector(".dock"));
   addEventListener("resize", fit);
   new MutationObserver(fit).observe($("#reader"), { attributes: true, attributeFilter: ["class", "hidden"] });
+}
+/* corrector: se marca un rectángulo en la hoja y se tapa con el color del fondo de esa zona
+   (va como una imagen más: se mueve, se deshace y sale en el PDF exportado) */
+$("#whiteoutBtn").onclick = () => {
+  $("#toolOpts").hidden = true;
+  const cr = container.getBoundingClientRect();
+  const ov = el("div", { class: "msel-overlay wo-overlay", style: `left:${cr.left}px;top:${cr.top}px;width:${cr.width}px;height:${cr.height}px` });
+  const band = el("div", { class: "wo-band", hidden: true }); ov.append(band);
+  const pill = el("div", { class: "zoom-pill msel-pill" }, el("span", { class: "wo-hint", text: "Marca con el dedo lo que quieres tapar" }),
+    el("button", { class: "zp-fit", text: "Listo", onclick: () => end() }));
+  document.body.append(ov, pill);
+  let a = null;
+  const end = () => { ov.remove(); pill.remove(); };
+  ov.addEventListener("pointerdown", e => { a = { x: e.clientX, y: e.clientY }; ov.setPointerCapture(e.pointerId); band.hidden = false; });
+  ov.addEventListener("pointermove", e => {
+    if (!a) return;
+    const l = Math.min(a.x, e.clientX), t = Math.min(a.y, e.clientY);
+    Object.assign(band.style, { left: l - cr.left + "px", top: t - cr.top + "px", width: Math.abs(e.clientX - a.x) + "px", height: Math.abs(e.clientY - a.y) + "px" });
+  });
+  ov.addEventListener("pointerup", async e => {
+    if (!a) return;
+    const r = { left: Math.min(a.x, e.clientX), top: Math.min(a.y, e.clientY), right: Math.max(a.x, e.clientX), bottom: Math.max(a.y, e.clientY) };
+    a = null; band.hidden = true;
+    if (r.right - r.left < 6 || r.bottom - r.top < 4) return;
+    const cx = (r.left + r.right) / 2, cy = (r.top + r.bottom) / 2;
+    const pg = [...document.querySelectorAll("#viewer .page")].find(p => { const b = p.getBoundingClientRect(); return cx >= b.left && cx <= b.right && cy >= b.top && cy <= b.bottom; });
+    if (!pg) { toast("Marca dentro de la hoja"); return; }
+    const b = pg.getBoundingClientRect();
+    const L = Math.max(r.left, b.left), T = Math.max(r.top, b.top), Rr = Math.min(r.right, b.right), B = Math.min(r.bottom, b.bottom);
+    const color = sampleEdgeColor(pg, { left: L, top: T, right: Rr, bottom: B });
+    const c = document.createElement("canvas"); c.width = c.height = 8;
+    const g = c.getContext("2d"); g.fillStyle = color; g.fillRect(0, 0, 8, 8);
+    const file = new File([await new Promise(res => c.toBlob(res, "image/png"))], "corrector.png", { type: "image/png" });
+    ov.style.pointerEvents = "none";
+    await addStampAt(file, +pg.dataset.pageNumber - 1, (L - b.left) / b.width, (T - b.top) / b.height, (Rr - L) / b.width, (B - T) / b.height);
+    R.ui?.unselectAll?.();
+    ov.style.pointerEvents = "";
+    markDirty();
+  });
+};
+/* el color más repetido en el borde del rectángulo (el fondo que rodea lo que se tapa) */
+function sampleEdgeColor(pg, r) {
+  const cv = pg.querySelector(".canvasWrapper canvas"); if (!cv) return "#ffffff";
+  const cb = cv.getBoundingClientRect(), kx = cv.width / cb.width, ky = cv.height / cb.height;
+  const g = cv.getContext("2d", { willReadFrequently: true }), count = new Map();
+  const pick = (x, y) => {
+    const px = Math.round((x - cb.left) * kx), py = Math.round((y - cb.top) * ky);
+    if (px < 0 || py < 0 || px >= cv.width || py >= cv.height) return;
+    const d = g.getImageData(px, py, 1, 1).data, key = [d[0], d[1], d[2]].map(v => Math.min(255, Math.round(v / 6) * 6)).join(",");
+    count.set(key, (count.get(key) || 0) + 1);
+  };
+  try {
+    for (let x = r.left; x <= r.right; x += 3) { pick(x, r.top + 1); pick(x, r.bottom - 1); }
+    for (let y = r.top; y <= r.bottom; y += 3) { pick(r.left + 1, y); pick(r.right - 1, y); }
+  } catch { return "#ffffff"; }
+  const best = [...count.entries()].sort((p, q) => q[1] - p[1])[0];
+  return best ? "rgb(" + best[0] + ")" : "#ffffff";
 }
 $("#typeFontBtn").onclick = () => { $("#toolOpts").hidden = true; typeFontSheet(); };
 // en Nota: texto con las letras lindas (va como imagen, con el color de la nota)
