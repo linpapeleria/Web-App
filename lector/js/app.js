@@ -2492,15 +2492,22 @@ function stopReading() {
 }
 
 /* ---------- vista ---------- */
-/* Si las hojas del PDF ya son dobles (más anchas que altas, como una revista exportada en pliegos),
-   en Revista o Doble página se muestran de a una: si no, quedaban dos pliegos juntos. */
+/* Revistas o libros exportados en pliegos: la portada es una hoja sola y las demás ya vienen de a dos
+   (el doble de ancho y la misma altura). Ahí, en Revista o Doble página, se muestra un pliego por vez.
+   Un cuaderno apaisado u otro documento hoja por hoja sigue en doble página como siempre. */
 async function isWideDoc(pdf) {
   const n = pdf.numPages; if (n < 2) return false;
-  let wide = 0, seen = 0;
-  for (let i = 2; i <= Math.min(n, 13); i++) {
-    try { const vp = (await pdf.getPage(i)).getViewport({ scale: 1 }); seen++; if (vp.width > vp.height * 1.15) wide++; } catch {}
-  }
-  return seen > 0 && wide / seen >= 0.6;
+  const idx = [...new Set([...Array(Math.min(n, 13)).keys()].map(i => i + 1).concat(n))];
+  const sz = [];
+  for (const i of idx) { try { const vp = (await pdf.getPage(i)).getViewport({ scale: 1 }); sz.push({ i, w: vp.width, h: vp.height }); } catch {} }
+  const singles = sz.filter(p => p.h > p.w * 1.05);
+  if (!singles.length) return false;
+  const mid = a => [...a].sort((x, y) => x - y)[Math.floor(a.length / 2)];
+  const w0 = mid(singles.map(p => p.w)), h0 = mid(singles.map(p => p.h));
+  const rest = sz.filter(p => p.i !== 1 && p.i !== n);
+  if (!rest.length) return false;
+  const pliegos = rest.filter(p => Math.abs(p.w - 2 * w0) < 0.12 * 2 * w0 && Math.abs(p.h - h0) < 0.08 * h0).length;
+  return pliegos / rest.length >= 0.6;
 }
 const spreadEff = () => (R.view.spread && R.wideDoc) ? 0 : R.view.spread;
 function applyView() {
