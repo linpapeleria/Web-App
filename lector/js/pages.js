@@ -986,3 +986,14 @@ export async function blockPdf(style) {
   await drawPaper(page, style.endsWith("-lapiz") ? style : style + "-lapiz", doc);
   return save(doc);
 }
+
+/** Pone imágenes JPG sobre las hojas (x, y, ancho y alto de 0 a 1, desde arriba a la izquierda). */
+export async function placeImages(bytes, items) {
+  const doc = await load(bytes);
+  for (const it of items) {
+    const page = doc.getPage(it.page); if (!page) continue;
+    const c = page.getCropBox(), pic = await doc.embedJpg(it.jpg);
+    page.drawImage(pic, { x: c.x + it.x * c.width, y: c.y + c.height - (it.y + it.h) * c.height, width: it.w * c.width, height: it.h * c.height });
+  }
+  return save(doc);
+}

@@ -70,13 +70,20 @@ function readZip(buf) {
 /** Arma la copia con todos los cuadernos. Devuelve { blob, count }. */
 export async function createBackup(onProgress) {
   const docs = await store.listDocs();
-  const entries = [], list = [];
+  const entries = [], list = [], media = [];
   for (let i = 0; i < docs.length; i++) {
     onProgress?.(i + 1, docs.length);
     const blob = await store.getFile(docs[i].id);
     if (!blob) continue;
     entries.push({ name: `pdf/${docs[i].id}.pdf`, data: new Uint8Array(await blob.arrayBuffer()) });
     list.push(docs[i]);
+    // las notas de voz y los videos de cada hoja
+    for (const key of [...(docs[i].audios || []).map(a => "audio:" + a.id), ...(docs[i].videos || []).map(v => "video:" + v.id)]) {
+      const m = await store.getFile(key).catch(() => null); if (!m) continue;
+      const nm = `media/${key.replace(":", "_")}`;
+      entries.push({ name: nm, data: new Uint8Array(await m.arrayBuffer()) });
+      media.push({ key, name: nm, type: m.type || "" });
+    }
   }
   // las letras que subió cada persona también viajan en la copia
   const fonts = [];
@@ -85,7 +92,7 @@ export async function createBackup(onProgress) {
     entries.push({ name: `letras/${f.id}`, data: new Uint8Array(await f.blob.arrayBuffer()) });
     fonts.push({ id: f.id, name: f.name, type: f.blob.type || "" });
   }
-  const manifest = { format: FORMAT, version: 1, created: new Date().toISOString(), docs: list, fonts };
+  const manifest = { format: FORMAT, version: 1, created: new Date().toISOString(), docs: list, fonts, media };
   entries.unshift({ name: "cuadernos.json", data: enc.encode(JSON.stringify(manifest)) });
   return { blob: makeZip(entries), count: list.length };
 }
@@ -109,6 +116,11 @@ export async function restoreBackup(file, onProgress) {
     await store.putFile(doc.id, bytes);
     await store.putDoc(doc);
     added++;
+  }
+  for (const m of manifest.media || []) {
+    const data = files.get(m.name);
+    if (!data || await store.getFile(m.key).catch(() => null)) continue;
+    await store.putFile(m.key, new Blob([data], { type: m.type || "" }));
   }
   const have = (await store.getPref("myFonts", [])) || [];
   let fontsAdded = 0;

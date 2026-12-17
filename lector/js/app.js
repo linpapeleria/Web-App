@@ -330,6 +330,7 @@ function docMenu(d) {
         : `Se borrará "${d.name}" de este dispositivo, con todo lo que escribiste. No se puede deshacer.`;
       if (await confirmBox("¿Eliminar este cuaderno?", where, "Eliminar", true)) {
         for (const a of d.audios || []) await store.deleteFile("audio:" + a.id).catch(() => {});
+        for (const v of d.videos || []) await store.deleteFile("video:" + v.id).catch(() => {});
         await store.deleteDoc(d.id); await sync.forget(d); renderLibrary(); toast("Cuaderno eliminado");
       }
     }, { danger: true }),
@@ -1646,7 +1647,7 @@ async function loadPdf(bytes, page = 1) {
     markDirty();
   });
   bus.on("annotationlayerrendered", ({ source }) => { addPhotoSlots(source).catch(e => console.warn(e)); });
-  bus.on("pagerendered", ({ source }) => { addPhotoSlots(source).catch(e => console.warn(e)); renderAudioChips(source.div, source.id); renderCards(source.div, source.id); });
+  bus.on("pagerendered", ({ source }) => { addPhotoSlots(source).catch(e => console.warn(e)); renderAudioChips(source.div, source.id); renderCards(source.div, source.id); renderVideos(source.div, source.id); });
   bus.on("pagesinit", () => {
     applyView();
     viewer.currentPageNumber = Math.min(R.jumpPage || page, viewer.pagesCount);
@@ -2865,6 +2866,134 @@ function audioMenu(a) {
   ]);
 }
 
+/* ---------- videos en las hojas ----------
+   Se guardan en este dispositivo, junto al cuaderno (no son un link). En la hoja queda un recuadro
+   con la primera imagen: se toca para verlo, se arrastra para moverlo y se agranda desde la esquina.
+   Al exportar el PDF va la imagen del recuadro, porque casi ningún lector de PDF reproduce videos. */
+const VIDEO_MAX_S = 180, VIDEO_MAX_MB = 120;
+function pickVideo() {
+  if (!R.viewer) return;
+  const inp = el("input", { type: "file", accept: "video/*", hidden: true });
+  inp.onchange = () => { const f = inp.files[0]; inp.remove(); if (f) addVideo(f); };
+  document.body.append(inp); inp.click();
+}
+function videoInfo(file) {
+  return new Promise((resolve, reject) => {
+    const v = document.createElement("video"), url = URL.createObjectURL(file);
+    v.muted = true; v.playsInline = true; v.preload = "auto"; v.src = url;
+    const fail = () => { URL.revokeObjectURL(url); reject(new Error("no se pudo leer el video")); };
+    v.onerror = fail;
+    v.onloadedmetadata = () => { v.currentTime = Math.min(0.3, (v.duration || 1) / 2); };
+    v.onseeked = () => {
+      const w = v.videoWidth || 640, h = v.videoHeight || 360, k = Math.min(1, 640 / Math.max(w, h));
+      const c = document.createElement("canvas"); c.width = Math.round(w * k); c.height = Math.round(h * k);
+      c.getContext("2d").drawImage(v, 0, 0, c.width, c.height);
+      const poster = c.toDataURL("image/jpeg", 0.82);
+      URL.revokeObjectURL(url);
+      resolve({ dur: v.duration, ar: h / w, poster });
+    };
+    setTimeout(fail, 20000);
+  });
+}
+async function addVideo(file) {
+  if (file.size > VIDEO_MAX_MB * 1024 * 1024) { toast(`Ese video pesa mucho (más de ${VIDEO_MAX_MB} MB). Recórtalo en la galería y vuelve a probar.`, 5000); return; }
+  busy(true, "Preparando el video…");
+  try {
+    const info = await videoInfo(file);
+    if (info.dur > VIDEO_MAX_S + 1) { busy(false); toast("Ese video dura más de 3 minutos. Recórtalo en la galería y vuelve a probar.", 5000); return; }
+    const page = R.viewer.currentPageNumber, n = (R.meta.videos || []).length + 1;
+    const w = 0.5, pv = R.viewer.getPageView(page - 1), pr = pv ? pv.viewport.height / pv.viewport.width : 1.414;
+    const hFrac = Math.min(0.6, w * info.ar / pr);
+    const vd = { id: store.newId(), page, name: (file.name || "").replace(/\.[^.]+$/, "").slice(0, 40) || `Video ${n}`, dur: Math.round(info.dur),
+      ar: info.ar, poster: info.poster, x: 0.25, y: Math.max(0.04, 0.4 - hFrac / 2), w: hFrac < w * info.ar / pr ? hFrac * pr / info.ar : w };
+    await store.putFile("video:" + vd.id, file);
+    (R.meta.videos ||= []).push(vd); await store.putDoc(R.meta);
+    store.askPersistence?.();
+    busy(false); refreshVideos(); toast("Video guardado en la hoja " + page + ". Tócalo para verlo.");
+  } catch (e) { busy(false); console.error(e); toast("No pude usar ese video: " + e.message, 4000); }
+}
+function refreshVideos() { document.querySelectorAll("#viewer .page").forEach(p => renderVideos(p, +p.dataset.pageNumber)); }
+function renderVideos(div, n) {
+  if (!div || !R.meta) return;
+  div.querySelector(".video-layer")?.remove();
+  const list = (R.meta.videos || []).filter(v => v.page === n);
+  if (!list.length) return;
+  const layer = el("div", { class: "video-layer" });
+  for (const v of list) {
+    const card = el("div", { class: "video-card", style: `left:${v.x * 100}%;top:${v.y * 100}%;width:${v.w * 100}%;aspect-ratio:${1 / (v.ar || 0.5625)}` },
+      el("img", { src: v.poster, alt: "" }),
+      el("span", { class: "vc-play", "aria-hidden": "true" }, icon("i-play")),
+      el("span", { class: "vc-name", text: v.name }),
+      el("button", { class: "vc-more", "aria-label": "Opciones de " + v.name, onclick: e => { e.stopPropagation(); videoMenu(v); } }, icon("i-dots")),
+      el("span", { class: "vc-size", "aria-label": "Agrandar o achicar" }));
+    // arrastrar mueve; desde la esquina, cambia el tamaño; un toque corto lo reproduce
+    card.addEventListener("pointerdown", e => {
+      if (e.target.closest(".vc-more")) return;
+      e.stopPropagation(); e.preventDefault();
+      const b = div.getBoundingClientRect(), resize = !!e.target.closest(".vc-size");
+      const d = { sx: e.clientX, sy: e.clientY, x: v.x, y: v.y, w: v.w, moved: false };
+      const move = ev => {
+        const dx = ev.clientX - d.sx, dy = ev.clientY - d.sy;
+        if (!d.moved && Math.hypot(dx, dy) < 8) return;
+        d.moved = true; ev.preventDefault();
+        if (resize) { v.w = Math.min(0.95 - v.x, Math.max(0.18, d.w + dx / b.width)); card.style.width = v.w * 100 + "%"; }
+        else { v.x = Math.min(1 - v.w, Math.max(0, d.x + dx / b.width)); v.y = Math.min(0.97, Math.max(0, d.y + dy / b.height)); card.style.left = v.x * 100 + "%"; card.style.top = v.y * 100 + "%"; }
+      };
+      const up = () => {
+        removeEventListener("pointermove", move); removeEventListener("pointerup", up); removeEventListener("pointercancel", up);
+        if (d.moved) store.putDoc(R.meta); else if (!resize) playVideo(v);
+      };
+      addEventListener("pointermove", move, { passive: false }); addEventListener("pointerup", up); addEventListener("pointercancel", up);
+    });
+    layer.append(card);
+  }
+  div.append(layer);
+}
+async function playVideo(v) {
+  const blob = await store.getFile("video:" + v.id);
+  if (!blob) { toast("No encontré ese video en este dispositivo"); return; }
+  const url = URL.createObjectURL(blob);
+  const vid = el("video", { src: url, controls: true, autoplay: true, playsinline: true });
+  const close = () => { vid.pause(); URL.revokeObjectURL(url); ov.remove(); removeEventListener("keydown", esc); };
+  const esc = e => { if (e.key === "Escape") close(); };
+  const ov = el("div", { class: "video-viewer", onclick: e => { if (e.target === ov) close(); } },
+    el("button", { class: "icon-btn vv-close", "aria-label": "Cerrar", onclick: close }, icon("i-close")),
+    el("div", { class: "vv-name", text: v.name }), vid);
+  document.body.append(ov); addEventListener("keydown", esc);
+  vid.play?.().catch(() => {});
+}
+function videoMenu(v) {
+  const fmt = s => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+  openSheet(v.name, [
+    menuItem("i-play", "Ver", () => { closeSheet(); playVideo(v); }, { sub: v.dur ? `Dura ${fmt(v.dur)}` : null, keep: true }),
+    menuItem("i-note", "Cambiar nombre", async () => {
+      const n = await ask("Cambiar nombre", { label: "Nombre del video", value: v.name });
+      if (n && n.trim()) { v.name = n.trim().slice(0, 40); await store.putDoc(R.meta); refreshVideos(); }
+    }),
+    menuItem("i-download", "Descargar", async () => {
+      const blob = await store.getFile("video:" + v.id); if (!blob) return;
+      downloadBlob(blob, safeName(v.name).replace(/\.pdf$/i, "") + (blob.type.includes("webm") ? ".webm" : blob.type.includes("quicktime") ? ".mov" : ".mp4"));
+    }),
+    menuItem("i-trash", "Borrar", async () => {
+      if (!await confirmBox(`¿Borrar "${v.name}"?`, "Se borra el video de la hoja y de este dispositivo.", "Borrar", true)) return;
+      R.meta.videos = R.meta.videos.filter(x => x !== v); await store.putDoc(R.meta);
+      await store.deleteFile("video:" + v.id).catch(() => {}); refreshVideos();
+    }, { danger: true }),
+  ]);
+}
+/* al exportar: la imagen de cada video en su lugar */
+async function withVideoPosters(bytes, first = 1, last = Infinity) {
+  const list = (R.meta?.videos || []).filter(v => v.page >= first && v.page <= last && v.poster);
+  if (!list.length) return bytes;
+  const items = [];
+  for (const v of list) {
+    const pv = R.viewer?.getPageView(v.page - 1), pr = pv ? pv.viewport.height / pv.viewport.width : 1.414;
+    const jpg = Uint8Array.from(atob(v.poster.split(",")[1]), c => c.charCodeAt(0));
+    items.push({ page: v.page - first, x: v.x, y: v.y, w: v.w, h: v.w * (v.ar || 0.5625) / pr, jpg });
+  }
+  return (await pageOp("placeImages", bytes, items)).bytes;
+}
+
 /* ---------- tarjetas de estudio: pregunta de un lado, respuesta del otro ----------
    Van sobre la hoja (se tocan para darlas vuelta y se arrastran) y se repasan todas juntas desde ⋯. */
 function refreshCards() { document.querySelectorAll("#viewer .page").forEach(p => renderCards(p, +p.dataset.pageNumber)); }
@@ -3561,6 +3690,7 @@ function addMenu() {
     menuItem("i-sticker", "Sticker", () => stickersSheet(DECO_CTX), { sub: "Los de Lin y los tuyos, tal cual, sin editar" }),
     menuItem("i-scissors", "Recortar sticker", async () => cutoutSticker(DECO_CTX, await pickImageFile()), { sub: "De una foto: rodeas lo que quieres o quitas el fondo" }),
     menuItem("i-mic", "Audio", () => recordSheet(), { sub: "Graba una nota de voz en esta hoja" }),
+    menuItem("i-video", "Video", () => pickVideo(), { sub: "De la galería o la cámara, hasta 3 minutos. Queda guardado en la app" }),
     menuItem("i-card", "Tarjeta de estudio", () => cardEditor(), { sub: "Pregunta de un lado, respuesta del otro" }),
     menuItem("i-palette", "Forma", () => shapesSheet(DECO_CTX), { sub: "Líneas, flechas, rectángulos, círculos, corazones" }),
     menuItem("i-book", "Bloques", () => blocksSheet(), { sub: "Un mapa mental, una lista con casillas y más, sacados de las plantillas" }),
@@ -4569,7 +4699,9 @@ async function exportPdf(how, { name: nm = null, pages = null } = {}) {
     R.dirty = true;
     let bytes = await currentBytes();
     const total = R.viewer?.pagesCount || 0;
-    if (pages && !(pages[0] === 1 && pages[1] === total)) bytes = (await pageOp("extractPages", bytes, pages[0] - 1, pages[1] - 1)).bytes;
+    const partial = pages && !(pages[0] === 1 && pages[1] === total);
+    if (partial) bytes = (await pageOp("extractPages", bytes, pages[0] - 1, pages[1] - 1)).bytes;
+    bytes = await withVideoPosters(bytes, partial ? pages[0] : 1, partial ? pages[1] : Infinity);
     bytes = await withWatermark(bytes);
     const name = safeName(nm || R.meta.name);
     const file = new File([bytes], name, { type: "application/pdf" });
