@@ -20,13 +20,13 @@ export const SHAPES = [
 const toFile = (canvas, name) => new Promise(r => canvas.toBlob(b => r(b ? new File([b], name, { type: "image/png" }) : null), "image/png"));
 
 /* ---------- formas ---------- */
-export function drawShape(canvas, { shape, color, stroke = 8, fill = false }) {
+export function drawShape(canvas, { shape, color, stroke = 8, fill = false, fillColor = null }) {
   const line = shape === "linea" || shape === "flecha";
   const W = line ? 900 : 600, H = line ? 120 : (shape === "burbuja" ? 480 : shape === "corazon" ? 560 : 600);
   canvas.width = W; canvas.height = H;
   const g = canvas.getContext("2d");
   g.clearRect(0, 0, W, H);
-  g.strokeStyle = g.fillStyle = color;
+  g.strokeStyle = color; g.fillStyle = fillColor || color;
   g.lineWidth = stroke; g.lineCap = "round"; g.lineJoin = "round";
   const p = stroke / 2 + 6;
   const done = () => { if (fill && !line) g.fill(); g.stroke(); };
@@ -121,21 +121,23 @@ function colorRow(ctx, get, set) {
 
 export function shapesSheet(ctx) {
   const { el } = ctx;
-  const st = { shape: "rect", color: DECO_COLORS[0], stroke: 10, fill: false };
+  const st = { shape: "rect", color: DECO_COLORS[0], stroke: 10, fill: false, fillColor: DECO_COLORS[1] };
   const cv = el("canvas", { class: "deco-preview" });
   const paint = () => drawShape(cv, st);
   const chips = el("div", { class: "chips" }, ...SHAPES.map(([k, t]) => el("button", { class: "chip", "data-k": k, text: t, onclick: () => { st.shape = k; mark(); paint(); } })));
   const mark = () => { for (const b of chips.children) b.setAttribute("aria-pressed", String(b.dataset.k === st.shape)); };
   const stroke = el("input", { type: "range", min: "2", max: "40", step: "1", value: String(st.stroke), "aria-label": "Grosor" });
   stroke.oninput = () => { st.stroke = +stroke.value; paint(); };
-  const fill = el("input", { type: "checkbox" }); fill.onchange = () => { st.fill = fill.checked; paint(); };
+  const fillColors = el("div", { class: "field", hidden: true }, "Color del relleno", colorRow(ctx, () => st.fillColor, c => { st.fillColor = c; paint(); }));
+  const fill = el("input", { type: "checkbox" }); fill.onchange = () => { st.fill = fill.checked; fillColors.hidden = !st.fill; paint(); };
   mark(); paint();
   ctx.openSheet("Formas", [
     el("div", { class: "deco-stage" }, cv),
     chips,
-    el("div", { class: "field" }, "Color", colorRow(ctx, () => st.color, c => { st.color = c; paint(); })),
+    el("div", { class: "field" }, "Color del trazo", colorRow(ctx, () => st.color, c => { st.color = c; paint(); })),
     el("label", { class: "field" }, "Grosor", stroke),
     el("label", { class: "check-row" }, fill, el("span", { text: "Rellena" })),
+    fillColors,
     el("div", { class: "row end" }, el("button", { class: "btn small", onclick: async () => {
       ctx.closeSheet(); ctx.addImage(await toFile(drawShape(document.createElement("canvas"), st), "forma.png"));
     } }, "Agregar a la hoja")),

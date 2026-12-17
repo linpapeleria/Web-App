@@ -2809,7 +2809,7 @@ async function editImage(hit) {
     file = new File([await (await fetch(url)).blob()], "imagen.png", { type: "image/png" });
   } catch (e) { console.warn(e); }
   if (!file) { toast("No pude abrir esta imagen para editarla"); await backToType(); return; }
-  const { x, y, width: w } = ed, page = hit.page;
+  const { x, y, width: w, height: h0 } = ed, page = hit.page;
   const out = await editPhoto(file, PHOTO_UI, { title: "Editar imagen" });
   if (!out) { await backToType(); return; }
   await setMode(ED.STAMP);
@@ -2821,8 +2821,9 @@ async function editImage(hit) {
   layer.addNewEditor({ bitmapFile: out });
   const ned = await waitNewEditor(page, before);
   if (ned && !ned.parentRotation && ned.width > 0) {
-    const k = w / ned.width;
-    placeEditor(ned, x, y, w, ned.height * k);
+    // si se giró, el recuadro crece: se mantiene el tamaño del dibujo y el centro
+    const nw = w * (out.sizeK || 1), k = nw / ned.width, nh = ned.height * k;
+    placeEditor(ned, x + (w - nw) / 2, y + (h0 - nh) / 2, nw, nh);
   }
   R.ui.unselectAll?.();
   markDirty();
