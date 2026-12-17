@@ -554,3 +554,6 @@ body.msel-on .dock-wrap{z-index:27}
 .pick-row{display:flex;align-items:center;gap:8px}.pick-row .paper-order{position:static;flex:none}
 .pick-row span{flex:1;font-size:.9rem}.pick-row input{width:70px;padding:7px 8px;border:1px solid var(--line);border-radius:10px;font:inherit;background:var(--card);color:var(--ink)}
 .pick-row small{color:var(--muted)}
+
+.wm-box{display:flex;flex-direction:column;gap:8px;padding:4px 0 10px}.wm-box input[type=text]{padding:10px 12px;border:1px solid var(--line);border-radius:10px;font:inherit;background:var(--card);color:var(--ink)}
+.wm-box .seg{align-self:flex-start}

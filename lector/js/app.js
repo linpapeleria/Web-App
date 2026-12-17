@@ -3541,8 +3541,9 @@ function pageMenu(n) {
   ]);
 }
 /* Exportar: nombre, rango de hojas y cómo */
-function exportSheet() {
+async function exportSheet() {
   if (!R.viewer) return;
+  R.wm ||= await store.getPref("watermark", null);
   const total = R.viewer.pagesCount, cur = R.viewer.currentPageNumber;
   let range = "todo";
   const name = el("input", { type: "text", value: R.meta.name, maxlength: "80" });
@@ -3554,13 +3555,44 @@ function exportSheet() {
       range = k; fromTo.hidden = k !== "rango"; chips.querySelectorAll(".chip").forEach(c => c.setAttribute("aria-pressed", String(c.dataset.k === k))); } })));
   const pages = () => range === "todo" ? [1, total] : range === "esta" ? [cur, cur]
     : [Math.max(1, Math.min(total, parseInt(from.value) || 1)), Math.max(1, Math.min(total, parseInt(to.value) || total))].sort((a, b) => a - b);
-  const go = how => { closeSheet(); exportPdf(how, { name: name.value.trim() || R.meta.name, pages: pages() }); };
+  // marca de agua: se guarda como preferencia para la próxima vez
+  const wm = R.wm || { on: false, kind: "texto", text: "", opacity: 0.18, place: "centro", img: null, imgType: "png" };
+  R.wm = wm;
+  const wmOn = el("input", { type: "checkbox" }); wmOn.checked = wm.on;
+  const wmText = el("input", { type: "text", value: wm.text, placeholder: "Tu nombre o tu marca", maxlength: "60" });
+  const wmImgBtn = el("button", { class: "btn ghost small", text: wm.img ? "Cambiar imagen" : "Elegir imagen (PNG con fondo transparente)" });
+  const wmOp = el("input", { type: "range", min: "0.05", max: "0.6", step: "0.01", value: String(wm.opacity), "aria-label": "Transparencia de la marca de agua" });
+  const seg = (k, opts) => el("div", { class: "seg" }, ...opts.map(([v, t]) => el("button", { "data-k": v, text: t, "aria-pressed": String(wm[k] === v), onclick: e => {
+    wm[k] = v; e.currentTarget.parentElement.querySelectorAll("button").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.k === v))); paintWm(); } })));
+  const kindSeg = seg("kind", [["texto", "Texto"], ["imagen", "Imagen"]]), placeSeg = seg("place", [["centro", "En diagonal"], ["abajo", "Abajo"]]);
+  const wmBox = el("div", { class: "wm-box" }, kindSeg, wmText, wmImgBtn, placeSeg, el("label", { class: "size-row" }, "Intensidad", wmOp));
+  const paintWm = () => { wmBox.hidden = !wmOn.checked; wmText.hidden = wm.kind !== "texto"; wmImgBtn.hidden = wm.kind !== "imagen"; };
+  wmOn.onchange = () => { wm.on = wmOn.checked; paintWm(); };
+  wmText.oninput = () => { wm.text = wmText.value; };
+  wmOp.oninput = () => { wm.opacity = +wmOp.value; };
+  wmImgBtn.onclick = async () => {
+    const f = await pickImageFile(); if (!f) return;
+    const isJpg = /jpe?g/.test(f.type);
+    wm.img = new Uint8Array(await f.arrayBuffer()); wm.imgType = isJpg ? "jpg" : "png";
+    if (!/png|jpe?g/.test(f.type)) { // otro formato: se pasa a PNG
+      const bmp = await createImageBitmap(f), c = document.createElement("canvas"); c.width = bmp.width; c.height = bmp.height;
+      c.getContext("2d").drawImage(bmp, 0, 0);
+      wm.img = new Uint8Array(await (await new Promise(r => c.toBlob(r, "image/png"))).arrayBuffer()); wm.imgType = "png";
+    }
+    wmImgBtn.textContent = "Cambiar imagen";
+  };
+  paintWm();
+  const remember = () => store.setPref("watermark", { ...wm });
+  const go = how => { remember(); closeSheet(); exportPdf(how, { name: name.value.trim() || R.meta.name, pages: pages() }); };
   openSheet("Exportar", [
     el("label", { class: "field" }, "Nombre del archivo", name),
     el("div", { class: "field" }, "Hojas", chips), fromTo,
+    el("label", { class: "check-row" }, wmOn, el("span", { text: "Agregar marca de agua" })), wmBox,
     menuItem("i-download", "Descargar PDF", () => go("download"), { keep: true }),
     navigator.canShare ? menuItem("i-export", "Compartir", () => go("share"), { keep: true }) : null,
     menuItem("i-file", "Imprimir", () => { closeSheet(); printDialog(); }, { keep: true }),
+    menuItem("i-book", "Cuadernillo para imprimir", () => { const [a, b] = pages(); remember(); closeSheet(); exportForPrint("cuadernillo", a, b, name.value.trim() || R.meta.name); }, { keep: true, sub: "Dos hojas por carilla: imprimes doble faz, doblas al medio y abrochas" }),
+    menuItem("i-v-recorte", "Para imprenta", () => { const [a, b] = pages(); remember(); closeSheet(); exportForPrint("imprenta", a, b, name.value.trim() || R.meta.name); }, { keep: true, sub: "Con 3 mm de sangrado y marcas de corte" }),
     menuItem("i-image", "Esta hoja como imagen", () => { closeSheet(); pageAsImage(cur); }, { keep: true }),
   ]);
 }
@@ -3858,6 +3890,7 @@ async function exportPdf(how, { name: nm = null, pages = null } = {}) {
     let bytes = await currentBytes();
     const total = R.viewer?.pagesCount || 0;
     if (pages && !(pages[0] === 1 && pages[1] === total)) bytes = (await pageOp("extractPages", bytes, pages[0] - 1, pages[1] - 1)).bytes;
+    bytes = await withWatermark(bytes);
     const name = safeName(nm || R.meta.name);
     const file = new File([bytes], name, { type: "application/pdf" });
     busy(false);
@@ -3865,6 +3898,71 @@ async function exportPdf(how, { name: nm = null, pages = null } = {}) {
       await navigator.share({ files: [file], title: R.meta.name }).catch(() => {});
     } else downloadBlob(file, name);
   } catch (e) { busy(false); toast("No se pudo exportar: " + e.message, 4000); }
+}
+
+async function withWatermark(bytes) {
+  const wm = R.wm;
+  if (!wm?.on || (wm.kind === "texto" ? !wm.text.trim() : !wm.img)) return bytes;
+  const hex = (getComputedStyle(document.documentElement).getPropertyValue("--deep").trim() || "#6B4D84").replace("#", "");
+  const color = [0, 2, 4].map(i => parseInt(hex.slice(i, i + 2), 16) / 255);
+  return (await pageOp("addWatermark", bytes, wm.kind === "texto"
+    ? { text: wm.text.trim(), opacity: wm.opacity, place: wm.place, color: color.some(isNaN) ? undefined : color }
+    : { img: wm.img.slice(), imgType: wm.imgType, opacity: wm.opacity, place: wm.place })).bytes;
+}
+/* Exportar para imprimir: cada hoja se dibuja con todo lo escrito (a 220 ppp) y se arma el PDF:
+   cuadernillo (dos por carilla, en orden de doblado) o imprenta (sangrado y marcas de corte). */
+async function exportForPrint(mode, a, b, nm) {
+  const DPI = 220, s = DPI / 72, BLEED = 8.5; // 3 mm
+  busy(true, "Preparando para imprimir…");
+  let task;
+  try {
+    R.dirty = true;
+    const bytes = await withWatermark(await currentBytes());
+    const boxes = (await pageOp("pageBoxes", bytes.slice())).info;
+    task = pdfjsLib.getDocument({ ...DOC_OPTS, data: bytes });
+    const pd = await task.promise, images = [];
+    let size = null;
+    for (let i = a; i <= b; i++) {
+      $("#busyText").textContent = `Preparando la hoja ${i} de ${b}…`;
+      const p = await pd.getPage(i), vp = p.getViewport({ scale: s });
+      const c = document.createElement("canvas"); c.width = Math.round(vp.width); c.height = Math.round(vp.height);
+      const g = c.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height);
+      await p.render({ canvasContext: g, canvas: c, viewport: vp, annotationMode: AnnotationMode.ENABLE_STORAGE, intent: "print" }).promise;
+      const box = boxes[i - 1], [cx, cy, cw, ch] = box.crop;
+      let out = c, w = cw, h = ch, bl = 0;
+      if (mode === "imprenta") {
+        if (box.trim) { // el PDF trae sangrado: se corta en el TrimBox y se dejan hasta 3 mm alrededor
+          const [tx, ty, tw, th] = box.trim;
+          bl = Math.max(0, Math.min(BLEED, tx - cx, ty - cy, cx + cw - tx - tw, cy + ch - ty - th));
+          w = tw; h = th;
+          out = document.createElement("canvas"); out.width = Math.round((tw + 2 * bl) * s); out.height = Math.round((th + 2 * bl) * s);
+          out.getContext("2d").drawImage(c, -(tx - bl - cx) * s, -(cy + ch - (ty + th + bl)) * s);
+        } else { // sin sangrado: la hoja se agranda apenas para cubrir los 3 mm
+          bl = BLEED;
+          out = document.createElement("canvas"); out.width = Math.round((cw + 2 * bl) * s); out.height = Math.round((ch + 2 * bl) * s);
+          const k = Math.max(out.width / c.width, out.height / c.height), og = out.getContext("2d");
+          og.drawImage(c, (out.width - c.width * k) / 2, (out.height - c.height * k) / 2, c.width * k, c.height * k);
+        }
+      } else if (size && (Math.abs(size[0] - w) > 2 || Math.abs(size[1] - h) > 2)) {
+        // cuadernillo: todas las hojas del tamaño de la primera
+        out = document.createElement("canvas"); out.width = Math.round(size[0] * s); out.height = Math.round(size[1] * s);
+        const og = out.getContext("2d"); og.fillStyle = "#fff"; og.fillRect(0, 0, out.width, out.height);
+        const k = Math.min(out.width / c.width, out.height / c.height);
+        og.drawImage(c, (out.width - c.width * k) / 2, (out.height - c.height * k) / 2, c.width * k, c.height * k);
+        [w, h] = size;
+      }
+      if (!size) size = [w, h];
+      const blob = await new Promise(r => out.toBlob(r, "image/jpeg", 0.92));
+      images.push({ jpg: new Uint8Array(await blob.arrayBuffer()), w, h, b: bl });
+    }
+    $("#busyText").textContent = "Armando el PDF…";
+    const res = await pageOp(mode === "cuadernillo" ? "imposeBooklet" : "imposePrinter", images);
+    const fname = safeName(nm + (mode === "cuadernillo" ? " - cuadernillo" : " - imprenta"));
+    busy(false);
+    downloadBlob(new File([res.bytes], fname, { type: "application/pdf" }), fname);
+    toast(mode === "cuadernillo" ? `Listo: ${res.count} hoja${res.count === 1 ? "" : "s"} para imprimir doble faz (girando por el lado corto)` : "Listo, con sangrado y marcas de corte", 5000);
+  } catch (e) { busy(false); console.error(e); toast("No se pudo: " + e.message, 4000); }
+  finally { task?.destroy(); }
 }
 
 /* ---------- pantalla vertical u horizontal ----------

@@ -891,3 +891,75 @@ export async function setFieldFont(bytes, fontBytes, key = "") {
   }
   return { bytes: await save(doc), count: n };
 }
+
+/* ---------- exportar para imprimir ---------- */
+/** Tamaño visible (CropBox) y corte (TrimBox, si trae sangrado) de cada hoja. */
+export async function pageBoxes(bytes) {
+  const doc = await load(bytes);
+  const info = doc.getPages().map(p => {
+    const c = p.getCropBox(), t = trimOf(p);
+    return { crop: [c.x, c.y, c.width, c.height], trim: t ? [t.x, t.y, t.width, t.height] : null };
+  });
+  return { bytes, info };
+}
+/** Cuadernillo: dos hojas por carilla en el orden para imprimir doble faz, doblar y abrochar.
+    images: [{ jpg, w, h }] en puntos, todas del mismo tamaño. */
+export async function imposeBooklet(images) {
+  const doc = await PDFDocument.create();
+  const w = images[0].w, h = images[0].h, n = images.length, N = Math.ceil(n / 4) * 4;
+  const emb = [];
+  for (const im of images) emb.push(await doc.embedJpg(im.jpg));
+  const put = (page, i, x) => { if (i < n) page.drawImage(emb[i], { x, y: 0, width: w, height: h }); };
+  for (let k = 0; k < N / 4; k++) {
+    const front = doc.addPage([2 * w, h]), back = doc.addPage([2 * w, h]);
+    put(front, N - 1 - 2 * k, 0); put(front, 2 * k, w);
+    put(back, 2 * k + 1, 0); put(back, N - 2 - 2 * k, w);
+  }
+  return { bytes: await save(doc), count: N / 4 };
+}
+/** Imprenta: cada hoja con sangrado y marcas de corte. images: [{ jpg, w, h, b }]: w y h son el
+    corte, b el sangrado (la imagen ya trae el sangrado alrededor). */
+export async function imposePrinter(images) {
+  const doc = await PDFDocument.create();
+  const slug = 22, K = rgb(0, 0, 0);
+  for (const im of images) {
+    const b = im.b, W = im.w + 2 * (b + slug), H = im.h + 2 * (b + slug);
+    const p = doc.addPage([W, H]);
+    p.drawImage(await doc.embedJpg(im.jpg), { x: slug, y: slug, width: im.w + 2 * b, height: im.h + 2 * b });
+    const x0 = slug + b, y0 = slug + b, x1 = x0 + im.w, y1 = y0 + im.h, gap = b + 3, len = 14, t = 0.3;
+    for (const x of [x0, x1]) for (const [y, d] of [[y0, -1], [y1, 1]]) p.drawLine({ start: { x, y: y + d * gap }, end: { x, y: y + d * (gap + len) }, thickness: t, color: K });
+    for (const y of [y0, y1]) for (const [x, d] of [[x0, -1], [x1, 1]]) p.drawLine({ start: { x: x + d * gap, y }, end: { x: x + d * (gap + len), y }, thickness: t, color: K });
+    // las cajas para la imprenta: corte y sangrado
+    p.setTrimBox(x0, y0, im.w, im.h);
+    p.setBleedBox(slug, slug, im.w + 2 * b, im.h + 2 * b);
+  }
+  return { bytes: await save(doc), count: images.length };
+}
+
+/** Marca de agua en todas las hojas: un texto o una imagen, en diagonal al centro o abajo. */
+export async function addWatermark(bytes, { text = "", img = null, imgType = "png", opacity = 0.18, place = "centro", color = [0.42, 0.30, 0.52] } = {}) {
+  const doc = await load(bytes);
+  const font = text ? await doc.embedFont(StandardFonts.HelveticaBold) : null;
+  const pic = img ? (imgType === "jpg" ? await doc.embedJpg(img) : await doc.embedPng(img)) : null;
+  const ink = rgb(...color);
+  for (const p of doc.getPages()) {
+    const { x: cx, y: cy, width: w, height: h } = p.getCropBox();
+    if (pic) {
+      const k = (place === "centro" ? 0.5 : 0.22) * w / pic.width, iw = pic.width * k, ih = pic.height * k;
+      const x = cx + (w - iw) / 2, y = place === "centro" ? cy + (h - ih) / 2 : cy + 18;
+      p.drawImage(pic, { x, y, width: iw, height: ih, opacity });
+    } else if (text) {
+      if (place === "centro") {
+        const diag = Math.hypot(w, h) * 0.7;
+        const size = Math.min(72, diag / Math.max(1, font.widthOfTextAtSize(text, 1)));
+        const tw = font.widthOfTextAtSize(text, size), a = Math.atan2(h, w);
+        p.drawText(text, { x: cx + w / 2 - Math.cos(a) * tw / 2 + Math.sin(a) * size * 0.35, y: cy + h / 2 - Math.sin(a) * tw / 2 - Math.cos(a) * size * 0.35,
+          size, font, color: ink, opacity, rotate: degrees(a * 180 / Math.PI) });
+      } else {
+        const size = 9, tw = font.widthOfTextAtSize(text, size);
+        p.drawText(text, { x: cx + (w - tw) / 2, y: cy + 14, size, font, color: ink, opacity: Math.min(1, opacity * 3) });
+      }
+    }
+  }
+  return save(doc);
+}
