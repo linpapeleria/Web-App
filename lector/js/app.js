@@ -4,7 +4,7 @@ import * as pdfjsLib from "../vendor/pdfjs/pdf.min.mjs";
 import { createBackup, restoreBackup } from "./backup.js";
 import { editPhoto } from "./photo.js";
 import { makeCurl, snapPage } from "./curl.js";
-import { shapesSheet, textSheet, stickersSheet, lineFile, FONTS } from "./decorar.js";
+import { shapesSheet, textSheet, stickersSheet, tapeSheet, lineFile, FONTS, allStickers } from "./decorar.js";
 import { applyAccent, colorDialog, colorWheel, wheelButton, pickColor, normHex, ACCENT_PRESETS } from "./theme.js";
 import * as store from "./store.js";
 import { loadMyFonts, addMyFont, removeMyFont, typeFonts, typeFont, typeFontBytes } from "./letras.js";
@@ -239,7 +239,11 @@ function docMenu(d) {
     menuItem("i-up", "Mover a estantería", () => moveToShelf(d), { sub: "Agrupa tus agendas, libros y cuadernos" }),
     d.lock ? menuItem("i-lock", "Quitar candado", () => removeLock(d), { sub: "Te pide el PIN" })
       : menuItem("i-lock", "Poner candado", () => setLock(d), { sub: "Pide un PIN para abrirlo en esta app" }),
-    menuItem("i-palette", "Portada y hojas", async () => { await openDoc(d.id); if (R.viewer) coverAndPagesSheet(); }, { sub: "Cambiar la portada y cuántas hojas tiene" }),
+    menuItem("i-palette", "Portada y hojas", async () => {
+      // desde la biblioteca se edita sin abrir el cuaderno (si tiene candado, primero se abre para pedir la clave)
+      if (d.lock && !unlocked.has(d.id)) { await openDoc(d.id); if (R.viewer) coverAndPagesSheet(); }
+      else coverAndPagesSheet(d.id);
+    }, { sub: "Cambiar la portada y cuántas hojas tiene" }),
     menuItem("i-v-girar", "Pantalla", () => orientSheet(d), { sub: ORIENTS.find(x => x[0] === (d.orient || ""))[1] }),
     menuItem("i-palette", "Color de la interfaz", () => docColorSheet(d), { sub: !d.accent ? "Igual que la app" : d.accent === "auto" ? "Automático" : "Color propio" }),
     menuItem("i-v-fijar", "Abrir siempre en…", () => openViewSheet(d), { sub: d.openView ? OPEN_VIEWS.find(x => x[0] === d.openView)[1] : "La última vista que usaste en este cuaderno" }),
@@ -330,6 +334,8 @@ function inkFor(hex) {
   return (0.299 * r + 0.587 * g + 0.114 * b) < 150 ? "#FAF6F2" : "#4A3A57";
 }
 const COVER_STYLES = ["Liso", "Rayas", "Lunares", "Estrellas", "Marco"];
+// tamaños de hoja para un cuaderno nuevo (en puntos de PDF)
+const PAPER_SIZES = [["a4", "A4", [595.28, 841.89]], ["a5", "A5", [419.53, 595.28]], ["carta", "Carta", [612, 792]]];
 const DECO_KINDS = COVER_STYLES.filter(d => d !== "Liso");
 const TEMPLATE_KEYS = ["semanal", "mensual", "habitos", "pendientes", "rutina", "alastair"];
 const PAPER_NAME = { lisa: "liso", rayada: "rayado", punteada: "punteado", cuadriculada: "cuadriculado",
@@ -363,6 +369,7 @@ async function coverPicker({ initial = null, initialOwn = null, title, reopen })
   const st = { kind: "color", color: COVER_COLORS[0], title: true, ...(initial || {}) };
   if (st.title === undefined) st.title = true;
   st.decos = decoList(st);
+  st.stickers = (st.stickers || []).map(s => ({ ...s }));
   delete st.deco; delete st.decoColor;
   if (st.kind === "lin" && !designs[st.i]) Object.assign(st, { kind: "color" });
   let target = "bg";   // qué cambia de color: "bg" (fondo) o el nombre de un adorno puesto
@@ -428,6 +435,19 @@ async function coverPicker({ initial = null, initialOwn = null, title, reopen })
     else if (t) { const d = decoOf(t); if (v) d.fade = v; else delete d.fade; }
     paint();
   };
+  // stickers sobre la portada: se tocan para sumarlos, se arrastran en la vista previa
+  const stickerOf = k => /^s:\d+$/.test(k) ? st.stickers[+k.slice(2)] : null;
+  const stickerPick = el("div", { class: "cover-stickers" });
+  allStickers(store).then(list => stickerPick.replaceChildren(...list.map(src => el("button", { class: "cs-item", "aria-label": "Poner este sticker",
+    onclick: () => { st.stickers.push({ src, x: 0.5, y: 0.74, w: 0.28, rot: 0 }); target = "s:" + (st.stickers.length - 1); paint(); } },
+    el("img", { src, alt: "" }))))).catch(() => {});
+  const stSize = el("input", { type: "range", min: "0.06", max: "0.9", step: "0.01", "aria-label": "Tamaño del sticker" });
+  const stRot = el("input", { type: "range", min: "-180", max: "180", step: "1", "aria-label": "Girar el sticker" });
+  stSize.oninput = () => { const s = stickerOf(target); if (s) { s.w = +stSize.value; paint(); } };
+  stRot.oninput = () => { const s = stickerOf(target); if (s) { s.rot = +stRot.value; paint(); } };
+  const stickerCtl = el("div", { class: "cover-sub", hidden: true },
+    el("label", { class: "size-row" }, "Tamaño", stSize), el("label", { class: "size-row" }, "Girar", stRot),
+    el("p", { class: "muted small-hint", text: "Arrastra el sticker en la vista previa para moverlo." }));
   const hint = el("p", { class: "muted small-hint" });
   // tipografía del nombre
   const fontChips = el("div", { class: "chips" }, ...FONTS.map(f => el("button", { class: "chip", "data-k": f.name, text: f.name,
@@ -443,19 +463,25 @@ async function coverPicker({ initial = null, initialOwn = null, title, reopen })
     const hasStar = !onImg || st.title !== false; // la estrella va debajo del nombre
     if (target === "star" && (!hasStar || st.noStar)) target = "bg";
     if (target === "title" && !hasStar) target = "bg";
-    if (target !== "bg" && target !== "box" && target !== "star" && target !== "title" && !decoOf(target)) target = "bg";
+    if (target !== "bg" && target !== "box" && target !== "star" && target !== "title" && !decoOf(target) && !stickerOf(target)) target = "bg";
     titleRow.hidden = !onImg; titleChk.checked = st.title !== false;
     const tlist = [["bg", onImg ? "Recuadro del nombre" : "Fondo"], ...(onImg ? [] : [["box", "Recuadro del nombre"]]),
-      ...(hasStar ? [["title", "Título"], ["star", st.noStar ? "+ Estrella" : "Estrella"]] : []), ...st.decos.map(d => [d.k, d.k])];
-    const withX = k => (k === "box" && st.box) || (k === "star" && !st.noStar);
+      ...(hasStar ? [["title", "Título"], ["star", st.noStar ? "+ Estrella" : "Estrella"]] : []), ...st.decos.map(d => [d.k, d.k]),
+      ...st.stickers.map((s, i) => ["s:" + i, "Sticker " + (i + 1)])];
+    const withX = k => (k === "box" && st.box) || (k === "star" && !st.noStar) || !!stickerOf(k);
     targets.replaceChildren(...tlist.map(([k, t]) => el("button", { class: "chip", "data-k": k, "aria-pressed": String(k === target),
       onclick: e => {
         if (k === "box" && e.target.closest(".chip-x")) { delete st.box; target = "bg"; paint(); return; }
         if (k === "star" && e.target.closest(".chip-x")) { st.noStar = true; target = "bg"; paint(); return; }
+        if (stickerOf(k) && e.target.closest(".chip-x")) { st.stickers.splice(+k.slice(2), 1); target = "bg"; paint(); return; }
         if (k === "star" && st.noStar) delete st.noStar;
         target = k; paint();
-      } }, el("span", { text: t }), ...(withX(k) ? [el("span", { class: "chip-x", role: "button", "aria-label": k === "star" ? "Quitar estrella" : "Quitar recuadro", text: "✕" })] : []))));
+      } }, el("span", { text: t }), ...(withX(k) ? [el("span", { class: "chip-x", role: "button", "aria-label": k === "star" ? "Quitar estrella" : stickerOf(k) ? "Quitar sticker" : "Quitar recuadro", text: "✕" })] : []))));
     for (const b of fontChips.children) b.setAttribute("aria-pressed", String(b.dataset.k === (st.font || FONTS[0].name)));
+    { const s = stickerOf(target);
+      stickerCtl.hidden = !s; colors.hidden = !!s; if (s) customPanel.hidden = true;
+      preview.classList.toggle("cp-big", !!s);
+      if (s) { stSize.value = s.w; stRot.value = s.rot || 0; } }
     { const t = st.kind === "none" ? null : fadeTarget();
       const shown = t === "box" ? (onImg ? st.title !== false : (!!st.box || st.decos.length > 0)) : !!t;
       fadeRow.hidden = !shown;
@@ -472,9 +498,9 @@ async function coverPicker({ initial = null, initialOwn = null, title, reopen })
       : st.kind === "color" ? "Puedes poner varios adornos; con la ✕ quitas uno. En \"Color de\" eliges qué pintas: el fondo, el título, su recuadro, la estrella o un adorno."
       : "Toca dos veces la vista previa (o Editar imagen) para recortarla, darle forma o ponerle filtros. Puedes poner varios adornos encima; con la ✕ quitas uno.";
     const my = ++painting;
-    const c = document.createElement("canvas"); c.width = 168; c.height = 238;
+    const c = document.createElement("canvas"); c.width = 336; c.height = 476;
     if (none) { preview.replaceChildren(el("span", { class: "cp-none", text: "Sin portada" })); return; }
-    await drawCover(c.getContext("2d"), 168, 238, st, own, title()).catch(e => console.warn(e));
+    await drawCover(c.getContext("2d"), 336, 476, st, own, title()).catch(e => console.warn(e));
     if (my === painting) preview.replaceChildren(c);
   }
   let editing = false;
@@ -484,7 +510,9 @@ async function coverPicker({ initial = null, initialOwn = null, title, reopen })
     try { await editCoverImageNow(file); } finally { editing = false; }
   }
   async function editCoverImageNow(file) {
-    let src = file || own?.file; // la imagen como está ahora, con los cambios ya hechos
+    // se edita la foto original con los ajustes que ya tenía (si los hay), así un filtro no se suma a otro
+    const fromOrig = !file && !!(own?.state && own?.orig);
+    let src = file || (fromOrig ? own.orig : own?.file);
     const baked = !file && !!own?.baked;
     if (!src && st.kind === "lin") src = await (await fetch(st.design.url)).blob();
     if (!src) return;
@@ -493,10 +521,14 @@ async function coverPicker({ initial = null, initialOwn = null, title, reopen })
       await drawOwn(cv.getContext("2d"), 1240, 1754, { file: src, isPdf: true });
       src = new File([await new Promise(r => cv.toBlob(r, "image/png"))], "portada.png", { type: "image/png" });
     }
-    const out = await editPhoto(src, PHOTO_UI, { aspect: 1240 / 1754, outW: 1240, title: "Imagen de portada" });
+    // encima de la foto se ve la portada como va quedando (nombre y adornos), pero los cambios son solo de la foto
+    const overlay = document.createElement("canvas"); overlay.width = 620; overlay.height = 877;
+    await drawCoverTop(overlay.getContext("2d"), 620, 877, { ...st, kind: "own" }, title()).catch(() => {});
+    const out = await editPhoto(src, PHOTO_UI, { aspect: 1240 / 1754, outW: 1240, title: "Imagen de portada",
+      initial: fromOrig ? own.state : null, overlay });
     reopen();
     if (!out) { paint(); return; }
-    own = { file: out, orig: src, ...(baked ? { baked: true } : {}) };
+    own = { file: out, orig: src, state: out.peState || null, ...(baked ? { baked: true } : {}) };
     st.kind = "own";
     if (target === "bg" && st.decos.length) target = st.decos[st.decos.length - 1].k;
     paint();
@@ -504,19 +536,37 @@ async function coverPicker({ initial = null, initialOwn = null, title, reopen })
   ownInput.onchange = () => { const f = ownInput.files?.[0]; ownInput.value = ""; if (f) editCoverImage(f); };
   // doble toque o doble clic sobre la vista previa: editar la imagen
   let lastTap = 0;
-  preview.addEventListener("pointerup", () => {
+  // arrastrar el sticker elegido sobre la vista previa
+  let stDrag = null;
+  const stMove = e => {
+    const s = stickerOf(target); if (!s) return;
+    const r = preview.getBoundingClientRect();
+    s.x = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)); s.y = Math.min(1, Math.max(0, (e.clientY - r.top) / r.height));
+    paint();
+  };
+  preview.addEventListener("pointerdown", e => {
+    if (!stickerOf(target)) return;
+    stDrag = e.pointerId; try { preview.setPointerCapture(e.pointerId); } catch {}
+    e.preventDefault(); stMove(e);
+  });
+  preview.addEventListener("pointermove", e => { if (stDrag === e.pointerId) stMove(e); });
+  preview.addEventListener("pointercancel", () => { stDrag = null; });
+  preview.addEventListener("pointerup", e => {
+    if (stDrag !== null) { stDrag = null; lastTap = 0; return; }
     const now = Date.now();
     if (now - lastTap < 350 && (st.kind === "own" || st.kind === "lin")) { lastTap = 0; editCoverImage(); } else lastTap = now;
   });
   preview.addEventListener("keydown", e => { if (e.key === "Enter" && (st.kind === "own" || st.kind === "lin")) editCoverImage(); });
   const node = el("div", { class: "field" }, "Portada",
     el("div", { class: "cover-row" }, el("div", { class: "cover-left" }, preview, editBtn),
-      el("div", { class: "cover-opts" }, others, el("div", { class: "cover-sub" }, "Color de", targets), colors, fadeRow, decos)),
+      el("div", { class: "cover-opts" }, others, el("div", { class: "cover-sub" }, "Color de", targets), colors, fadeRow, decos,
+        el("div", { class: "cover-sub" }, "Stickers", stickerPick), stickerCtl)),
     titleRow, fontRow, customPanel, hint, ownInput);
   paint();
   return { node, paint, state: () => {
     const cover = { ...st };
     if (cover.kind === "own" && own?.baked) cover.baked = true; else delete cover.baked;
+    if (cover.kind === "own" && own?.state) cover.photo = own.state; else delete cover.photo;
     return { cover, own };
   } };
 }
@@ -528,9 +578,9 @@ async function saveCoverImage(id, cover, own) {
   }
 }
 /** Una hoja del cuaderno abierto como imagen (para usarla de fondo de portada). */
-async function firstPageImage(n) {
-  if (!R.pdf) return null;
-  const p = await R.pdf.getPage(n);
+async function firstPageImage(n, pdf = R.pdf) {
+  if (!pdf) return null;
+  const p = await pdf.getPage(n);
   const vp1 = p.getViewport({ scale: 1 }), vp = p.getViewport({ scale: 1240 / vp1.width });
   const c = document.createElement("canvas"); c.width = Math.round(vp.width); c.height = Math.round(vp.height);
   const g = c.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height);
@@ -545,7 +595,8 @@ async function loadCoverImage(id) {
 }
 const coverMeta = c => ({ kind: c.kind, ...(c.kind === "color" ? { color: c.color } : c.kind === "lin" ? { i: c.i, color: c.color } : { color: c.color }), decos: decoList(c).map(d => ({ ...d })), title: c.title !== false,
   ...(c.font ? { font: c.font } : {}), ...(c.kind === "color" && c.box ? { box: c.box } : {}), ...(c.boxFade ? { boxFade: c.boxFade } : {}),
-  ...(c.starColor ? { starColor: c.starColor } : {}), ...(c.starFade ? { starFade: c.starFade } : {}), ...(c.noStar ? { noStar: true } : {}), ...(c.titleColor ? { titleColor: c.titleColor } : {}), ...(c.baked ? { baked: true } : {}) });
+  ...(c.starColor ? { starColor: c.starColor } : {}), ...(c.starFade ? { starFade: c.starFade } : {}), ...(c.noStar ? { noStar: true } : {}), ...(c.titleColor ? { titleColor: c.titleColor } : {}), ...(c.baked ? { baked: true } : {}), ...(c.kind === "own" && c.photo ? { photo: c.photo } : {}),
+  ...(c.stickers?.length ? { stickers: c.stickers.map(s => ({ ...s })) } : {}) });
 /** Adornos de una portada, también de las guardadas antes (un solo adorno en "deco"). */
 function decoList(c) {
   if (Array.isArray(c?.decos)) return c.decos.filter(d => d && DECO_KINDS.includes(d.k)).map(d => ({ k: d.k, color: d.color || null, ...(d.fade ? { fade: d.fade } : {}) }));
@@ -570,6 +621,11 @@ async function newNotebookSheet() {
   const { pdfs, onlyPdf, fillHint } = pdf; function syncPdfOpts() { pdf.sync(); }
   let openView = "";
   const viewRow = el("div", { class: "field" }, "Se abre en", openViewChips(() => openView, k => { openView = k; }));
+  // tamaño de las hojas
+  let paperSize = "a4";
+  const sizeChips = el("div", { class: "chips" }, ...PAPER_SIZES.map(([k, label]) => el("button", { class: "chip", type: "button", "data-k": k,
+    "aria-pressed": String(k === paperSize), onclick: e => { paperSize = k; sizeChips.querySelectorAll(".chip").forEach(c => c.setAttribute("aria-pressed", String(c === e.currentTarget))); } }, label)));
+  const sizeRow = el("div", { class: "field" }, "Tamaño", sizeChips);
   // estantería donde queda guardado
   let shelfId = "";
   const shelfChips = el("div", { class: "chips" });
@@ -592,6 +648,7 @@ async function newNotebookSheet() {
     el("div", { class: "field" }, "Hojas", papers),
     pdf.node,
     countLabel,
+    sizeRow,
     fillHint,
     viewRow,
     shelfRow,
@@ -606,8 +663,9 @@ async function newNotebookSheet() {
       busy(true, "Creando tu cuaderno…");
       try {
         let jpg = null;
-        if (cover.kind !== "none") jpg = await coverJpg(cover, own, label);
-        let { bytes } = await pageOp("newNotebook", style === "ninguna" ? "lisa" : style, n, jpg, label);
+        const size = PAPER_SIZES.find(x => x[0] === paperSize)[2];
+        if (cover.kind !== "none") jpg = await coverJpg(cover, own, label, size);
+        let { bytes } = await pageOp("newNotebook", style === "ninguna" ? "lisa" : style, n, jpg, label, size);
         let total = n + (jpg ? 1 : 0);
         if (cycle) {
           $("#busyText").textContent = `Armando ${want} hojas con tus PDF…`;
@@ -714,9 +772,24 @@ function paperChips(get, set, { withNone = false } = {}) {
 }
 
 /* "Portada y hojas" de un cuaderno que ya existe: cambiar o quitar la portada y la cantidad de hojas */
-async function coverAndPagesSheet() {
-  if (!R.viewer || !R.meta) return;
-  const m = R.meta, total = R.pdf?.numPages || R.viewer.pagesCount;
+async function coverAndPagesSheet(libId = null) {
+  // libId: se abre desde la biblioteca, sin abrir el cuaderno
+  let m, total, libPdf = null, libTask = null;
+  if (libId) {
+    m = await store.getDoc(libId);
+    const file = m && await store.getFile(libId).catch(() => null);
+    if (!file) { toast("No encontré ese cuaderno"); return; }
+    busy(true, "Abriendo la portada…");
+    try {
+      libTask = pdfjsLib.getDocument({ ...DOC_OPTS, data: new Uint8Array(await file.arrayBuffer()) });
+      libPdf = await libTask.promise;
+    } catch (e) { busy(false); toast("No se pudo abrir: " + e.message, 4000); return; }
+    busy(false);
+    total = libPdf.numPages;
+  } else {
+    if (!R.viewer || !R.meta) return;
+    m = R.meta; total = R.pdf?.numPages || R.viewer.pagesCount;
+  }
   let style = m.paper || "rayada";
   let body;
   const reopen = () => openSheet("Portada y hojas", body);
@@ -727,10 +800,11 @@ async function coverAndPagesSheet() {
   // una imagen sacada de la hoja ya trae el nombre y los adornos dibujados: no se vuelven a poner encima
   let fromPage = !!savedOwn && (initial?.baked || /^(hoja-)?portada\.jpg$/.test(savedOwn.orig?.name || ""));
   if (!savedOwn && (!initial || initial.kind === "own")) {
-    const file = await firstPageImage(1).catch(() => null);
+    const file = await firstPageImage(1, libPdf || R.pdf).catch(() => null);
     if (file) { savedOwn = { file, orig: file }; fromPage = true; }
   }
   if (fromPage) savedOwn.baked = true;
+  else if (savedOwn && initial?.photo) savedOwn.state = initial.photo;
   const init = savedOwn ? { ...(initial || {}), kind: "own", ...(fromPage ? { title: false, decos: [] } : {}) } : initial;
   const picker = await coverPicker({ initial: init, initialOwn: savedOwn, title: () => m.name, reopen });
   const keep = el("input", { type: "checkbox" }); keep.checked = true;
@@ -768,17 +842,21 @@ async function coverAndPagesSheet() {
     const removing = !changeCover ? 0 : cover.kind === "none" && replace.checked ? 1 : 0;
     const onlyPdfs = pdf.pdfs.length > 0 && pdf.onlyPdf.checked, cycle = pdf.pdfs.length > 0 && !onlyPdfs && style === "ninguna";
     const cut = onlyPdfs || !touched ? 0 : total - removing - want + (changeCover && cover.kind !== "none" && !replace.checked ? 1 : 0);
-    if (cut > 0 && !(await confirmBox("¿Quitar hojas del final?", `Se borran las últimas ${cut} hoja${cut === 1 ? "" : "s"}, con lo que tengan escrito.`, "Quitar", true))) { reopen(); return; }
+    if (cut > 0 && !(await confirmBox("¿Quitar hojas del final?", cut === 1 ? "Se borra la última hoja, con lo que tenga escrito." : `Se borran las últimas ${cut} hojas, con lo que tengan escrito.`, "Quitar", true))) { reopen(); return; }
     const okCut = Math.max(0, cut);
     closeSheet();
     busy(true, "Acomodando tu cuaderno…");
     try {
-      R.dirty = true;
-      let bytes = await currentBytes();
+      if (!libId) R.dirty = true;
+      let bytes = libId ? new Uint8Array(await (await store.getFile(m.id)).arrayBuffer()) : await currentBytes();
+      let allowed = okCut; // hojas que se pueden ir: las que confirmaste y la portada que se reemplaza
       if (changeCover) {
+        if (replace.checked) allowed += 1;
         if (cover.kind === "none") { if (replace.checked && total > 1) bytes = (await pageOp("deletePage", bytes, 0)).bytes; }
         else {
-          const jpg = await coverJpg(cover, own, m.name);
+          let size = null;
+          try { const vp = (await (libPdf || R.pdf).getPage(1)).getViewport({ scale: 1 }); size = [vp.width, vp.height]; } catch {}
+          const jpg = await coverJpg(cover, own, m.name, size);
           bytes = (await pageOp("setCover", bytes, jpg, replace.checked)).bytes;
         }
       }
@@ -802,8 +880,9 @@ async function coverAndPagesSheet() {
         if (want < now && now - want !== okCut) {
           busy(false);
           const gone = now - want;
-          if (!(await confirmBox("¿Quitar hojas del final?", `El cuaderno tiene ${now} hojas. Se borran las últimas ${gone}, con lo que tengan escrito.`, "Quitar", true))) { await loadPdf(new Uint8Array(await (await store.getFile(m.id)).arrayBuffer()), 1); return; }
+          if (!(await confirmBox("¿Quitar hojas del final?", `El cuaderno tiene ${now} hojas. ${gone === 1 ? "Se borra la última, con lo que tenga escrito." : `Se borran las últimas ${gone}, con lo que tengan escrito.`}`, "Quitar", true))) { if (!libId) await loadPdf(new Uint8Array(await (await store.getFile(m.id)).arrayBuffer()), 1); return; }
           busy(true, "Acomodando tu cuaderno…");
+          allowed += gone;
           bytes = (await pageOp("removeFrom", bytes, want)).bytes;
         } else if (want < now) bytes = (await pageOp("removeFrom", bytes, want)).bytes;
         if (!cycle) {
@@ -815,10 +894,25 @@ async function coverAndPagesSheet() {
           }
         }
       }
+      // red de seguridad: si quedaron menos hojas de las que tienen que quedar, no se guarda nada
+      const check = await pageOp("pageCount", bytes); bytes = check.bytes;
+      if (check.count < total - allowed) throw new Error(`iban a quedar ${check.count} de ${total} hojas, así que no guardé nada`);
       await store.putFile(m.id, bytes);
       if (changeCover) { Object.assign(m, { coverMade: cover.kind !== "none", coverDesign: cover.kind === "none" ? null : coverMeta(cover) }); await saveCoverImage(m.id, cover, own); }
       if (style !== "ninguna") m.paper = style;
       m.updated = Date.now();
+      if (libId) {
+        // se queda en la biblioteca: solo se actualiza la tarjeta
+        const t = pdfjsLib.getDocument({ ...DOC_OPTS, data: bytes.slice() });
+        const pdfNew = await t.promise;
+        m.pages = pdfNew.numPages;
+        m.thumb = await renderThumb(await pdfNew.getPage(1), 300);
+        await t.destroy(); libTask?.destroy();
+        await refreshAutoAccent(m);
+        await store.putDoc(m);
+        busy(false); await renderLibrary(); toast("Listo");
+        return;
+      }
       await store.putDoc(m);
       await loadPdf(new Uint8Array(await (await store.getFile(m.id)).arrayBuffer()), 1);
       busy(false); toast("Listo");
@@ -833,6 +927,10 @@ async function drawCover(g, W, H, cover, own, text) {
     const blob = await (await fetch(cover.design.url)).blob();
     await drawOwn(g, W, H, { file: blob, isPdf: /pdf/i.test(blob.type) || /\.pdf$/i.test(cover.design.url) });
   } else { g.fillStyle = cover.color.bg; g.fillRect(0, 0, W, H); }
+  await drawCoverTop(g, W, H, cover, text);
+}
+/** Lo que va encima del fondo de la portada: adornos, recuadro, nombre y estrella. */
+async function drawCoverTop(g, W, H, cover, text) {
   const onColor = cover.kind === "color", list = decoList(cover);
   for (const d of list) drawDeco(g, W, H, d.k, d.color || (onColor ? cover.color.ink : "#FFFFFF"), d.color ? 0.9 : onColor ? 0.16 : 0.85, d.fade);
   const font = cover.font;
@@ -843,6 +941,21 @@ async function drawCover(g, W, H, cover, own, text) {
     if (cover.box) await drawCoverTitle(g, W, H, { bg: cover.box, ink: inkFor(cover.box), solid: true, starInk: cover.color.ink, fade, ...sk }, "con", text, font);
     else await drawCoverTitle(g, W, H, { ...cover.color, fade, ...sk }, list.length ? "con" : "Liso", text, font);
   } else if (cover.title !== false && text) await drawCoverTitle(g, W, H, { ...(cover.color || COVER_COLORS[0]), fade: cover.boxFade || 0, ...sk }, "con", text, font); // sobre imagen: siempre con recuadro para que se lea
+  await drawCoverStickers(g, W, H, cover.stickers);
+}
+/* stickers de la portada: { src, x, y (centro, de 0 a 1), w (ancho, de 0 a 1), rot (grados) } */
+const stickerImgs = new Map();
+function stickerImg(src) {
+  if (!stickerImgs.has(src)) stickerImgs.set(src, new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = src; }));
+  return stickerImgs.get(src);
+}
+async function drawCoverStickers(g, W, H, list) {
+  for (const s of list || []) {
+    let img; try { img = await stickerImg(s.src); } catch { continue; }
+    const w = s.w * W, h = w * img.height / img.width;
+    g.save(); g.translate(s.x * W, s.y * H); g.rotate((s.rot || 0) * Math.PI / 180);
+    g.drawImage(img, -w / 2, -h / 2, w, h); g.restore();
+  }
 }
 function drawDeco(g, W, H, deco, color, alpha, fade = 0) {
   const u = W / 1240; // escala respecto de la hoja grande
@@ -914,8 +1027,8 @@ async function drawOwn(g, W, H, own) {
   src.close?.(); task?.destroy();
 }
 /** Dibuja la portada final (A4, 1240×1754 px) y la devuelve como JPG. */
-async function coverJpg(cover, own, text) {
-  const W = 1240, H = 1754;
+async function coverJpg(cover, own, text, size = null) {
+  const W = 1240, H = size ? Math.round(W * size[1] / size[0]) : 1754;
   const c = document.createElement("canvas"); c.width = W; c.height = H;
   const g = c.getContext("2d");
   await drawCover(g, W, H, cover, own, text);
@@ -1427,7 +1540,7 @@ function applyMode(announce = true) {
   r.classList.toggle("lectura", on);
   r.classList.remove("barras");
   const b = $("#modeBtn");
-  b.querySelector("use").setAttribute("href", on ? "#i-pen" : "#i-book");
+  b.querySelector("use").setAttribute("href", on ? "#i-pen" : "#i-read");
   b.setAttribute("aria-label", on ? "Pasar a modo edición" : "Pasar a modo lectura");
   b.title = on ? "Modo edición" : "Modo lectura";
   if (on) { if (R.tool !== "type") setTool("type"); $("#toolOpts").hidden = true; }
@@ -1733,6 +1846,14 @@ async function pageTextFor(n) {
   // también lo tipeado en las casillas de esta hoja
   const typed = [...document.querySelectorAll(`.page[data-page-number="${n}"] .annotationLayer input[type=text], .page[data-page-number="${n}"] .annotationLayer textarea`)].map(i => i.value.trim()).filter(Boolean);
   return [text, ...typed].join(". ").replace(/\s+/g, " ").replace(/(\.\s*){2,}/g, ". ").trim();
+}
+/* traducir: lo que marcaste, o el texto de la hoja, se abre en el traductor de Google */
+async function translatePage() {
+  let text = (window.getSelection?.()?.toString() || "").trim();
+  if (!text && R.viewer) text = (await pageTextFor(R.viewer.currentPageNumber)).trim();
+  if (!text.replace(/[.\s]/g, "")) { toast("Esta hoja no tiene texto para traducir. Si es una imagen o un escaneo, no hay letras."); return; }
+  text = text.replace(/\s+/g, " ").slice(0, 4500);
+  window.open("https://translate.google.com/?sl=auto&tl=es&op=translate&text=" + encodeURIComponent(text), "_blank", "noopener");
 }
 async function readAloud() {
   const native = nativeTTS();
@@ -2271,6 +2392,7 @@ function showToolOpts() {
   if (!p && t !== "eraser") { box.hidden = true; return; }
   box.hidden = false;
   $("#optHint").textContent = hints[t] || "";
+  $("#fancyTextBtn").hidden = t !== "text";
   const sw = $("#swatches"); sw.replaceChildren(); sw.hidden = !p;
   $("#sizeRange").parentElement.hidden = !p;
   if (!p) return;
@@ -2286,17 +2408,40 @@ function showToolOpts() {
     if (!c) return;
     p.color = c; applyToolParams(); showToolOpts(); store.setPref("tools", R.toolPrefs);
   } }));
+  sw.append(el("button", { class: "sw sw-drop", "aria-label": "Cuentagotas: tomar un color de la hoja", title: "Cuentagotas",
+    onclick: () => { box.hidden = true; R.picking = t; container.classList.add("picking"); toast("Toca la hoja donde está el color que quieres", 3000); } }, icon("i-drop")));
   const r = $("#sizeRange");
   const ranges = { pen: [1, 12], marker: [6, 30], text: [8, 40] };
   [r.min, r.max] = ranges[t]; r.value = p.size;
   $("#sizeLabel").textContent = t === "text" ? "Tamaño" : "Grosor";
 }
+// en Nota: texto con las letras lindas (va como imagen, con el color de la nota)
+$("#fancyTextBtn").onclick = () => { $("#toolOpts").hidden = true; textSheet(DECO_CTX, { color: R.toolPrefs.text?.color }); };
 $("#sizeRange").oninput = e => {
   const p = R.toolPrefs[R.tool]; if (!p) return;
   p.size = +e.target.value; applyToolParams(); store.setPref("tools", R.toolPrefs);
 };
 // cerrar opciones al tocar la página
 container.addEventListener("pointerdown", () => { if (R.tool !== "eraser") $("#toolOpts").hidden = true; }, true);
+// cuentagotas: el próximo toque en la hoja toma el color de ese punto
+window.addEventListener("pointerdown", e => {
+  const t = R.picking; if (!t || !container.contains(e.target)) return;
+  e.preventDefault(); e.stopImmediatePropagation();
+  R.picking = null; container.classList.remove("picking");
+  const cv = [...document.querySelectorAll(".page .canvasWrapper canvas")].find(c => { const r = c.getBoundingClientRect(); return e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom; });
+  if (!cv) { toast("Toca dentro de la hoja"); return; }
+  const r = cv.getBoundingClientRect();
+  let hex = null;
+  try {
+    const d = cv.getContext("2d", { willReadFrequently: true }).getImageData(Math.floor((e.clientX - r.left) * cv.width / r.width), Math.floor((e.clientY - r.top) * cv.height / r.height), 1, 1).data;
+    hex = "#" + [d[0], d[1], d[2]].map(v => v.toString(16).padStart(2, "0")).join("").toUpperCase();
+  } catch (err) { console.warn(err); }
+  if (!hex) { toast("No pude tomar ese color"); return; }
+  const p = R.toolPrefs[t]; if (!p) return;
+  p.color = hex; store.setPref("tools", R.toolPrefs);
+  if (R.tool !== t) setTool(t); else { applyToolParams(); showToolOpts(); }
+  toast("Color tomado: " + hex);
+}, true);
 
 // Borrador: toca un elemento agregado para eliminarlo (no dibuja)
 container.addEventListener("pointerdown", e => {
@@ -2417,10 +2562,10 @@ const DECO_CTX = { openSheet, closeSheet, el, toast, colorWheel, store, icon: n 
   addImage: f => f && addStamp(f, "Muévelo o agrándalo. Toca Tipear para terminar. Después: mantenlo apretado para moverlo.") };
 function addMenu() {
   openSheet("Insertar", [
-    menuItem("i-image", "Imagen", () => $("#imageInput").click(), { sub: "Una foto tuya, con recorte, formas, filtros y borde" }),
+    menuItem("i-addpage", "Hojas", () => addPagesSheet(), { sub: "Lisas, rayadas, plantillas, de otro PDF o una imagen" }),
     menuItem("i-sticker", "Sticker", () => stickersSheet(DECO_CTX), { sub: "Los de Lin y los tuyos, tal cual, sin editar" }),
-    menuItem("i-type", "Texto con tipografía", () => textSheet(DECO_CTX), { sub: "Letras lindas para títulos" }),
     menuItem("i-palette", "Forma", () => shapesSheet(DECO_CTX), { sub: "Líneas, flechas, rectángulos, círculos, corazones" }),
+    menuItem("i-sticker", "Cinta", () => tapeSheet(DECO_CTX), { sub: "Washi tape con rayas, lunares, cuadrillé o tu diseño" }),
   ]);
 }
 async function addStamp(file, msg) {
@@ -2758,7 +2903,7 @@ async function editImage(hit) {
     file = new File([await (await fetch(url)).blob()], "imagen.png", { type: "image/png" });
   } catch (e) { console.warn(e); }
   if (!file) { toast("No pude abrir esta imagen para editarla"); await backToType(); return; }
-  const { x, y, width: w } = ed, page = hit.page;
+  const { x, y, width: w, height: h0 } = ed, page = hit.page;
   const out = await editPhoto(file, PHOTO_UI, { title: "Editar imagen" });
   if (!out) { await backToType(); return; }
   await setMode(ED.STAMP);
@@ -2770,8 +2915,9 @@ async function editImage(hit) {
   layer.addNewEditor({ bitmapFile: out });
   const ned = await waitNewEditor(page, before);
   if (ned && !ned.parentRotation && ned.width > 0) {
-    const k = w / ned.width;
-    placeEditor(ned, x, y, w, ned.height * k);
+    // si se giró, el recuadro crece: se mantiene el tamaño del dibujo y el centro
+    const nw = w * (out.sizeK || 1), k = nw / ned.width, nh = ned.height * k;
+    placeEditor(ned, x + (w - nw) / 2, y + (h0 - nh) / 2, nw, nh);
   }
   R.ui.unselectAll?.();
   markDirty();
@@ -2901,11 +3047,11 @@ $("#moreBtn").onclick = () => {
       menuItem("i-palette", v.warm ? "Papel blanco" : "Papel cálido", () => setView({ warm: !v.warm }), { sub: v.warm ? "Vuelve al blanco de siempre" : "Un tono crema que cansa menos la vista" }),
       menuItem("i-sound", R.sound ? "Sin sonido al pasar hoja" : "Sonido al pasar hoja", () => toggleSound(), { sub: "En Página por página y Revista o libro" }),
       menuItem("i-type", "Leer en voz alta", () => readAloud(), { sub: "Lee el texto de esta hoja" }),
+      menuItem("i-search", "Traducir", () => translatePage(), { sub: "Lo que marcaste, o el texto de esta hoja, en el traductor de Google" }),
       menuItem("i-type", v.showFields ? "Ocultar las casillas para tipear" : "Mostrar las casillas para tipear", () => setView({ showFields: !v.showFields }),
         { sub: v.showFields ? "La agenda se ve más limpia" : "Marca en lila dónde puedes escribir" }),
       menuItem("i-type", "Letra al tipear", () => typeFontSheet(), { sub: typeFont(R.meta?.typeFont)?.name || "La del PDF" })),
     group("Insertar",
-      matchMedia("(max-width:520px)").matches ? menuItem("i-addpage", "Agregar hojas", () => addPagesSheet(), { sub: "Lisas, rayadas, plantillas, de otro PDF o una imagen" }) : null,
       menuItem("i-palette", "Portada y hojas", () => coverAndPagesSheet(), { sub: "Cambiar la portada y cuántas hojas tiene" }),
       menuItem("i-book", "Unir con otro cuaderno", () => joinSheet(), { sub: "Sus hojas se suman al final de este" })),
     group("Hojas",

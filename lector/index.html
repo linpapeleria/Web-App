@@ -24,6 +24,8 @@
     <symbol id="i-v-girar" viewBox="0 0 24 24"><rect x="7" y="3" width="10" height="16" rx="2"/><path d="M3 14a9 9 0 0 0 7 7M10 21l.5-2.5M10 21l-2.5-.5"/></symbol>
     <symbol id="i-v-fijar" viewBox="0 0 24 24"><path d="M9 3h6l-1 6 3 3H7l3-3z"/><path d="M12 12v9"/></symbol>
     <symbol id="i-v-recorte" viewBox="0 0 24 24"><path d="M6 2v16h16"/><path d="M2 6h16v16"/></symbol>
+    <symbol id="i-drop" viewBox="0 0 24 24"><path d="M14.5 4.5l5 5M17 7l-9.5 9.5L5 19l2.5-2.5L17 7z"/><path d="M13 5.5l5.5 5.5M16 3.5a2.1 2.1 0 0 1 3 3L17.5 8"/></symbol>
+    <symbol id="i-read" viewBox="0 0 24 24"><path d="M12 6.5C9.5 4.8 6.3 4.3 3 5v13.5c3.3-.7 6.5-.2 9 1.5 2.5-1.7 5.7-2.2 9-1.5V5c-3.3-.7-6.5-.2-9 1.5z"/><path d="M12 6.5V20"/></symbol>
     <symbol id="i-book" viewBox="0 0 24 24"><path d="M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3z"/><path d="M5 17a3 3 0 0 1 3-3h11"/></symbol>
     <symbol id="i-file" viewBox="0 0 24 24"><path d="M6 3h8l5 5v13H6z"/><path d="M14 3v5h5"/></symbol>
     <symbol id="i-dots" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="19" cy="12" r="1.4"/></symbol>
@@ -104,7 +106,7 @@
     <button class="icon-btn" id="sideBtn" aria-label="Páginas, índice y marcadores"><svg><use href="#i-side"/></svg></button>
     <div class="rd-title"><b id="docTitle">Cuaderno</b><span id="saveState" class="save-state">Guardado</span></div>
     <button class="pager" id="pageBtn" aria-label="Ir a una página"><span id="pageNum">1</span> / <span id="pageCount">1</span></button>
-    <button class="icon-btn" id="modeBtn" aria-label="Pasar a modo lectura" title="Modo lectura"><svg><use href="#i-book"/></svg></button>
+    <button class="icon-btn" id="modeBtn" aria-label="Pasar a modo lectura" title="Modo lectura"><svg><use href="#i-read"/></svg></button>
     <button class="icon-btn" id="selectBtn" aria-label="Seleccionar o rodear varias cosas" title="Seleccionar" aria-pressed="false"><svg><use href="#i-select"/></svg></button>
     <button class="icon-btn" id="insertBtn" aria-label="Insertar imagen, sticker, texto o forma" title="Insertar"><svg><use href="#i-insert"/></svg></button>
     <button class="icon-btn" id="bookmarkBtn" aria-label="Marcar esta página"><svg><use href="#i-star"/></svg></button>
@@ -148,6 +150,7 @@
     <div class="tool-opts" id="toolOpts" hidden>
       <div class="swatches" id="swatches"></div>
       <label class="size-row"><span id="sizeLabel">Grosor</span><input type="range" id="sizeRange" min="1" max="20" value="2"></label>
+      <button class="btn ghost small fancy-text-btn" id="fancyTextBtn" hidden><svg><use href="#i-type"/></svg>Letras lindas</button>
       <div class="opt-hint" id="optHint"></div>
     </div>
     <nav class="dock" aria-label="Herramientas">

@@ -103,23 +103,40 @@ async function loadImage(file) {
 
 /**
  * ui: { openSheet, closeSheet, el, toast }
- * opts: { aspect?: number (fija la proporción), shape?: string (fija la forma), outW?: number, title?: string }
+ * opts: { aspect?: number (fija la proporción), shape?: string (fija la forma), outW?: number, title?: string,
+ *         initial?: ajustes de una edición anterior (encuadre, filtro, borde), overlay?: canvas que se dibuja encima
+ *         de la vista previa (por ejemplo el nombre y los adornos de la portada) y no forma parte de la foto }
  */
 export async function editPhoto(file, ui, opts = {}) {
   const { openSheet, closeSheet, el } = ui;
   let img;
   try { img = await loadImage(file); } catch { ui.toast?.("No pude abrir esa imagen"); return null; }
   const locked = opts.aspect != null;
+  const base = img; // la foto sin girar
+  // girar: la foto se dibuja girada en un lienzo más grande (con lo de afuera transparente)
+  const rotated = deg => {
+    const a = ((deg % 360) + 360) % 360;
+    if (!a) return base;
+    const r = a * Math.PI / 180, cs = Math.abs(Math.cos(r)), sn = Math.abs(Math.sin(r));
+    const c = document.createElement("canvas");
+    c.width = Math.round(base.width * cs + base.height * sn); c.height = Math.round(base.width * sn + base.height * cs);
+    const g = c.getContext("2d"); g.translate(c.width / 2, c.height / 2); g.rotate(r);
+    g.imageSmoothingQuality = "high"; g.drawImage(base, -base.width / 2, -base.height / 2);
+    return c;
+  };
   const st = {
-    img, cx: img.width / 2, cy: img.height / 2, zoom: 1,
+    img, angle: 0, cx: img.width / 2, cy: img.height / 2, zoom: 1,
     shape: opts.shape || "recta", filter: "original", amount: 1, border: null,
     ratio: locked ? null : "orig",
   };
+  if (opts.initial) for (const k of ["angle", "cx", "cy", "zoom", "shape", "filter", "amount", "border", "ratio"]) if (opts.initial[k] !== undefined) st[k] = opts.initial[k];
+  if (locked) st.angle = 0;
+  if (st.angle) st.img = rotated(st.angle);
   const aspect = () => {
     if (locked) return opts.aspect;
     if (SQUARE_SHAPES.has(st.shape)) return 1;
     const r = RATIOS.find(x => x[0] === st.ratio)?.[2];
-    return r || img.width / img.height;
+    return r || st.img.width / st.img.height;
   };
 
   return new Promise(resolve => {
@@ -135,6 +152,7 @@ export async function editPhoto(file, ui, opts = {}) {
       const a = aspect(), box = Math.min(320, (stage.clientWidth || 320) - 16), dpr = Math.min(2, window.devicePixelRatio || 1);
       let w = box, h = box / a; if (h > 300) { h = 300; w = h * a; }
       drawPhoto(view, st, Math.round(w * dpr), Math.round(h * dpr));
+      if (opts.overlay) view.getContext("2d").drawImage(opts.overlay, 0, 0, view.width, view.height);
       view.style.width = w + "px"; view.style.height = h + "px";
     }); };
 
@@ -166,11 +184,23 @@ export async function editPhoto(file, ui, opts = {}) {
     const amountRow = el("label", { class: "size-row pe-amount", hidden: true }, "Intensidad", amount);
 
     zoom.oninput = () => { st.zoom = +zoom.value; paint(); };
+    // girar (no en la portada: la hoja tiene que quedar llena)
+    const turn = el("input", { type: "range", min: "-180", max: "180", step: "1", value: String(st.angle), "aria-label": "Girar" });
+    const setAngle = deg => {
+      st.angle = Math.max(-180, Math.min(180, deg)); turn.value = st.angle;
+      st.img = rotated(st.angle); st.cx = st.img.width / 2; st.cy = st.img.height / 2; paint();
+    };
+    turn.oninput = () => setAngle(+turn.value);
+    const turnRow = locked ? null : el("div", { class: "field" }, "Girar",
+      el("div", { class: "size-row" },
+        el("button", { class: "btn ghost small", "aria-label": "Girar a la izquierda", onclick: () => setAngle(st.angle - 90 < -180 ? st.angle + 270 : st.angle - 90) }, "↺"),
+        turn,
+        el("button", { class: "btn ghost small", "aria-label": "Girar a la derecha", onclick: () => setAngle(st.angle + 90 > 180 ? st.angle - 270 : st.angle + 90) }, "↻")));
     amount.oninput = () => { st.amount = +amount.value; paint(); };
 
     // arrastrar para mover, pellizcar o rueda para acercar
     const pts = new Map(); let pinch0 = null;
-    const scaleImgPerPx = () => { const a = aspect(); let cw = img.width / img.height > a ? img.height * a : img.width; cw /= st.zoom; return cw / view.clientWidth; };
+    const scaleImgPerPx = () => { const a = aspect(), img = st.img; let cw = img.width / img.height > a ? img.height * a : img.width; cw /= st.zoom; return cw / view.clientWidth; };
     view.addEventListener("pointerdown", e => { view.setPointerCapture(e.pointerId); pts.set(e.pointerId, [e.clientX, e.clientY]); if (pts.size === 2) { const [p, q] = [...pts.values()]; pinch0 = { d: Math.hypot(p[0] - q[0], p[1] - q[1]), z: st.zoom }; } });
     view.addEventListener("pointermove", e => {
       if (!pts.has(e.pointerId)) return;
@@ -204,7 +234,9 @@ export async function editPhoto(file, ui, opts = {}) {
       const jpg = locked && st.shape === "recta";
       const blob = await new Promise(r => c.toBlob(r, jpg ? "image/jpeg" : "image/png", 0.92));
       if (done) return;
-      finish(blob ? new File([blob], jpg ? "foto.jpg" : "foto.png", { type: jpg ? "image/jpeg" : "image/png" }) : null);
+      const out = blob ? new File([blob], jpg ? "foto.jpg" : "foto.png", { type: jpg ? "image/jpeg" : "image/png" }) : null;
+      if (out) { const { img: _i, ...keep } = st; out.peState = keep; out.sizeK = st.img.width / base.width; } // para volver a editar desde la foto original
+      finish(out);
       closeSheet();
     };
     const okBtn = el("button", { class: "btn small pe-ok", onclick: ok }, "Listo");
@@ -213,6 +245,7 @@ export async function editPhoto(file, ui, opts = {}) {
     const body = [
       stage,
       el("label", { class: "size-row" }, "Acercar", zoom),
+      turnRow,
       locked ? null : el("div", { class: "field" }, "Forma", shapes),
       locked ? null : el("div", { class: "field" }, "Proporción", ratios),
       el("div", { class: "field" }, "Filtro", filters, amountRow),
@@ -222,7 +255,10 @@ export async function editPhoto(file, ui, opts = {}) {
         cancelBtn, okBtn),
     ].filter(Boolean);
     openSheet(opts.title || "Tu foto", body, () => { if (!working) finish(null); });
-    mark(shapes, st.shape); mark(ratios, st.ratio); mark(filters, "original"); mark(borders, "none");
+    mark(shapes, st.shape); mark(ratios, st.ratio); mark(filters, st.filter);
+    mark(borders, st.border ? (BORDERS.find(b => b[2] === st.border)?.[0] || "otro") : "none");
+    if (st.border && !BORDERS.some(b => b[2] === st.border)) otherDot.style.background = st.border;
+    zoom.value = st.zoom; amount.value = st.amount; amountRow.hidden = st.filter === "original";
     ratios.classList.toggle("dim", SQUARE_SHAPES.has(st.shape));
     requestAnimationFrame(paint);
   });
