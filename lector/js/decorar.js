@@ -14,6 +14,12 @@ export const FONTS = [
   { name: "Nunito", css: '600 {s}px "Nunito", system-ui, sans-serif' },
   { name: "Arimo (tipo Arial)", css: '400 {s}px "Arimo", Arial, sans-serif' },
   { name: "Tinos (tipo Times)", css: '400 {s}px "Tinos", "Times New Roman", serif' },
+  { name: "EB Garamond", css: '500 {s}px "EB Garamond", serif' },
+  { name: "Lato", css: '400 {s}px "Lato", sans-serif' },
+  { name: "Montserrat", css: '500 {s}px "Montserrat", sans-serif' },
+  { name: "Poppins", css: '500 {s}px "Poppins", sans-serif' },
+  { name: "Roboto", css: '400 {s}px "Roboto", sans-serif' },
+  { name: "Jost (tipo Futura)", css: '500 {s}px "Jost", sans-serif' },
 ];
 export const SHAPES = [
   ["linea", "Línea"], ["flecha", "Flecha"], ["rect", "Rectángulo"], ["redondeado", "Redondeado"],

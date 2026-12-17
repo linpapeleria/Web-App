@@ -15,6 +15,12 @@
 @font-face{font-family:"Nunito";font-weight:600;font-display:swap;src:url(../vendor/fonts/nunito-latin-600-normal.woff2) format("woff2")}
 @font-face{font-family:"Arimo";font-weight:400;font-display:swap;src:url(../vendor/fonts/arimo-latin-400-normal.woff2) format("woff2")}
 @font-face{font-family:"Tinos";font-weight:400;font-display:swap;src:url(../vendor/fonts/tinos-latin-400-normal.woff2) format("woff2")}
+@font-face{font-family:"EB Garamond";font-weight:500;font-display:swap;src:url(../vendor/fonts/eb-garamond-latin-500-normal.woff2) format("woff2")}
+@font-face{font-family:"Lato";font-weight:400;font-display:swap;src:url(../vendor/fonts/lato-latin-400-normal.woff2) format("woff2")}
+@font-face{font-family:"Montserrat";font-weight:500;font-display:swap;src:url(../vendor/fonts/montserrat-latin-500-normal.woff2) format("woff2")}
+@font-face{font-family:"Poppins";font-weight:500;font-display:swap;src:url(../vendor/fonts/poppins-latin-500-normal.woff2) format("woff2")}
+@font-face{font-family:"Roboto";font-weight:400;font-display:swap;src:url(../vendor/fonts/roboto-latin-400-normal.woff2) format("woff2")}
+@font-face{font-family:"Jost";font-weight:500;font-display:swap;src:url(../vendor/fonts/jost-latin-500-normal.woff2) format("woff2")}
 
 :root{
   --bg:#FAF6F2; --card:#FFFFFF; --ink:#2F2A36; --muted:#77707D; --line:#E6DDE4;
