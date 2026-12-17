@@ -196,6 +196,8 @@ function nbCard(d) {
   return el("div", { class: "nb" + (d.lock ? " locked" : "") },
     el("button", { class: "nb-cover", "aria-label": "Abrir " + d.name + (d.lock ? " (con candado)" : ""), onclick: () => openDoc(d.id) },
       d.thumb ? el("img", { src: d.thumb, alt: "" }) : null),
+    // candadito en el borde, como los diarios de verdad: una tira que cruza la tapa y el candado en la punta
+    d.lock && !unlocked.has(d.id) ? el("span", { class: "nb-clasp", "aria-hidden": "true" }, el("i", { class: "strap" }), el("span", { class: "lockie" }, padlockSvg())) : null,
     el("b", {}, d.lock ? el("span", { class: "name-lock", title: "Con candado" }, icon("i-lock")) : null, d.name),
     el("small", { text: `${d.pages === 1 ? "1 página" : `${d.pages || "?"} páginas`} · ${fmtDate(d.updated)}` }),
     d.tags?.length && TAGS_NOW.length ? el("div", { class: "nb-tags" }, ...TAGS_NOW.filter(t => d.tags.includes(t.id)).map(t => el("i", { class: "tag-dot", style: `background:${t.color}`, title: t.name }))) : null,
@@ -330,6 +332,7 @@ function docMenu(d) {
         : `Se borrará "${d.name}" de este dispositivo, con todo lo que escribiste. No se puede deshacer.`;
       if (await confirmBox("¿Eliminar este cuaderno?", where, "Eliminar", true)) {
         for (const a of d.audios || []) await store.deleteFile("audio:" + a.id).catch(() => {});
+        for (const v of d.videos || []) await store.deleteFile("video:" + v.id).catch(() => {});
         await store.deleteDoc(d.id); await sync.forget(d); renderLibrary(); toast("Cuaderno eliminado");
       }
     }, { danger: true }),
@@ -1516,24 +1519,90 @@ async function pinHash(pin, salt) {
   const b = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(salt + ":" + pin));
   return [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, "0")).join("");
 }
+/* teclado de caja fuerte: puntitos, un sonido por tecla y el candado que se abre */
+let padAudio = null;
+function padSound(kind) {
+  try {
+    padAudio ||= new (window.AudioContext || window.webkitAudioContext)();
+    const a = padAudio, t = a.currentTime;
+    const tone = (f, start, dur, type = "square", vol = 0.06, f2 = null) => {
+      const o = a.createOscillator(), g = a.createGain();
+      o.type = type; o.frequency.setValueAtTime(f, t + start); if (f2) o.frequency.exponentialRampToValueAtTime(f2, t + start + dur);
+      g.gain.setValueAtTime(0.0001, t + start); g.gain.exponentialRampToValueAtTime(vol, t + start + 0.005); g.gain.exponentialRampToValueAtTime(0.0001, t + start + dur);
+      o.connect(g).connect(a.destination); o.start(t + start); o.stop(t + start + dur + 0.02);
+    };
+    if (kind === "key") tone(2100, 0, 0.07, "square", 0.045);
+    else if (kind === "del") tone(1300, 0, 0.06, "square", 0.04);
+    else if (kind === "ok") { tone(1600, 0, 0.06); tone(2200, 0.08, 0.08); tone(220, 0.2, 0.22, "triangle", 0.18, 70); tone(900, 0.2, 0.03, "square", 0.08); }
+    else if (kind === "bad") { tone(240, 0, 0.14, "square", 0.07); tone(200, 0.18, 0.2, "square", 0.07); }
+  } catch {}
+}
+function padlockSvg() {
+  const ns = "http://www.w3.org/2000/svg", svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("viewBox", "0 0 24 24"); svg.classList.add("padlock");
+  svg.innerHTML = '<path class="shackle" d="M8 11V8a4 4 0 0 1 8 0v3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><rect x="5" y="11" width="14" height="10" rx="2.5" fill="currentColor"/><circle cx="12" cy="16" r="1.6" fill="var(--card, #fff)"/>';
+  return svg;
+}
+/* pide un PIN con el teclado. check(pin) dice si sirve; len, si se sabe, lo envía solo al completarlo */
+function pinPad({ title, sub, len = 0, check, tries = 5 }) {
+  return new Promise(resolve => {
+    let pin = "", left = tries, done = false, busyNow = false;
+    const lock = padlockSvg();
+    const dots = el("div", { class: "pp-dots" });
+    const msg = el("div", { class: "pp-sub", text: sub || "" });
+    const paint = () => dots.replaceChildren(...Array.from({ length: Math.max(len || 4, pin.length) }, (_, i) => el("i", { class: i < pin.length ? "on" : "" })));
+    const finish = v => { if (done) return; done = true; removeEventListener("keydown", onKey); ov.classList.add("out"); setTimeout(() => ov.remove(), 220); resolve(v); };
+    const submit = async () => {
+      if (busyNow || done) return;
+      if (pin.length < 4) { msg.textContent = "Son de 4 a 8 números"; padSound("bad"); box.classList.remove("shake"); void box.offsetWidth; box.classList.add("shake"); return; }
+      busyNow = true;
+      const ok = await check(pin);
+      busyNow = false;
+      if (ok) {
+        padSound("ok"); navigator.vibrate?.([20, 40, 30]); box.classList.add("open");
+        setTimeout(() => finish(pin), 520);
+      } else {
+        left--; padSound("bad"); navigator.vibrate?.([60, 40, 60]);
+        box.classList.remove("shake"); void box.offsetWidth; box.classList.add("shake");
+        pin = ""; paint();
+        if (left <= 0) { msg.textContent = "Demasiados intentos. Espera un poco y prueba de nuevo."; setTimeout(() => finish(null), 1400); }
+        else msg.textContent = typeof ok === "string" ? ok : "Ese PIN no es. Prueba otra vez";
+      }
+    };
+    const press = k => {
+      if (done || busyNow) return;
+      if (k === "del") { if (pin) { pin = pin.slice(0, -1); padSound("del"); paint(); } return; }
+      if (k === "ok") { submit(); return; }
+      if (pin.length >= 8) return;
+      pin += k; padSound("key"); navigator.vibrate?.(8); paint();
+      if (len && pin.length === len) setTimeout(submit, 120);
+    };
+    const keys = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "del", "0", "ok"].map(k => el("button", {
+      class: "pp-key" + (k === "ok" ? " pp-ok" : k === "del" ? " pp-del" : ""), "aria-label": k === "del" ? "Borrar" : k === "ok" ? "Listo" : k,
+      onclick: () => press(k) }, k === "del" ? "⌫" : k === "ok" ? icon("i-check") : k));
+    const onKey = e => { if (/^\d$/.test(e.key)) press(e.key); else if (e.key === "Backspace") press("del"); else if (e.key === "Enter") press("ok"); else if (e.key === "Escape") finish(null); };
+    const box = el("div", { class: "pp-box", role: "dialog", "aria-label": title },
+      el("div", { class: "pp-lock" }, lock), el("div", { class: "pp-title", text: title }), msg, dots,
+      el("div", { class: "pp-keys" }, ...keys),
+      el("button", { class: "btn ghost small pp-cancel", text: "Cancelar", onclick: () => finish(null) }));
+    const ov = el("div", { class: "pp-overlay", onclick: e => { if (e.target === ov) finish(null); } }, box);
+    paint(); document.body.append(ov); addEventListener("keydown", onKey);
+  });
+}
 async function checkPin(d, title = "Cuaderno con candado") {
-  for (let tries = 0; tries < 5; tries++) {
-    const pin = await ask(title, { label: tries ? "Ese PIN no es. Prueba otra vez" : `Escribe el PIN de "${d.name}"`, type: "password", ok: "Abrir", inputmode: "numeric" });
-    if (pin === null) return false;
-    if (await pinHash(pin.trim(), d.lock.salt) === d.lock.hash) return true;
-  }
-  toast("Demasiados intentos. Espera un poco y prueba de nuevo.", 4000);
-  return false;
+  const pin = await pinPad({ title, sub: `Escribe el PIN de "${d.name}"`, len: d.lock.len || 0,
+    check: async p => await pinHash(p, d.lock.salt) === d.lock.hash });
+  return pin !== null;
 }
 async function setLock(d) {
-  const pin = await ask("Poner candado", { label: "Elige un PIN de 4 a 8 números", type: "password", ok: "Siguiente", inputmode: "numeric" });
-  if (pin === null) return;
-  if (!/^\d{4,8}$/.test(pin.trim())) { toast("El PIN tiene que tener de 4 a 8 números"); return; }
-  const again = await ask("Poner candado", { label: "Escríbelo otra vez", type: "password", ok: "Poner candado", inputmode: "numeric" });
-  if (again === null) return;
-  if (again.trim() !== pin.trim()) { toast("Los dos PIN no coinciden. Prueba de nuevo."); return; }
+  let first = null;
+  const a = await pinPad({ title: "Poner candado", sub: "Elige un PIN de 4 a 8 números", check: async p => { first = p; return true; } });
+  if (a === null) return;
+  const b = await pinPad({ title: "Poner candado", sub: "Escríbelo otra vez", len: first.length,
+    check: async p => p === first || "No coincide. Escríbelo otra vez" });
+  if (b === null) return;
   const salt = store.newId();
-  d.lock = { salt, hash: await pinHash(pin.trim(), salt) };
+  d.lock = { salt, hash: await pinHash(first, salt), len: first.length };
   await store.putDoc(d); unlocked.delete(d.id); renderLibrary();
   toast("Listo. Este cuaderno pide el PIN para abrirse. Si te olvidas el PIN, no hay forma de recuperarlo.", 5000);
 }
@@ -1646,7 +1715,7 @@ async function loadPdf(bytes, page = 1) {
     markDirty();
   });
   bus.on("annotationlayerrendered", ({ source }) => { addPhotoSlots(source).catch(e => console.warn(e)); });
-  bus.on("pagerendered", ({ source }) => { addPhotoSlots(source).catch(e => console.warn(e)); renderAudioChips(source.div, source.id); renderCards(source.div, source.id); });
+  bus.on("pagerendered", ({ source }) => { addPhotoSlots(source).catch(e => console.warn(e)); renderAudioChips(source.div, source.id); renderCards(source.div, source.id); renderVideos(source.div, source.id); });
   bus.on("pagesinit", () => {
     applyView();
     viewer.currentPageNumber = Math.min(R.jumpPage || page, viewer.pagesCount);
@@ -2723,7 +2792,9 @@ function showToolOpts(force = false) {
     onclick: () => { box.hidden = true; R.picking = t; container.classList.add("picking"); toast("Toca la hoja donde está el color que quieres", 3000); } }, icon("i-drop")));
   const gs = $("#graffitiStyles"); gs.hidden = t !== "graffiti" && t !== "pen";
   if (t === "pen") gs.replaceChildren(el("button", { class: "chip", text: "Línea recta", "aria-pressed": String(!!p.straight),
-    onclick: () => { p.straight = !p.straight; store.setPref("tools", R.toolPrefs); showToolOpts(); if (p.straight) toast("Arrastra de un punto a otro y queda una línea recta", 3000); } }));
+    onclick: () => { p.straight = !p.straight; store.setPref("tools", R.toolPrefs); showToolOpts(); if (p.straight) toast("Arrastra de un punto a otro y queda una línea recta", 3000); } }),
+    el("button", { class: "chip", text: "Forma perfecta", "aria-pressed": String(p.shapes !== false),
+      onclick: () => { p.shapes = p.shapes === false; store.setPref("tools", R.toolPrefs); showToolOpts(); if (p.shapes) toast("Dibuja una forma y deja el dedo quieto: se endereza sola", 3200); } }));
   if (t === "graffiti") gs.replaceChildren(...GRAFFITI.map(([k, l]) => el("button", { class: "chip", text: l, "aria-label": k, "aria-pressed": String(p.style === k),
     onclick: async () => {
       if (k === "sticker") { const url = await pickStickerFor(); if (!url) return; p.sticker = url; }
@@ -2861,6 +2932,134 @@ function audioMenu(a) {
       await store.deleteFile("audio:" + a.id); refreshAudioChips();
     }, { danger: true }),
   ]);
+}
+
+/* ---------- videos en las hojas ----------
+   Se guardan en este dispositivo, junto al cuaderno (no son un link). En la hoja queda un recuadro
+   con la primera imagen: se toca para verlo, se arrastra para moverlo y se agranda desde la esquina.
+   Al exportar el PDF va la imagen del recuadro, porque casi ningún lector de PDF reproduce videos. */
+const VIDEO_MAX_S = 180, VIDEO_MAX_MB = 120;
+function pickVideo() {
+  if (!R.viewer) return;
+  const inp = el("input", { type: "file", accept: "video/*", hidden: true });
+  inp.onchange = () => { const f = inp.files[0]; inp.remove(); if (f) addVideo(f); };
+  document.body.append(inp); inp.click();
+}
+function videoInfo(file) {
+  return new Promise((resolve, reject) => {
+    const v = document.createElement("video"), url = URL.createObjectURL(file);
+    v.muted = true; v.playsInline = true; v.preload = "auto"; v.src = url;
+    const fail = () => { URL.revokeObjectURL(url); reject(new Error("no se pudo leer el video")); };
+    v.onerror = fail;
+    v.onloadedmetadata = () => { v.currentTime = Math.min(0.3, (v.duration || 1) / 2); };
+    v.onseeked = () => {
+      const w = v.videoWidth || 640, h = v.videoHeight || 360, k = Math.min(1, 640 / Math.max(w, h));
+      const c = document.createElement("canvas"); c.width = Math.round(w * k); c.height = Math.round(h * k);
+      c.getContext("2d").drawImage(v, 0, 0, c.width, c.height);
+      const poster = c.toDataURL("image/jpeg", 0.82);
+      URL.revokeObjectURL(url);
+      resolve({ dur: v.duration, ar: h / w, poster });
+    };
+    setTimeout(fail, 20000);
+  });
+}
+async function addVideo(file) {
+  if (file.size > VIDEO_MAX_MB * 1024 * 1024) { toast(`Ese video pesa mucho (más de ${VIDEO_MAX_MB} MB). Recórtalo en la galería y vuelve a probar.`, 5000); return; }
+  busy(true, "Preparando el video…");
+  try {
+    const info = await videoInfo(file);
+    if (info.dur > VIDEO_MAX_S + 1) { busy(false); toast("Ese video dura más de 3 minutos. Recórtalo en la galería y vuelve a probar.", 5000); return; }
+    const page = R.viewer.currentPageNumber, n = (R.meta.videos || []).length + 1;
+    const w = 0.5, pv = R.viewer.getPageView(page - 1), pr = pv ? pv.viewport.height / pv.viewport.width : 1.414;
+    const hFrac = Math.min(0.6, w * info.ar / pr);
+    const vd = { id: store.newId(), page, name: (file.name || "").replace(/\.[^.]+$/, "").slice(0, 40) || `Video ${n}`, dur: Math.round(info.dur),
+      ar: info.ar, poster: info.poster, x: 0.25, y: Math.max(0.04, 0.4 - hFrac / 2), w: hFrac < w * info.ar / pr ? hFrac * pr / info.ar : w };
+    await store.putFile("video:" + vd.id, file);
+    (R.meta.videos ||= []).push(vd); await store.putDoc(R.meta);
+    store.askPersistence?.();
+    busy(false); refreshVideos(); toast("Video guardado en la hoja " + page + ". Tócalo para verlo.");
+  } catch (e) { busy(false); console.error(e); toast("No pude usar ese video: " + e.message, 4000); }
+}
+function refreshVideos() { document.querySelectorAll("#viewer .page").forEach(p => renderVideos(p, +p.dataset.pageNumber)); }
+function renderVideos(div, n) {
+  if (!div || !R.meta) return;
+  div.querySelector(".video-layer")?.remove();
+  const list = (R.meta.videos || []).filter(v => v.page === n);
+  if (!list.length) return;
+  const layer = el("div", { class: "video-layer" });
+  for (const v of list) {
+    const card = el("div", { class: "video-card", style: `left:${v.x * 100}%;top:${v.y * 100}%;width:${v.w * 100}%;aspect-ratio:${1 / (v.ar || 0.5625)}` },
+      el("img", { src: v.poster, alt: "" }),
+      el("span", { class: "vc-play", "aria-hidden": "true" }, icon("i-play")),
+      el("span", { class: "vc-name", text: v.name }),
+      el("button", { class: "vc-more", "aria-label": "Opciones de " + v.name, onclick: e => { e.stopPropagation(); videoMenu(v); } }, icon("i-dots")),
+      el("span", { class: "vc-size", "aria-label": "Agrandar o achicar" }));
+    // arrastrar mueve; desde la esquina, cambia el tamaño; un toque corto lo reproduce
+    card.addEventListener("pointerdown", e => {
+      if (e.target.closest(".vc-more")) return;
+      e.stopPropagation(); e.preventDefault();
+      const b = div.getBoundingClientRect(), resize = !!e.target.closest(".vc-size");
+      const d = { sx: e.clientX, sy: e.clientY, x: v.x, y: v.y, w: v.w, moved: false };
+      const move = ev => {
+        const dx = ev.clientX - d.sx, dy = ev.clientY - d.sy;
+        if (!d.moved && Math.hypot(dx, dy) < 8) return;
+        d.moved = true; ev.preventDefault();
+        if (resize) { v.w = Math.min(0.95 - v.x, Math.max(0.18, d.w + dx / b.width)); card.style.width = v.w * 100 + "%"; }
+        else { v.x = Math.min(1 - v.w, Math.max(0, d.x + dx / b.width)); v.y = Math.min(0.97, Math.max(0, d.y + dy / b.height)); card.style.left = v.x * 100 + "%"; card.style.top = v.y * 100 + "%"; }
+      };
+      const up = () => {
+        removeEventListener("pointermove", move); removeEventListener("pointerup", up); removeEventListener("pointercancel", up);
+        if (d.moved) store.putDoc(R.meta); else if (!resize) playVideo(v);
+      };
+      addEventListener("pointermove", move, { passive: false }); addEventListener("pointerup", up); addEventListener("pointercancel", up);
+    });
+    layer.append(card);
+  }
+  div.append(layer);
+}
+async function playVideo(v) {
+  const blob = await store.getFile("video:" + v.id);
+  if (!blob) { toast("No encontré ese video en este dispositivo"); return; }
+  const url = URL.createObjectURL(blob);
+  const vid = el("video", { src: url, controls: true, autoplay: true, playsinline: true });
+  const close = () => { vid.pause(); URL.revokeObjectURL(url); ov.remove(); removeEventListener("keydown", esc); };
+  const esc = e => { if (e.key === "Escape") close(); };
+  const ov = el("div", { class: "video-viewer", onclick: e => { if (e.target === ov) close(); } },
+    el("button", { class: "icon-btn vv-close", "aria-label": "Cerrar", onclick: close }, icon("i-close")),
+    el("div", { class: "vv-name", text: v.name }), vid);
+  document.body.append(ov); addEventListener("keydown", esc);
+  vid.play?.().catch(() => {});
+}
+function videoMenu(v) {
+  const fmt = s => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+  openSheet(v.name, [
+    menuItem("i-play", "Ver", () => { closeSheet(); playVideo(v); }, { sub: v.dur ? `Dura ${fmt(v.dur)}` : null, keep: true }),
+    menuItem("i-note", "Cambiar nombre", async () => {
+      const n = await ask("Cambiar nombre", { label: "Nombre del video", value: v.name });
+      if (n && n.trim()) { v.name = n.trim().slice(0, 40); await store.putDoc(R.meta); refreshVideos(); }
+    }),
+    menuItem("i-download", "Descargar", async () => {
+      const blob = await store.getFile("video:" + v.id); if (!blob) return;
+      downloadBlob(blob, safeName(v.name).replace(/\.pdf$/i, "") + (blob.type.includes("webm") ? ".webm" : blob.type.includes("quicktime") ? ".mov" : ".mp4"));
+    }),
+    menuItem("i-trash", "Borrar", async () => {
+      if (!await confirmBox(`¿Borrar "${v.name}"?`, "Se borra el video de la hoja y de este dispositivo.", "Borrar", true)) return;
+      R.meta.videos = R.meta.videos.filter(x => x !== v); await store.putDoc(R.meta);
+      await store.deleteFile("video:" + v.id).catch(() => {}); refreshVideos();
+    }, { danger: true }),
+  ]);
+}
+/* al exportar: la imagen de cada video en su lugar */
+async function withVideoPosters(bytes, first = 1, last = Infinity) {
+  const list = (R.meta?.videos || []).filter(v => v.page >= first && v.page <= last && v.poster);
+  if (!list.length) return bytes;
+  const items = [];
+  for (const v of list) {
+    const pv = R.viewer?.getPageView(v.page - 1), pr = pv ? pv.viewport.height / pv.viewport.width : 1.414;
+    const jpg = Uint8Array.from(atob(v.poster.split(",")[1]), c => c.charCodeAt(0));
+    items.push({ page: v.page - first, x: v.x, y: v.y, w: v.w, h: v.w * (v.ar || 0.5625) / pr, jpg });
+  }
+  return (await pageOp("placeImages", bytes, items)).bytes;
 }
 
 /* ---------- tarjetas de estudio: pregunta de un lado, respuesta del otro ----------
@@ -3087,6 +3286,165 @@ const loadImg = src => new Promise((ok, no) => { const i = new Image(); i.onload
   }, true);
 }
 
+/* ---------- forma perfecta: dibujas una forma con el lápiz, dejas el dedo quieto y se endereza ----------
+   Reconoce línea, círculo, óvalo, triángulo, rectángulo y estrella. Queda como un trazo de lápiz más. */
+function rdp(pts, eps) {
+  if (pts.length < 3) return pts.slice();
+  const [ax, ay] = pts[0], [bx, by] = pts[pts.length - 1];
+  let idx = 0, best = -1; const L = Math.hypot(bx - ax, by - ay);
+  for (let i = 1; i < pts.length - 1; i++) {
+    const [x, y] = pts[i];
+    const d = L > 1e-6 ? Math.abs((bx - ax) * (ay - y) - (ax - x) * (by - ay)) / L : Math.hypot(x - ax, y - ay);
+    if (d > best) { best = d; idx = i; }
+  }
+  if (best <= eps) return [pts[0], pts[pts.length - 1]];
+  return [...rdp(pts.slice(0, idx + 1), eps).slice(0, -1), ...rdp(pts.slice(idx), eps)];
+}
+function resample(pts, n) {
+  const d = [0]; for (let i = 1; i < pts.length; i++) d.push(d[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]));
+  const L = d[d.length - 1], out = []; let j = 0;
+  for (let k = 0; k < n; k++) { const t = L * k / n; while (j < d.length - 2 && d[j + 1] < t) j++; const f = (t - d[j]) / ((d[j + 1] - d[j]) || 1); out.push([pts[j][0] + (pts[j + 1][0] - pts[j][0]) * f, pts[j][1] + (pts[j + 1][1] - pts[j][1]) * f]); }
+  return out;
+}
+function shapeCorners(pts, diag) {
+  const r = resample([...pts, pts[0]], 96);
+  const cx = r.reduce((a, p) => a + p[0], 0) / r.length, cy = r.reduce((a, p) => a + p[1], 0) / r.length;
+  let far = 0, fi = 0; r.forEach(([x, y], i) => { const d = Math.hypot(x - cx, y - cy); if (d > far) { far = d; fi = i; } });
+  const rot = [...r.slice(fi), ...r.slice(0, fi)]; rot.push(rot[0]);
+  let v = rdp(rot, diag * 0.07).slice(0, -1);
+  // quita vértices casi rectos (sin esquina) y los que quedan muy juntos
+  for (let changed = true; changed && v.length > 2;) {
+    changed = false;
+    for (let i = 0; i < v.length; i++) {
+      const a = v[(i - 1 + v.length) % v.length], b = v[i], c = v[(i + 1) % v.length];
+      const a1 = Math.atan2(b[1] - a[1], b[0] - a[0]), a2 = Math.atan2(c[1] - b[1], c[0] - b[0]);
+      let turn = Math.abs(a2 - a1); if (turn > Math.PI) turn = 2 * Math.PI - turn;
+      if (turn < 0.45 || Math.hypot(c[0] - b[0], c[1] - b[1]) < diag * 0.1) { v.splice(turn < 0.45 ? i : (i + 1) % v.length, 1); changed = true; break; }
+    }
+  }
+  return v;
+}
+
+function perfectShape(pts) {
+  if (pts.length < 6) return null;
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity, len = 0;
+  pts.forEach(([x, y], i) => { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); if (i) len += Math.hypot(x - pts[i - 1][0], y - pts[i - 1][1]); });
+  const w = x1 - x0, h = y1 - y0, diag = Math.hypot(w, h);
+  if (diag < 12) return null;
+  const [sx, sy] = pts[0], [ex, ey] = pts[pts.length - 1];
+  const gap = Math.hypot(ex - sx, ey - sy);
+  if (gap > diag * 0.3) { // abierta: si va bastante derecha, es una línea
+    const straight = Math.hypot(ex - sx, ey - sy) / len;
+    if (straight < 0.85) return null;
+    let [ax, ay, bx, by] = [sx, sy, ex, ey];
+    const dx = bx - ax, dy = by - ay;
+    if (Math.abs(dy) < Math.abs(dx) * 0.08) by = ay; else if (Math.abs(dx) < Math.abs(dy) * 0.08) bx = ax;
+    return { kind: "línea", pts: [[ax, ay], [bx, by]] };
+  }
+  const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+  const v = shapeCorners(pts, diag), corners = v.length, poly = [...v, v[0]];
+  const ring = (n, r, rot, r2) => { const out = []; for (let i = 0; i <= n; i++) { const a = rot + i * 2 * Math.PI / n, rr = r2 && i % 2 ? r2 : r; out.push([cx + rr * Math.cos(a), cy + rr * Math.sin(a)]); } return out; };
+  // estrella: 10 esquinas que alternan lejos y cerca del centro
+  if (corners >= 9 && corners <= 11) {
+    const ds = poly.slice(0, -1).map(([x, y]) => Math.hypot(x - cx, y - cy));
+    const far = Math.max(...ds), near = Math.min(...ds);
+    if (near < far * 0.7) {
+      const outerIdx = ds.indexOf(far), [ox, oy] = poly[outerIdx];
+      const rot = Math.atan2(oy - cy, ox - cx), ro = (w + h) / 4, ri = ro * 0.45;
+      const out = []; for (let i = 0; i <= 10; i++) { const a = rot + i * Math.PI / 5; const rr = i % 2 ? ri : ro; out.push([cx + rr * Math.cos(a), cy + rr * Math.sin(a)]); }
+      return { kind: "estrella", pts: out };
+    }
+  }
+  if (corners === 3) {
+    const v = poly.slice(0, 3);
+    return { kind: "triángulo", pts: [...v, v[0]] };
+  }
+  if (corners === 4) {
+    // casi derecho: rectángulo alineado; si no, el cuadrilátero tal cual
+    const v = poly.slice(0, 4);
+    const angles = v.map(([x, y], i) => { const [nx, ny] = v[(i + 1) % 4]; return Math.abs(Math.atan2(ny - y, nx - x)) % (Math.PI / 2); });
+    const aligned = angles.every(a => a < 0.2 || a > Math.PI / 2 - 0.2);
+    if (aligned) return { kind: "rectángulo", pts: [[x0, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0]] };
+    return { kind: "rectángulo", pts: [...v, v[0]] };
+  }
+  // redonda: círculo si es casi tan ancha como alta, si no un óvalo
+  const ds = pts.map(([x, y]) => Math.hypot((x - cx) / (w / 2 || 1), (y - cy) / (h / 2 || 1)));
+  const avg = ds.reduce((a, b) => a + b, 0) / ds.length, dev = Math.sqrt(ds.reduce((a, b) => a + (b - avg) ** 2, 0) / ds.length);
+  if (dev > 0.25) return null;
+  const round = Math.abs(w - h) < Math.max(w, h) * 0.18;
+  const rx = round ? (w + h) / 4 : w / 2, ry = round ? (w + h) / 4 : h / 2, out = [];
+  for (let i = 0; i <= 72; i++) { const a = i * Math.PI / 36; out.push([cx + rx * Math.cos(a), cy + ry * Math.sin(a)]); }
+  return { kind: round ? "círculo" : "óvalo", pts: out };
+}
+{
+  container.addEventListener("pointerdown", e => {
+    const p = R.toolPrefs.pen;
+    if (R.tool !== "pen" || p?.straight || p?.shapes === false || !R.viewer || (e.pointerType === "mouse" && e.button !== 0)) return;
+    const pgEl = e.target.closest?.(".page[data-page-number]"); if (!pgEl) return;
+    const pageIndex = +pgEl.dataset.pageNumber - 1, vp = R.viewer.getPageView(pageIndex)?.viewport; if (!vp) return;
+    const box = pgEl.getBoundingClientRect(), k = box.width / vp.width;
+    const scr = [[e.clientX - box.left, e.clientY - box.top]];
+    let last = { x: e.clientX, y: e.clientY, t: performance.now() }, shape = null, cv = null, timer = 0;
+    const clearPreview = () => { cv?.remove(); cv = null; shape = null; };
+    const check = () => {
+      timer = 0;
+      if (scr.length < 6) return;
+      const sh = perfectShape(scr); if (!sh) return;
+      shape = sh;
+      const dpr = Math.min(3, devicePixelRatio || 1);
+      cv = el("canvas", { class: "graffiti-live" }); cv.width = Math.round(box.width * dpr); cv.height = Math.round(box.height * dpr); pgEl.append(cv);
+      const g = cv.getContext("2d"); g.scale(dpr, dpr);
+      g.strokeStyle = p.color; g.globalAlpha = .9; g.lineWidth = Math.max(1, p.size * vp.scale * k); g.lineJoin = g.lineCap = "round";
+      g.beginPath(); sh.pts.forEach(([x, y], i) => i ? g.lineTo(x, y) : g.moveTo(x, y)); g.stroke();
+      navigator.vibrate?.(15);
+    };
+    const arm = () => { clearTimeout(timer); timer = setTimeout(check, 550); };
+    arm();
+    const move = ev => {
+      if (ev.pointerId !== e.pointerId) return;
+      scr.push([ev.clientX - box.left, ev.clientY - box.top]);
+      if (Math.hypot(ev.clientX - last.x, ev.clientY - last.y) > 5) { last = { x: ev.clientX, y: ev.clientY }; if (shape) clearPreview(); arm(); }
+    };
+    const up = async ev => {
+      if (ev.pointerId !== e.pointerId) return;
+      clearTimeout(timer);
+      removeEventListener("pointermove", move, true); removeEventListener("pointerup", up, true); removeEventListener("pointercancel", up, true);
+      if (!shape || ev.type === "pointercancel") { clearPreview(); return; }
+      const sh = shape;
+      const toPdf = ([x, y]) => vp.convertToPdfPoint(x / k, y / k);
+      await new Promise(r => setTimeout(r, 120)); // que pdf.js termine de guardar el trazo
+      const ok = await replaceLastStroke(pageIndex, toPdf(scr[0]), toPdf(scr[scr.length - 1]), sh.pts.map(toPdf));
+      clearPreview();
+      if (ok) toast(sh.kind[0].toUpperCase() + sh.kind.slice(1), 1200);
+    };
+    addEventListener("pointermove", move, true); addEventListener("pointerup", up, true); addEventListener("pointercancel", up, true);
+  }, true);
+}
+async function replaceLastStroke(pageIndex, a, z, shapePts) {
+  // el lápiz junta los trazos en una "sesión" que todavía no es un trazo editable: la cerramos
+  try { (R.ui.getLayer?.(pageIndex) || R.ui.currentLayer)?.endDrawingSession?.(); } catch (err) { console.warn(err); }
+  const near = (x, y, q) => Math.hypot(x - q[0], y - q[1]) < 8;
+  for (const ed of [...R.ui.getEditors(pageIndex)].reverse()) {
+    if (ed.constructor?._type !== "ink") continue;
+    let data; try { data = ed.serialize(true); } catch { continue; }
+    const pts = data?.paths?.points; if (!pts?.length) continue;
+    for (let i = pts.length - 1; i >= 0; i--) {
+      const arr = pts[i]; if (arr.length < 4) continue;
+      if (!near(arr[0], arr[1], a) || !near(arr[arr.length - 2], arr[arr.length - 1], z)) continue;
+      // puntos seguidos en cada lado, para que las esquinas queden en punta y los lados derechos
+      const dense = [shapePts[0]];
+      for (let j = 1; j < shapePts.length; j++) {
+        const [x0, y0] = shapePts[j - 1], [x1, y1] = shapePts[j], n = Math.max(1, Math.ceil(Math.hypot(x1 - x0, y1 - y0) / 1.5));
+        for (let t = 1; t <= n; t++) dense.push([x0 + (x1 - x0) * t / n, y0 + (y1 - y0) * t / n]);
+      }
+      const flat = Float32Array.from(dense.flat());
+      const points = pts.map((q, j) => j === i ? flat : Float32Array.from(q));
+      return swapInk(pageIndex, [{ ed, data: { ...data, id: undefined, isCopy: false, annotationElementId: undefined, paths: { lines: null, points } } }]);
+    }
+  }
+  return false;
+}
+
 /* corrector: se marca un rectángulo en la hoja y se tapa con el color del fondo de esa zona
    (va como una imagen más: se mueve, se deshace y sale en el PDF exportado) */
 $("#whiteoutBtn").onclick = () => {
@@ -3219,8 +3577,12 @@ function erasePieces(pageIndex, path, rad) {
   return out;
 }
 async function applyErase(pageIndex, path, rad) {
-  const layer = R.ui.getLayer?.(pageIndex); if (!layer) return false;
   const pieces = erasePieces(pageIndex, path, rad); if (!pieces.length) return false;
+  return swapInk(pageIndex, pieces);
+}
+/* cambia trazos del lápiz por otros (borrar partes, forma perfecta) como un solo paso de deshacer */
+async function swapInk(pageIndex, pieces) {
+  const layer = R.ui.getLayer?.(pageIndex); if (!layer) return false;
   const olds = pieces.map(p => p.ed), news = [];
   for (const p of pieces) if (p.data) { try { const n = await layer.deserialize(p.data); if (n) news.push(n); } catch (err) { console.warn(err); } }
   // pdf.js anota cada trazo nuevo como un paso más: todo junto cuenta como un solo "deshacer"
@@ -3396,9 +3758,99 @@ function addMenu() {
     menuItem("i-sticker", "Sticker", () => stickersSheet(DECO_CTX), { sub: "Los de Lin y los tuyos, tal cual, sin editar" }),
     menuItem("i-scissors", "Recortar sticker", async () => cutoutSticker(DECO_CTX, await pickImageFile()), { sub: "De una foto: rodeas lo que quieres o quitas el fondo" }),
     menuItem("i-mic", "Audio", () => recordSheet(), { sub: "Graba una nota de voz en esta hoja" }),
+    menuItem("i-video", "Video", () => pickVideo(), { sub: "De la galería o la cámara, hasta 3 minutos. Queda guardado en la app" }),
     menuItem("i-card", "Tarjeta de estudio", () => cardEditor(), { sub: "Pregunta de un lado, respuesta del otro" }),
     menuItem("i-palette", "Forma", () => shapesSheet(DECO_CTX), { sub: "Líneas, flechas, rectángulos, círculos, corazones" }),
+    menuItem("i-book", "Bloques", () => blocksSheet(), { sub: "Un mapa mental, una lista con casillas y más, sacados de las plantillas" }),
     menuItem("i-sticker", "Cinta", () => tapeSheet(DECO_CTX), { sub: "Washi tape con rayas, lunares, cuadrillé o tu diseño" }),
+  ]);
+}
+/* ---------- mis plantillas: una hoja tuya guardada para volver a agregarla ----------
+   Se guarda tal cual (con lo dibujado y escrito) y aparece en Agregar hojas. */
+let MY_TPL = []; store.getPref("myTemplates", []).then(v => { MY_TPL = Array.isArray(v) ? v : []; });
+async function saveAsTemplate(n) {
+  const name = await ask("Guardar como plantilla", { label: "Nombre de la plantilla", value: "Mi plantilla " + (MY_TPL.length + 1), ok: "Guardar" });
+  if (!name) return;
+  busy(true, "Guardando la plantilla…");
+  try {
+    const { bytes } = await pageOp("extractPages", await currentBytes(), n - 1, n - 1);
+    const id = store.newId();
+    await store.putFile("tpl:" + id, bytes);
+    const t = pdfjsLib.getDocument({ ...DOC_OPTS, data: bytes.slice() });
+    const thumb = await renderThumb(await (await t.promise).getPage(1), 220); t.destroy();
+    MY_TPL = [...MY_TPL, { id, name: name.trim().slice(0, 40) || "Mi plantilla", thumb }];
+    await store.setPref("myTemplates", MY_TPL);
+    toast("Guardada. La encuentras en Agregar hojas.");
+  } catch (e) { console.error(e); toast("No se pudo: " + e.message, 4000); }
+  finally { busy(false); }
+}
+function myTemplatesSheet(back) {
+  const body = () => MY_TPL.length ? MY_TPL.map(t => el("div", { class: "tpl-row" },
+    el("img", { src: t.thumb, alt: "" }), el("span", { text: t.name }),
+    el("button", { class: "icon-btn", "aria-label": "Cambiar nombre", onclick: async () => {
+      const v = await ask("Cambiar nombre", { label: "Nombre de la plantilla", value: t.name }); if (!v) { myTemplatesSheet(back); return; }
+      t.name = v.trim().slice(0, 40) || t.name; await store.setPref("myTemplates", MY_TPL); myTemplatesSheet(back); } }, icon("i-note")),
+    el("button", { class: "icon-btn", "aria-label": "Borrar", onclick: async () => {
+      if (!await confirmBox(`¿Borrar "${t.name}"?`, "Las hojas que ya agregaste con ella quedan.", "Borrar", true)) { myTemplatesSheet(back); return; }
+      MY_TPL = MY_TPL.filter(x => x.id !== t.id); await store.setPref("myTemplates", MY_TPL); await store.deleteFile("tpl:" + t.id).catch(() => {});
+      myTemplatesSheet(back); } }, icon("i-trash"))))
+    : [el("p", { class: "muted", text: "Todavía no guardaste plantillas. En una hoja, toca ⋯ y Guardar como plantilla." })];
+  openSheet("Mis plantillas", [...body(), back ? el("div", { class: "row end" }, el("button", { class: "btn ghost small", text: "Volver", onclick: back })) : null]);
+}
+
+/* ---------- bloques: el dibujo de una plantilla para sumar a cualquier hoja ----------
+   Va como imagen: se mueve, se agranda y se elige el color. */
+async function blockImage(style, color) {
+  const { bytes } = await pageOp("blockPdf", style);
+  const task = pdfjsLib.getDocument({ ...DOC_OPTS, data: bytes });
+  try {
+    const page = await (await task.promise).getPage(1), vp = page.getViewport({ scale: 2.4 });
+    const cv = document.createElement("canvas"); cv.width = Math.ceil(vp.width); cv.height = Math.ceil(vp.height);
+    const g = cv.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0, 0, cv.width, cv.height);
+    await page.render({ canvasContext: g, viewport: vp }).promise;
+    // sin el encabezado de la plantilla (título y fecha): queda solo el dibujo
+    g.fillStyle = "#fff"; g.fillRect(0, 0, cv.width, Math.round(86 * vp.scale));
+    const img = g.getImageData(0, 0, cv.width, cv.height), d = img.data;
+    const tint = color && /^#[0-9a-f]{6}$/i.test(color) ? [1, 3, 5].map(i => parseInt(color.slice(i, i + 2), 16)) : null;
+    let x0 = cv.width, y0 = cv.height, x1 = 0, y1 = 0;
+    for (let i = 0; i < d.length; i += 4) {
+      // el blanco se vuelve transparente; el resto conserva su color (o toma el elegido)
+      const r = d[i], gg = d[i + 1], b = d[i + 2], a = 1 - Math.min(r, gg, b) / 255;
+      if (a < 0.03) { d[i + 3] = 0; continue; }
+      if (tint) { d[i] = tint[0]; d[i + 1] = tint[1]; d[i + 2] = tint[2]; d[i + 3] = Math.min(255, Math.round(a * 255 * 2.2)); }
+      else { d[i] = Math.round((r - 255 * (1 - a)) / a); d[i + 1] = Math.round((gg - 255 * (1 - a)) / a); d[i + 2] = Math.round((b - 255 * (1 - a)) / a); d[i + 3] = Math.round(a * 255); }
+      const p = i / 4, x = p % cv.width, y = (p / cv.width) | 0;
+      if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+    }
+    if (x1 <= x0) return null;
+    g.putImageData(img, 0, 0);
+    const pad = 8; x0 = Math.max(0, x0 - pad); y0 = Math.max(0, y0 - pad); x1 = Math.min(cv.width - 1, x1 + pad); y1 = Math.min(cv.height - 1, y1 + pad);
+    const out = document.createElement("canvas"); out.width = x1 - x0 + 1; out.height = y1 - y0 + 1;
+    out.getContext("2d").drawImage(cv, -x0, -y0);
+    return new File([await new Promise(r => out.toBlob(r, "image/png"))], "bloque.png", { type: "image/png" });
+  } finally { task.destroy(); }
+}
+function blocksSheet() {
+  let pick = null, color = "";
+  const grid = el("div", { class: "papers" }, ...TEMPLATE_KEYS.map(k => {
+    const b = el("button", { class: paperClass(k + "-lapiz"), "data-k": k, "aria-pressed": "false", onclick: () => { pick = k; grid.querySelectorAll("button").forEach(x => x.setAttribute("aria-pressed", String(x.dataset.k === k))); } },
+      el("span", { text: PAPER_LABEL[k] }));
+    if (TPL_THUMBS[k]) b.style.backgroundImage = svgThumb(TPL_THUMBS[k]);
+    return b;
+  }));
+  const cols = el("div", { class: "tag-colors" }, ...[["", "Sus colores"], ...PEN_COLORS.map(c => [c, c])].map(([c, name]) => el("button", {
+    class: "tag-color" + (c === color ? " on" : ""), "aria-label": name, title: name, style: c ? `background:${c}` : "background:conic-gradient(#F3D9DF,#DCE8DA,#D8E7F0,#F7E2CC,#F3D9DF)",
+    onclick: e => { color = c; cols.querySelectorAll(".tag-color").forEach(x => x.classList.toggle("on", x === e.currentTarget)); } })));
+  openSheet("Bloques", [
+    el("p", { class: "muted", text: "El dibujo de una plantilla, para sumarlo a esta hoja. Después lo mueves y lo agrandas como una imagen." }),
+    el("div", { class: "field" }, "Elige uno", grid),
+    el("div", { class: "field" }, "Color", cols),
+    el("div", { class: "row end" }, el("button", { class: "btn small", text: "Agregar", onclick: async () => {
+      if (!pick) { toast("Elige un bloque"); return; }
+      closeSheet(); busy(true, "Preparando el bloque…");
+      try { const f = await blockImage(pick, color); busy(false); if (f) await addStamp(f, "Muévelo o agrándalo. Toca Tipear para terminar.", 0.6); }
+      catch (e) { busy(false); console.error(e); toast("No se pudo: " + e.message, 4000); }
+    } })),
   ]);
 }
 async function addStamp(file, msg, width = 0.5) {
@@ -3943,6 +4395,7 @@ function pageMenu(n) {
       if (to >= 1 && to <= R.viewer.pagesCount && to !== n) runPageOp("movePage", [to - 1], to, "Hoja movida");
     }),
     menuItem("i-image", "Guardar como imagen", () => pageAsImage(n), { sub: "Para compartirla en redes o por WhatsApp" }),
+    menuItem("i-book", "Guardar como plantilla", () => saveAsTemplate(n), { sub: "Para agregarla después desde Agregar hojas" }),
     menuItem("i-trash", "Borrar la hoja", async () => {
       if (await confirmBox("¿Borrar la hoja " + n + "?", "Se quita del cuaderno con lo que tenga escrito.", "Borrar", true)) runPageOp("deletePage", [], Math.max(1, n - 1), "Hoja borrada");
     }, { danger: true }),
@@ -4008,18 +4461,27 @@ function addPagesSheet(where = "after") {
   let picks = [{ s: PAPER_MODE === "tipear" ? "tipeable" : "rayada", n: 1 }];
   const list = el("div", { class: "pick-list" });
   const drawList = () => list.replaceChildren(...picks.map((p, i) => {
-    const inp = el("input", { type: "number", value: String(p.n), min: "1", max: "200", inputmode: "numeric", "aria-label": "Cuántas de " + PAPER_LABEL[p.s.replace(/-lapiz$/, "")] });
+    const inp = el("input", { type: "number", value: String(p.n), min: "1", max: "200", inputmode: "numeric", "aria-label": "Cuántas hojas" });
     inp.oninput = () => { p.n = Math.max(1, Math.min(200, parseInt(inp.value) || 1)); };
     return el("div", { class: "pick-row" }, el("b", { class: "paper-order", text: String(i + 1) }),
-      el("span", { text: PAPER_LABEL[p.s] || p.s }), inp, el("small", { text: "hojas" }),
-      el("button", { class: "icon-btn", "aria-label": "Quitar", onclick: () => { picks.splice(i, 1); papers.repaint(); drawList(); } }, icon("i-close")));
+      el("span", { text: p.s.startsWith("mine:") ? (MY_TPL.find(t => "mine:" + t.id === p.s)?.name || "Mi plantilla") : PAPER_LABEL[p.s] || p.s }), inp, el("small", { text: "hojas" }),
+      el("button", { class: "icon-btn", "aria-label": "Quitar", onclick: () => { picks.splice(i, 1); papers.repaint(); paintMine?.(); drawList(); } }, icon("i-close")));
   }));
   const papers = paperChips(() => picks[0]?.s || "rayada", () => {}, { multi: {
     list: () => picks.map(p => p.s),
-    toggle: s => { const i = picks.findIndex(p => p.s === s); if (i >= 0) picks.splice(i, 1); else picks.push({ s, n: 1 }); drawList(); },
+    toggle: s => { const i = picks.findIndex(p => p.s === s); if (i >= 0) picks.splice(i, 1); else picks.push({ s, n: 1 }); drawList(); paintMine(); },
     convert: f => { picks = picks.map(p => ({ ...p, s: f(p.s) })).filter((p, i, a) => a.findIndex(q => q.s === p.s) === i); drawList(); },
   } });
   drawList();
+  const mine = el("div", { class: "papers" });
+  const paintMine = () => mine.replaceChildren(...MY_TPL.map(t => {
+    const s = "mine:" + t.id, pos = picks.findIndex(p => p.s === s);
+    const b = el("button", { class: "paper", "aria-pressed": String(pos >= 0), style: `background-image:url(${t.thumb})`,
+      onclick: () => { if (pos >= 0) picks.splice(pos, 1); else picks.push({ s, n: 1 }); paintMine(); papers.repaint(); drawList(); } },
+      el("span", { text: t.name }), pos >= 0 ? el("b", { class: "paper-order", text: String(pos + 1) }) : null);
+    return b;
+  }));
+  paintMine();
   const places = [["after", `Después de la página ${n}`], ["before", `Antes de la página ${n}`], ["end", "Al final"], ["replace", `En lugar de la página ${n}`]];
   // color del papel, como en Kilonotes
   let bg = R.paperBg || "";
@@ -4032,6 +4494,8 @@ function addPagesSheet(where = "after") {
     el("div", { class: "field" }, "¿Dónde?", chips),
     el("div", { class: "field" }, "Color del papel", bgs),
     el("div", { class: "field" }, "Hojas (toca varias para agregarlas en ese orden)", papers),
+    MY_TPL.length ? el("div", { class: "field" }, el("span", { class: "row between" }, "Mis plantillas",
+      el("button", { class: "btn ghost small", text: "Editar", onclick: () => myTemplatesSheet(() => addPagesSheet(where)) })), mine) : null,
     el("div", { class: "field" }, "¿Cuántas de cada una?", list),
     el("div", { class: "row end" }, el("button", { class: "btn small", onclick: () => {
       if (!picks.length) { toast("Elige al menos un tipo de hoja"); return; }
@@ -4052,7 +4516,14 @@ async function addPagesInOrder(picks, at, bg = "", replace = null) {
   try {
     R.dirty = true;
     let bytes = await currentBytes(), idx = at, total = 0;
-    for (const p of picks) { const res = await pageOp("insertBlank", bytes, idx, p.s, p.n, bg || null); bytes = res.bytes; idx += res.count; total += res.count; }
+    for (const p of picks) {
+      if (p.s.startsWith("mine:")) { // una de mis plantillas, tantas veces como se pidió
+        const tpl = new Uint8Array(await (await store.getFile("tpl:" + p.s.slice(5))).arrayBuffer());
+        for (let j = 0; j < p.n; j++) { const res = await pageOp("insertPdf", bytes, tpl.slice(), idx); bytes = res.bytes; idx += res.count; total += res.count; }
+        continue;
+      }
+      const res = await pageOp("insertBlank", bytes, idx, p.s, p.n, bg || null); bytes = res.bytes; idx += res.count; total += res.count;
+    }
     if (replace != null) bytes = (await pageOp("deletePage", bytes, replace)).bytes;
     await store.putFile(R.meta.id, bytes);
     R.meta.updated = Date.now(); await store.putDoc(R.meta);
@@ -4296,7 +4767,9 @@ async function exportPdf(how, { name: nm = null, pages = null } = {}) {
     R.dirty = true;
     let bytes = await currentBytes();
     const total = R.viewer?.pagesCount || 0;
-    if (pages && !(pages[0] === 1 && pages[1] === total)) bytes = (await pageOp("extractPages", bytes, pages[0] - 1, pages[1] - 1)).bytes;
+    const partial = pages && !(pages[0] === 1 && pages[1] === total);
+    if (partial) bytes = (await pageOp("extractPages", bytes, pages[0] - 1, pages[1] - 1)).bytes;
+    bytes = await withVideoPosters(bytes, partial ? pages[0] : 1, partial ? pages[1] : Infinity);
     bytes = await withWatermark(bytes);
     const name = safeName(nm || R.meta.name);
     const file = new File([bytes], name, { type: "application/pdf" });
