@@ -1899,7 +1899,8 @@ function showBars() {
 /* ---------- pasar hojas como en un libro (vista página por página) ----------
    La hoja se curva desde la esquina y sigue el dedo, como en Play Libros (ver curl.js). */
 let flipping = false;
-const curlMode = () => R.view.scroll === 3 && (R.view.spread === 0 || R.view.spread === 2) && !matchMedia("(prefers-reduced-motion: reduce)").matches;
+R.flat = false; store.getPref("flatPages", false).then(v => { R.flat = !!v; });
+const curlMode = () => !R.flat && R.view.scroll === 3 && (R.view.spread === 0 || R.view.spread === 2) && !matchMedia("(prefers-reduced-motion: reduce)").matches;
 /* modo revista o libro: página por página a doble página, con la portada y la contraportada solas
    (en PDF.js, spread 2 deja la primera hoja sola y después 2-3, 4-5…) */
 const bookMode = () => R.view.scroll === 3 && R.view.spread === 2;
@@ -4353,6 +4354,10 @@ function viewMenu() {
       el("button", { class: "btn ghost small", onclick: () => { closeSheet(); setView({ scale: "page-width" }); } }, "Al ancho"),
       el("button", { class: "btn ghost small", onclick: () => { closeSheet(); setView({ scale: "page-fit" }); } }, "Hoja entera")),
     menuItem("i-sound", R.sound ? "Sin sonido al pasar hoja" : "Sonido al pasar hoja", () => toggleSound(), { sub: "En Página por página y Revista o libro" }),
+    menuItem("i-v-pagina", R.flat ? "Hojas que se doblan (3D)" : "Hojas planas, sin 3D", async () => {
+      R.flat = !R.flat; await store.setPref("flatPages", R.flat);
+      toast(R.flat ? "Las hojas pasan sin doblarse. Va más liviano." : "Las hojas se doblan al pasar");
+    }, { sub: R.flat ? "Vuelve a doblar la hoja al pasarla" : "Pasa de hoja sin la animación: más liviano para el celu" }),
   ]);
 }
 function looksMenu() {
