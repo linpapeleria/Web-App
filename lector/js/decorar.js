@@ -333,7 +333,7 @@ export async function stickersSheet(ctx) {
     grid, input,
   ]);
 }
-async function shrinkToDataUrl(file, max) {
+export async function shrinkToDataUrl(file, max) {
   try {
     const bmp = await createImageBitmap(file);
     const s = Math.min(1, max / Math.max(bmp.width, bmp.height));
