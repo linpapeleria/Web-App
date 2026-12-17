@@ -650,3 +650,6 @@ body.msel-on .dock-wrap{z-index:27}
 .cover-big .cover-row{flex-direction:column;align-items:stretch}
 .cover-big .cover-left{display:flex;flex-direction:column;align-items:center;gap:6px;align-self:center}
 .cover-big .cover-left .cover-preview{width:min(46vw,190px)}
+.erase-trail{position:absolute;inset:0;pointer-events:none;z-index:50}
+.chip.erase-size{display:inline-flex;align-items:center;justify-content:center;min-width:36px}
+.chip.erase-size i{display:block;border-radius:50%;background:currentColor;opacity:.7}
