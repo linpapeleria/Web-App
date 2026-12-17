@@ -697,7 +697,7 @@ async function coverPicker({ initial = null, initialOwn = null, title, reopen })
     // encima de la foto se ve la portada como va quedando (nombre y adornos), pero los cambios son solo de la foto
     const overlay = document.createElement("canvas"); overlay.width = 620; overlay.height = 877;
     await drawCoverTop(overlay.getContext("2d"), 620, 877, { ...st, kind: "own" }, title()).catch(() => {});
-    const out = await editPhoto(src, PHOTO_UI, { aspect: 1240 / 1754, outW: 1240, title: "Imagen de portada",
+    const out = await editPhoto(src, PHOTO_UI, { aspect: 1240 / 1754, outW: 1240, title: "Imagen de portada", zoomOut: true,
       initial: fromOrig ? own.state : null, overlay });
     reopen();
     if (!out) { paint(); return; }
