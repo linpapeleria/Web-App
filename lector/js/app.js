@@ -893,19 +893,24 @@ const TPL_THUMBS = {
   feynman: `<rect x='6' y='10' width='48' height='8' fill='%23F1E9F5'/><rect x='6' y='21' width='48' height='22'/><rect x='6' y='46' width='48' height='12'/><rect x='6' y='61' width='48' height='14'/>`,
   sketchnote: `<rect x='10' y='8' width='40' height='9' fill='%23F1E9F5' stroke='%239A72B5'/><path d='M14 30c6-8 14 4 20-3M16 48c4 4 10 4 14 0' stroke='%23B79CCB'/><circle cx='24' cy='40' r='5' stroke='%23B79CCB'/>${rowsSvg(42, 12, 24, 52, 5)}<rect x='41' y='58' width='13' height='16' fill='%23F1E9F5'/>`,
 };
-function paperChips(get, set, { withNone = false } = {}) {
+function paperChips(get, set, { withNone = false, multi = null } = {}) {
+  // multi: { list(), toggle(s), convert(mode) } para elegir varias hojas en orden (Agregar hojas)
   let mode = isTypingPaper(get()) && get() !== "ninguna" ? "tipear" : "lapiz";
   const wrap = el("div", { class: "paper-pick" });
   const label = s => s === "tipeable" ? "Rayas" : s === "tipeable-punteada" ? "Puntos" : s === "tipeable-cuadriculada" ? "Cuadros" : PAPER_LABEL[s.replace(/-lapiz$/, "")];
   const btn = s => {
-    const base = s.replace(/-lapiz$/, ""), b = el("button", { class: paperClass(s), "data-k": s, "aria-pressed": String(s === get()), onclick: () => { set(s); paint(); } },
-      el("span", { text: label(s) }));
+    const pos = multi ? multi.list().indexOf(s) : -1;
+    const base = s.replace(/-lapiz$/, ""), b = el("button", { class: paperClass(s), "data-k": s, "aria-pressed": String(multi ? pos >= 0 : s === get()),
+      onclick: () => { if (multi) multi.toggle(s); else set(s); paint(); } },
+      el("span", { text: label(s) }), pos >= 0 ? el("b", { class: "paper-order", text: String(pos + 1) }) : null);
     if (TPL_THUMBS[base]) b.style.backgroundImage = svgThumb(TPL_THUMBS[base]);
     return b;
   };
   const sw = el("div", { class: "seg paper-mode", role: "group", "aria-label": "Tipo de hoja" },
     ...[["tipear", "Para tipear"], ["lapiz", "A lápiz"]].map(([k, t]) => el("button", { "data-k": k, text: t, onclick: () => {
-      if (mode === k) return; mode = k; PAPER_MODE = k; store.setPref("paperMode", k); set(paperTwin(get(), k)); paint();
+      if (mode === k) return; mode = k; PAPER_MODE = k; store.setPref("paperMode", k);
+      if (multi) multi.convert(s => paperTwin(s, k)); else set(paperTwin(get(), k));
+      paint();
     } })));
   let showNone = false;
   function paint() {
@@ -919,6 +924,7 @@ function paperChips(get, set, { withNone = false } = {}) {
       el("small", { class: "paper-group", text: "Estudio" }), grid(STUDY_KEYS.map(k => k + suf)));
   }
   paint();
+  wrap.repaint = paint;
   // "Ninguna" solo tiene sentido si hay PDF subidos para armar las hojas
   wrap.showNone = on => {
     showNone = !!on;
@@ -3525,22 +3531,35 @@ function insertIndex(where) {
 function addPagesSheet(where = "after") {
   if (!R.viewer) return;
   const n = R.viewer.currentPageNumber;
-  let style = PAPER_MODE === "tipear" ? "tipeable" : "rayada";
-  const papers = paperChips(() => style, s => { style = s; });
-  const count = el("input", { type: "number", value: "1", min: "1", max: "200", inputmode: "numeric" });
+  // se pueden elegir varias: se agregan en el orden en que se tocaron, cada una con su cantidad
+  let picks = [{ s: PAPER_MODE === "tipear" ? "tipeable" : "rayada", n: 1 }];
+  const list = el("div", { class: "pick-list" });
+  const drawList = () => list.replaceChildren(...picks.map((p, i) => {
+    const inp = el("input", { type: "number", value: String(p.n), min: "1", max: "200", inputmode: "numeric", "aria-label": "Cuántas de " + PAPER_LABEL[p.s.replace(/-lapiz$/, "")] });
+    inp.oninput = () => { p.n = Math.max(1, Math.min(200, parseInt(inp.value) || 1)); };
+    return el("div", { class: "pick-row" }, el("b", { class: "paper-order", text: String(i + 1) }),
+      el("span", { text: PAPER_LABEL[p.s] || p.s }), inp, el("small", { text: "hojas" }),
+      el("button", { class: "icon-btn", "aria-label": "Quitar", onclick: () => { picks.splice(i, 1); papers.repaint(); drawList(); } }, icon("i-close")));
+  }));
+  const papers = paperChips(() => picks[0]?.s || "rayada", () => {}, { multi: {
+    list: () => picks.map(p => p.s),
+    toggle: s => { const i = picks.findIndex(p => p.s === s); if (i >= 0) picks.splice(i, 1); else picks.push({ s, n: 1 }); drawList(); },
+    convert: f => { picks = picks.map(p => ({ ...p, s: f(p.s) })).filter((p, i, a) => a.findIndex(q => q.s === p.s) === i); drawList(); },
+  } });
+  drawList();
   const places = [["after", `Después de la página ${n}`], ["before", `Antes de la página ${n}`], ["end", "Al final"]];
   const chips = el("div", { class: "chips" }, ...places.map(([k, t]) => el("button", { class: "chip", "data-k": k, "aria-pressed": String(k === where), text: t,
     onclick: () => { where = k; chips.querySelectorAll(".chip").forEach(c => c.setAttribute("aria-pressed", String(c.dataset.k === k))); } })));
   const other = (ic, label, sub, fn) => menuItem(ic, label, () => { insertAfter = insertIndex(where); fn(); }, { sub });
   openSheet("Agregar hojas", [
     el("div", { class: "field" }, "¿Dónde?", chips),
-    el("div", { class: "field" }, "Hoja", papers),
-    el("label", { class: "field" }, "¿Cuántas?", count),
+    el("div", { class: "field" }, "Hojas (toca varias para agregarlas en ese orden)", papers),
+    el("div", { class: "field" }, "¿Cuántas de cada una?", list),
     el("div", { class: "row end" }, el("button", { class: "btn small", onclick: () => {
-      const k = Math.max(1, Math.min(200, parseInt(count.value) || 1));
+      if (!picks.length) { toast("Elige al menos un tipo de hoja"); return; }
       const at = insertIndex(where);
       closeSheet();
-      runPageOp("insertBlank", [style, k], at + 2, k === 1 ? `Hoja agregada en la página ${at + 2}` : `${k} hojas agregadas desde la página ${at + 2}`, at);
+      addPagesInOrder(picks, at);
     } }, "Agregar")),
     group("También puedes agregar",
       other("i-file", "Páginas de otro PDF", "Por ejemplo hojas extra de tu agenda", () => $("#insertPdfInput").click()),
@@ -3549,6 +3568,19 @@ function addPagesSheet(where = "after") {
   ]);
 }
 $("#addPagesBtn").onclick = () => addPagesSheet();
+async function addPagesInOrder(picks, at) {
+  busy(true, "Agregando hojas…");
+  try {
+    R.dirty = true;
+    let bytes = await currentBytes(), idx = at, total = 0;
+    for (const p of picks) { const res = await pageOp("insertBlank", bytes, idx, p.s, p.n); bytes = res.bytes; idx += res.count; total += res.count; }
+    await store.putFile(R.meta.id, bytes);
+    R.meta.updated = Date.now(); await store.putDoc(R.meta);
+    await loadPdf(new Uint8Array(await (await store.getFile(R.meta.id)).arrayBuffer()), at + 2);
+    toast(total === 1 ? `Hoja agregada en la página ${at + 2}` : `${total} hojas agregadas desde la página ${at + 2}`);
+  } catch (e) { console.error(e); toast("No se pudo: " + e.message, 4000); }
+  finally { busy(false); }
+}
 
 async function currentBytes() {
   await saveNow();
