@@ -33,6 +33,7 @@
     <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/></symbol>
     <symbol id="i-undo" viewBox="0 0 24 24"><path d="M9 14L4 9l5-5"/><path d="M4 9h11a5 5 0 0 1 0 10h-3"/></symbol>
     <symbol id="i-redo" viewBox="0 0 24 24"><path d="M15 14l5-5-5-5"/><path d="M20 9H9a5 5 0 0 0 0 10h3"/></symbol>
+    <symbol id="i-sparkle" viewBox="0 0 24 24"><path d="M9 4l1.6 4.4L15 10l-4.4 1.6L9 16l-1.6-4.4L3 10l4.4-1.6z"/><path d="M17.5 13l.9 2.1 2.1.9-2.1.9-.9 2.1-.9-2.1-2.1-.9 2.1-.9z"/></symbol>
     <symbol id="i-star" viewBox="0 0 24 24"><path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8L3.5 9.7l5.9-.9z"/></symbol>
     <symbol id="i-type" viewBox="0 0 24 24"><path d="M4 7V5h16v2M12 5v14M9 19h6"/></symbol>
     <symbol id="i-pen" viewBox="0 0 24 24"><path d="M4 20l1-4L16 5l3 3L8 19z"/><path d="M14 7l3 3"/></symbol>
@@ -163,6 +164,7 @@
       <div class="swatches" id="swatches"></div>
       <label class="size-row"><span id="sizeLabel">Grosor</span><input type="range" id="sizeRange" min="1" max="20" value="2"></label>
       <div class="chips size-presets" id="sizePresets" hidden></div>
+      <div class="chips size-presets" id="graffitiStyles" hidden></div>
       <button class="btn ghost small fancy-text-btn" id="fancyTextBtn" hidden><svg><use href="#i-type"/></svg>Letras lindas</button>
       <button class="btn ghost small fancy-text-btn" id="whiteoutBtn" hidden><svg><use href="#i-eraser"/></svg>Tapar con corrector</button>
       <div class="type-opts" id="typeOpts" hidden>
@@ -174,6 +176,7 @@
       <button class="tool" data-tool="type" aria-pressed="true"><svg><use href="#i-type"/></svg><span>Tipear</span></button>
       <button class="tool" data-tool="pen" aria-pressed="false"><svg><use href="#i-pen"/></svg><span>Lápiz</span></button>
       <button class="tool" data-tool="marker" aria-pressed="false"><svg><use href="#i-marker"/></svg><span>Resaltar</span></button>
+      <button class="tool" data-tool="graffiti" aria-pressed="false"><svg><use href="#i-sparkle"/></svg><span>Grafiti</span></button>
       <button class="tool" data-tool="text" aria-pressed="false"><svg><use href="#i-note"/></svg><span>Nota</span></button>
       <button class="tool" data-tool="image" aria-pressed="false"><svg><use href="#i-image"/></svg><span>Imagen</span></button>
       <button class="tool" data-tool="sign" aria-pressed="false"><svg><use href="#i-sign"/></svg><span>Firma</span></button>

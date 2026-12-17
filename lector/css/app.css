@@ -627,3 +627,6 @@ body.msel-on .dock-wrap{z-index:27}
 .dock-wrap.opts #toolOpts .size-presets{flex:none;flex-wrap:nowrap;gap:4px}
 .dock-wrap.opts #toolOpts .size-presets .chip{padding:6px 10px;font-size:.78rem}
 .dock-wrap.opts #toolOpts .size-presets{order:3}.dock-wrap.opts #toolOpts .size-row{order:4}.dock-wrap.opts #toolOpts .fancy-text-btn{order:5}.dock-wrap.opts #toolOpts .opts-back{order:0}.dock-wrap.opts #toolOpts .opts-name{order:1}.dock-wrap.opts #toolOpts .swatches{order:2}
+.graffiti-live{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:7}
+#toolOpts #graffitiStyles .chip{min-width:34px;font-size:.95rem}
+.dock-wrap.opts #toolOpts #graffitiStyles{order:3}

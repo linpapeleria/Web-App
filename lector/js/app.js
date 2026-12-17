@@ -1489,6 +1489,7 @@ const R = {
     pen: { color: "#2F2A36", size: 2 },
     marker: { color: "#FFF176", size: 14 },
     text: { color: "#2F2A36", size: 14 },
+    graffiti: { color: "#D9768F", size: 16, style: "corazon" },
   },
 };
 
@@ -2588,7 +2589,7 @@ async function toggleBookmark(page) {
 $("#bookmarkBtn").onclick = () => R.viewer && toggleBookmark(R.viewer.currentPageNumber);
 
 /* ---------- herramientas ---------- */
-const TOOL_MODE = { type: ED.NONE, pen: ED.INK, marker: ED.HIGHLIGHT, text: ED.FREETEXT, image: ED.STAMP, sign: ED.STAMP, eraser: ED.INK };
+const TOOL_MODE = { type: ED.NONE, graffiti: ED.NONE, pen: ED.INK, marker: ED.HIGHLIGHT, text: ED.FREETEXT, image: ED.STAMP, sign: ED.STAMP, eraser: ED.INK };
 document.querySelectorAll(".tool[data-tool]").forEach(b => b.onclick = async () => {
   const t = b.dataset.tool;
   if (MS.on) await stopMultiSelect();
@@ -2612,7 +2613,7 @@ function dispatchParam(type, value) { R.bus?.dispatch("switchannotationeditorpar
 async function setTool(t) {
   R.tool = t;
   document.querySelectorAll(".tool[data-tool]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.tool === t)));
-  container.classList.toggle("drawing", t === "pen" || t === "eraser");
+  container.classList.toggle("drawing", t === "pen" || t === "eraser" || t === "graffiti");
   container.classList.toggle("erasing", t === "eraser");
   container.classList.toggle("slots-on", t === "type");
   $("#delSelBtn").hidden = true;
@@ -2642,7 +2643,7 @@ function colorPanel(t) {
     store.setPref("recentColors", R.recentColors); applyToolParams(); store.setPref("tools", R.toolPrefs); closeSheet(); showToolOpts(); };
   const row = (title, cols) => cols.length ? el("div", { class: "pal-row" }, el("h3", { text: title }), el("div", { class: "swatches pal" },
     ...cols.map(c => el("button", { class: "sw", style: `background:${c}`, "aria-label": "Color " + c, "aria-pressed": String(c.toLowerCase() === p.color.toLowerCase()), onclick: () => pick(c) })))) : null;
-  openSheet(t === "marker" ? "Color del resaltador" : t === "text" ? "Color de la nota" : "Color del lápiz", [
+  openSheet(t === "marker" ? "Color del resaltador" : t === "text" ? "Color de la nota" : t === "graffiti" ? "Color del grafiti" : "Color del lápiz", [
     row("Los de siempre", list),
     row("Usados hace poco", R.recentColors || []),
     ...(t === "marker" ? [] : PALETTES.map(([n, cols]) => row(n, cols))),
@@ -2655,7 +2656,7 @@ function colorPanel(t) {
 }
 function showToolOpts(force = false) {
   const t = R.tool, box = $("#toolOpts"), p = R.toolPrefs[t];
-  $("#typeOpts").hidden = t !== "type"; $("#sizePresets").hidden = true;
+  $("#typeOpts").hidden = t !== "type"; $("#sizePresets").hidden = true; $("#graffitiStyles").hidden = true;
   if (t === "type") {
     // Tipear: la letra y las casillas (solo al tocar Tipear otra vez)
     if (!force) { box.hidden = true; return; }
@@ -2669,14 +2670,15 @@ function showToolOpts(force = false) {
     pen: "Dibuja con el dedo o el lápiz. Con dos dedos haces zoom.",
     marker: "Pasa por encima del texto o dibuja libre para resaltar.",
     text: "Toca la página donde quieras escribir una nota.",
+    graffiti: "Dibuja una línea y se llena de corazones, estrellas o tus stickers.",
     eraser: "Toca un trazo, nota, imagen o resaltado para borrarlo.",
   };
   if (!p && t !== "eraser") { box.hidden = true; return; }
   box.hidden = false;
-  $("#optsName").textContent = { pen: "Lápiz", marker: "Resaltar", text: "Nota", eraser: "Borrar" }[t] || "";
+  $("#optsName").textContent = { pen: "Lápiz", marker: "Resaltar", text: "Nota", eraser: "Borrar", graffiti: "Grafiti" }[t] || "";
   $("#optHint").textContent = "";
   if (hints[t] && !R.hintsSeen?.[t]) { R.hintsSeen = { ...(R.hintsSeen || {}), [t]: 1 }; store.setPref("hintsSeen", R.hintsSeen); toast(hints[t], 3200); }
-  $("#fancyTextBtn").hidden = t !== "text"; $("#sizePresets").hidden = true;
+  $("#fancyTextBtn").hidden = t !== "text"; $("#sizePresets").hidden = true; $("#graffitiStyles").hidden = true;
   $("#whiteoutBtn").hidden = t !== "eraser";
   const sw = $("#swatches"); sw.replaceChildren(); sw.hidden = !p;
   $("#sizeRange").parentElement.hidden = !p;
@@ -2697,11 +2699,16 @@ function showToolOpts(force = false) {
   } }));
   sw.append(el("button", { class: "sw sw-drop", "aria-label": "Cuentagotas: tomar un color de la hoja", title: "Cuentagotas",
     onclick: () => { box.hidden = true; R.picking = t; container.classList.add("picking"); toast("Toca la hoja donde está el color que quieres", 3000); } }, icon("i-drop")));
+  const gs = $("#graffitiStyles"); gs.hidden = t !== "graffiti";
+  if (t === "graffiti") gs.replaceChildren(...GRAFFITI.map(([k, l]) => el("button", { class: "chip", text: l, "aria-label": k, "aria-pressed": String(p.style === k),
+    onclick: async () => {
+      if (k === "sticker") { const url = await pickStickerFor(); if (!url) return; p.sticker = url; }
+      p.style = k; store.setPref("tools", R.toolPrefs); showToolOpts(); } })));
   const sp = $("#sizePresets"); sp.hidden = t !== "text";
   if (t === "text") sp.replaceChildren(...[["Título", 30], ["Subtítulo", 20], ["Texto", 13]].map(([l, v]) => el("button", { class: "chip", text: l, "aria-pressed": String(+p.size === v),
     onclick: () => { p.size = v; applyToolParams(); store.setPref("tools", R.toolPrefs); showToolOpts(); } })));
   const r = $("#sizeRange");
-  const ranges = { pen: [1, 12], marker: [6, 30], text: [8, 40] };
+  const ranges = { pen: [1, 12], marker: [6, 30], text: [8, 40], graffiti: [8, 40] };
   [r.min, r.max] = ranges[t]; r.value = p.size;
   $("#sizeLabel").textContent = t === "text" ? "Tamaño" : "Grosor";
 }
@@ -2941,6 +2948,74 @@ function reviewCards(only = null) {
   ov.append(el("div", { class: "fcr-top" }, count, el("button", { class: "icon-btn", "aria-label": "Cerrar", onclick: close }, icon("i-close"))), big, actions);
   document.body.append(ov);
   show();
+}
+
+/* ---------- pluma de grafiti: a lo largo del trazo se ponen corazones, estrellas, puntos, flores o un sticker.
+   Cada trazo queda como una sola imagen en la hoja (se mueve, se deshace y sale en el PDF). */
+const GRAFFITI = [["corazon", "♥"], ["estrella", "★"], ["punto", "●"], ["flor", "✿"], ["sticker", "Sticker"]];
+function drawGraffitiMark(g, kind, x, y, s, color, img, rot) {
+  g.save(); g.translate(x, y); g.rotate(rot); g.fillStyle = color;
+  if (kind === "sticker" && img) { const k = s / Math.max(img.width, img.height); g.drawImage(img, -img.width * k / 2, -img.height * k / 2, img.width * k, img.height * k); }
+  else if (kind === "corazon") { const r = s / 2; g.beginPath(); g.moveTo(0, r * 0.8); g.bezierCurveTo(-r * 1.3, -r * 0.1, -r * 0.6, -r * 1.05, 0, -r * 0.35); g.bezierCurveTo(r * 0.6, -r * 1.05, r * 1.3, -r * 0.1, 0, r * 0.8); g.fill(); }
+  else if (kind === "estrella") { const R1 = s / 2, R2 = R1 * 0.45; g.beginPath(); for (let i = 0; i < 10; i++) { const a = -Math.PI / 2 + i * Math.PI / 5, rr = i % 2 ? R2 : R1; g.lineTo(Math.cos(a) * rr, Math.sin(a) * rr); } g.closePath(); g.fill(); }
+  else if (kind === "flor") { const r = s * 0.22; for (let i = 0; i < 5; i++) { const a = i * 2 * Math.PI / 5; g.beginPath(); g.arc(Math.cos(a) * r, Math.sin(a) * r, r * 1.05, 0, 7); g.fill(); } g.fillStyle = "#FFF1A8"; g.beginPath(); g.arc(0, 0, r * 0.8, 0, 7); g.fill(); }
+  else { g.beginPath(); g.arc(0, 0, s * 0.32, 0, 7); g.fill(); }
+  g.restore();
+}
+async function pickStickerFor() {
+  const urls = await allStickers(store);
+  return new Promise(res => {
+    let done = false; const fin = v => { if (!done) { done = true; res(v); } };
+    openSheet("Sticker para el grafiti", [
+      el("div", { class: "stickers" }, ...urls.map(u => el("button", { class: "stk", onclick: () => { fin(u); closeSheet(); } }, el("img", { src: u, alt: "", loading: "lazy" })))),
+    ], () => fin(null));
+  });
+}
+const loadImg = src => new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = src; });
+{
+  let st = null;
+  container.addEventListener("pointerdown", async e => {
+    if (R.tool !== "graffiti" || !R.viewer || (e.pointerType === "mouse" && e.button !== 0)) return;
+    if (st) { st.cancel(); return; } // segundo dedo: zoom, no grafiti
+    const pg = e.target.closest?.(".page"); if (!pg) return;
+    e.preventDefault(); e.stopPropagation();
+    const p = R.toolPrefs.graffiti, b = pg.getBoundingClientRect(), dpr = Math.min(3, devicePixelRatio || 1);
+    const cv = el("canvas", { class: "graffiti-live" }); cv.width = Math.round(b.width * dpr); cv.height = Math.round(b.height * dpr);
+    pg.append(cv);
+    const g = cv.getContext("2d"); g.scale(dpr, dpr);
+    const s = p.size / 595 * b.width, gap = s * 1.15;
+    let img = null; if (p.style === "sticker" && p.sticker) img = await loadImg(p.sticker).catch(() => null);
+    const marks = []; let last = null, acc = 0;
+    const put = (x, y) => { const rot = p.style === "punto" || p.style === "corazon" ? 0 : (Math.random() - 0.5) * 0.6; marks.push([x, y, rot]); drawGraffitiMark(g, p.style, x, y, s, p.color, img, rot); };
+    const at = ev => [ev.clientX - b.left, ev.clientY - b.top];
+    const first = at(e); put(...first); last = first;
+    const move = ev => {
+      if (ev.pointerId !== e.pointerId) return;
+      ev.preventDefault();
+      const [x, y] = at(ev); let dx = x - last[0], dy = y - last[1], d = Math.hypot(dx, dy);
+      while (acc + d >= gap) { const k = (gap - acc) / d; const nx = last[0] + dx * k, ny = last[1] + dy * k; put(nx, ny); last = [nx, ny]; dx = x - nx; dy = y - ny; d = Math.hypot(dx, dy); acc = 0; }
+      acc += d; last = [x, y];
+    };
+    const stop = () => { removeEventListener("pointermove", move); removeEventListener("pointerup", up); removeEventListener("pointercancel", up); cv.remove(); st = null; };
+    const up = async ev => {
+      if (ev.pointerId !== e.pointerId) return;
+      stop();
+      // recorte justo alrededor del trazo, en buena resolución
+      const pad = s * 0.7;
+      const xs = marks.map(m => m[0]), ys = marks.map(m => m[1]);
+      const L = Math.max(0, Math.min(...xs) - pad), T = Math.max(0, Math.min(...ys) - pad), Rr = Math.min(b.width, Math.max(...xs) + pad), B = Math.min(b.height, Math.max(...ys) + pad);
+      const k = Math.max(2, dpr), out = document.createElement("canvas"); out.width = Math.ceil((Rr - L) * k); out.height = Math.ceil((B - T) * k);
+      const og = out.getContext("2d"); og.scale(k, k); og.translate(-L, -T);
+      for (const [x, y, rot] of marks) drawGraffitiMark(og, p.style, x, y, s, p.color, img, rot);
+      const file = new File([await new Promise(r => out.toBlob(r, "image/png"))], "grafiti.png", { type: "image/png" });
+      await addStampAt(file, +pg.dataset.pageNumber - 1, L / b.width, T / b.height, (Rr - L) / b.width, (B - T) / b.height);
+      R.ui?.unselectAll?.();
+      await setMode(ED.NONE);
+      markDirty();
+    };
+    st = { cancel: () => stop() };
+    addEventListener("pointermove", move, { passive: false }); addEventListener("pointerup", up); addEventListener("pointercancel", up);
+  }, true);
 }
 
 /* corrector: se marca un rectángulo en la hoja y se tapa con el color del fondo de esa zona
