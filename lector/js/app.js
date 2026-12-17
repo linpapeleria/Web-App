@@ -455,7 +455,7 @@ function inkFor(hex) {
 }
 const COVER_STYLES = ["Liso", "Rayas", "Lunares", "Estrellas", "Marco"];
 // tamaños de hoja para un cuaderno nuevo (en puntos de PDF)
-const PAPER_SIZES = [["a4", "A4", [595.28, 841.89]], ["a5", "A5", [419.53, 595.28]], ["carta", "Carta", [612, 792]]];
+const PAPER_SIZES = [["a4", "A4", [595.28, 841.89]], ["a5", "A5", [419.53, 595.28]], ["carta", "Carta", [612, 792]], ["cuadrado", "Cuadrado", [595.28, 595.28]]];
 const DECO_KINDS = COVER_STYLES.filter(d => d !== "Liso");
 let PAPER_MODE = "lapiz"; store.getPref("paperMode", "lapiz").then(v => { PAPER_MODE = v; });
 const ORG_KEYS = ["semanal", "mensual", "habitos", "pendientes", "rutina", "alastair", "eisenhower", "dia", "anual"];
@@ -492,7 +492,10 @@ async function loadLinCovers() {
    Fondo de color, un diseño de Lin o una imagen propia (que se edita con el editor de fotos).
    Los adornos van encima de cualquiera de las tres, con su propio color. La rueda y los colores
    cambian solo lo elegido en "Color de": el fondo o los adornos. */
-async function coverPicker({ initial = null, initialOwn = null, title, reopen }) {
+async function coverPicker({ initial = null, initialOwn = null, title, reopen, aspect = null }) {
+  // proporción de la tapa (ancho / alto): vertical por defecto; en un cuaderno apaisado, más ancha que alta
+  const asp = () => (typeof aspect === "function" ? aspect() : aspect) || 1240 / 1754;
+  const dims = (long = 476) => { const a = asp(); return a < 1 ? [Math.round(long * a), long] : [long, Math.round(long / a)]; };
   const designs = await loadLinCovers();
   const st = { kind: "color", color: COVER_COLORS[0], title: true, ...(initial || {}) };
   if (st.title === undefined) st.title = true;
@@ -671,9 +674,10 @@ async function coverPicker({ initial = null, initialOwn = null, title, reopen })
       : "Toca dos veces la vista previa (o Editar imagen) para recortarla, darle forma o ponerle filtros. Puedes poner varios adornos encima; con la ✕ quitas uno.";
     const my = ++painting;
     if (zoom) { if (none) closeZoom(); else zoom.redraw(); }
-    const c = document.createElement("canvas"); c.width = 336; c.height = 476;
+    const [pw, ph] = dims(), c = document.createElement("canvas"); c.width = pw; c.height = ph;
+    preview.style.aspectRatio = String(asp());
     if (none) { preview.replaceChildren(el("span", { class: "cp-none", text: "Sin portada" })); return; }
-    await drawCover(c.getContext("2d"), 336, 476, st, own, title()).catch(e => console.warn(e));
+    await drawCover(c.getContext("2d"), pw, ph, st, own, title()).catch(e => console.warn(e));
     if (my === painting) preview.replaceChildren(c);
   }
   let editing = false;
@@ -690,14 +694,14 @@ async function coverPicker({ initial = null, initialOwn = null, title, reopen })
     if (!src && st.kind === "lin") src = await (await fetch(st.design.url)).blob();
     if (!src) return;
     if (/pdf/i.test(src.type || "") || /\.pdf$/i.test(src.name || "")) { // un PDF: se usa su primera página como imagen
-      const cv = document.createElement("canvas"); cv.width = 1240; cv.height = 1754;
-      await drawOwn(cv.getContext("2d"), 1240, 1754, { file: src, isPdf: true });
+      const cv = document.createElement("canvas"); cv.width = 1240; cv.height = Math.round(1240 / asp());
+      await drawOwn(cv.getContext("2d"), cv.width, cv.height, { file: src, isPdf: true });
       src = new File([await new Promise(r => cv.toBlob(r, "image/png"))], "portada.png", { type: "image/png" });
     }
     // encima de la foto se ve la portada como va quedando (nombre y adornos), pero los cambios son solo de la foto
-    const overlay = document.createElement("canvas"); overlay.width = 620; overlay.height = 877;
-    await drawCoverTop(overlay.getContext("2d"), 620, 877, { ...st, kind: "own" }, title()).catch(() => {});
-    const out = await editPhoto(src, PHOTO_UI, { aspect: 1240 / 1754, outW: 1240, title: "Imagen de portada", zoomOut: true,
+    const overlay = document.createElement("canvas"); overlay.width = 620; overlay.height = Math.round(620 / asp());
+    await drawCoverTop(overlay.getContext("2d"), overlay.width, overlay.height, { ...st, kind: "own" }, title()).catch(() => {});
+    const out = await editPhoto(src, PHOTO_UI, { aspect: asp(), outW: 1240, title: "Imagen de portada", zoomOut: true,
       initial: fromOrig ? own.state : null, overlay });
     reopen();
     if (!out) { paint(); return; }
@@ -762,7 +766,7 @@ async function coverPicker({ initial = null, initialOwn = null, title, reopen })
     // tamaño: lo más grande que entra dejando lugar abajo para los controles
     const fit = () => {
       const maxW = Math.min(innerWidth - 28, 520), maxH = innerHeight * 0.58;
-      const w = Math.min(maxW, maxH * 336 / 476), h = w * 476 / 336, dpr = Math.min(2, devicePixelRatio || 1);
+      const w = Math.min(maxW, maxH * asp()), h = w / asp(), dpr = Math.min(2, devicePixelRatio || 1);
       Object.assign(stage.style, { width: w + "px", height: h + "px" });
       for (const c of [cv, sel]) { c.width = Math.round(w * dpr); c.height = Math.round(h * dpr); }
     };
@@ -928,7 +932,11 @@ async function newNotebookSheet() {
   let body, step1, step2, step = 1;
   // en dos pasos, como en Kilonotes: primero el nombre y la portada, después las hojas
   const reopen = () => step === 1 ? openSheet("Cuaderno nuevo", step1) : openSheet("Las hojas", step2);
-  const picker = await coverPicker({ title, reopen });
+  // formato: tamaño y orientación (vertical o apaisado, como un fichero o un álbum de fotos)
+  let paperSize = "a4", landscape = false;
+  const pageSize = () => { const b = PAPER_SIZES.find(x => x[0] === paperSize)[2]; return landscape && b[0] !== b[1] ? [b[1], b[0]] : b; };
+  const pageAspect = () => { const [w, h] = pageSize(); return w / h; };
+  const picker = await coverPicker({ title, reopen, aspect: pageAspect });
   let t; name.oninput = () => { clearTimeout(t); t = setTimeout(picker.paint, 150); };
   const papers = paperChips(styleOf, () => {}, { withNone: true, multi: {
     list: () => picks.map(p => p.s),
@@ -943,10 +951,13 @@ async function newNotebookSheet() {
   const { pdfs, onlyPdf, fillHint } = pdf; function syncPdfOpts() { pdf.sync(); }
   let openView = "";
   const viewRow = el("div", { class: "field" }, "Se abre en", openViewChips(() => openView, k => { openView = k; }));
-  // tamaño de las hojas
-  let paperSize = "a4";
+  // tamaño y orientación de las hojas: van en el primer paso porque cambian la forma de la tapa
+  const repaintCovers = () => { picker.paint(); backPicker?.paint(); };
   const sizeChips = el("div", { class: "chips" }, ...PAPER_SIZES.map(([k, label]) => el("button", { class: "chip", type: "button", "data-k": k,
-    "aria-pressed": String(k === paperSize), onclick: e => { paperSize = k; sizeChips.querySelectorAll(".chip").forEach(c => c.setAttribute("aria-pressed", String(c === e.currentTarget))); } }, label)));
+    "aria-pressed": String(k === paperSize), onclick: e => { paperSize = k; sizeChips.querySelectorAll(".chip").forEach(c => c.setAttribute("aria-pressed", String(c === e.currentTarget))); orientRow.hidden = k === "cuadrado"; repaintCovers(); } }, label)));
+  const orientChips = el("div", { class: "chips" }, ...[[false, "Vertical"], [true, "Apaisado"]].map(([v, label]) => el("button", { class: "chip", type: "button", "aria-pressed": String(v === landscape),
+    onclick: e => { landscape = v; orientChips.querySelectorAll(".chip").forEach(c => c.setAttribute("aria-pressed", String(c === e.currentTarget))); repaintCovers(); } }, label)));
+  const orientRow = el("div", { class: "field" }, "Orientación", orientChips);
   const sizeRow = el("div", { class: "field" }, "Tamaño", sizeChips);
   // estantería donde queda guardado
   let shelfId = "";
@@ -972,11 +983,12 @@ async function newNotebookSheet() {
     backBox.hidden = !backChk.checked;
     if (!backChk.checked) { backPicker = null; backBox.replaceChildren(); return; }
     const { cover: fc, own: fo } = picker.state();
-    backPicker = await coverPicker({ initial: { ...(fc.kind === "none" ? {} : fc), back: true, title: false, stickers: [] }, initialOwn: fo, title: () => "", reopen });
+    backPicker = await coverPicker({ initial: { ...(fc.kind === "none" ? {} : fc), back: true, title: false, stickers: [] }, initialOwn: fo, title: () => "", reopen, aspect: pageAspect });
     backBox.replaceChildren(backPicker.node);
   };
   step1 = [
     el("label", { class: "field" }, "Nombre", name),
+    sizeRow, orientRow,
     el("div", { class: "cover-big" }, picker.node),
     el("label", { class: "check-row" }, backChk, el("span", { text: "Agregar contratapa" })),
     backBox,
@@ -988,7 +1000,6 @@ async function newNotebookSheet() {
     countLabel,
     pdf.node,
     count,
-    sizeRow,
     fillHint,
     viewRow,
     shelfRow,
@@ -1007,7 +1018,7 @@ async function newNotebookSheet() {
       busy(true, "Creando tu cuaderno…");
       try {
         let jpg = null;
-        const size = PAPER_SIZES.find(x => x[0] === paperSize)[2];
+        const size = pageSize();
         if (cover.kind !== "none") jpg = await coverJpg(cover, own, label, size);
         let { bytes } = await pageOp("newNotebook", first ? first.s : "lisa", n, jpg, label, size);
         let total = n + (jpg ? 1 : 0);
@@ -1209,7 +1220,9 @@ async function backCoverSheet() {
     const f = await store.getFile("back:" + m.id).catch(() => null) || (!m.backDesign ? await store.getFile("cover-orig:" + m.id).catch(() => null) : null);
     if (f) own = { file: f, orig: (await store.getFile("back-orig:" + m.id).catch(() => null)) || f };
   }
-  const picker = await coverPicker({ initial: { ...(initial || {}), back: true, title: false }, initialOwn: own, title: () => "", reopen });
+  let bAsp = null;
+  try { const vp = (await R.pdf.getPage(R.pdf.numPages)).getViewport({ scale: 1 }); bAsp = vp.width / vp.height; } catch {}
+  const picker = await coverPicker({ initial: { ...(initial || {}), back: true, title: false }, initialOwn: own, title: () => "", reopen, aspect: bAsp });
   body = [
     el("p", { class: "muted small-hint", text: m.backMade ? "Cambia la contratapa del cuaderno. Va siempre como última hoja." : "Arranca igual que tu portada, sin el nombre. Va como última hoja." }),
     picker.node,
@@ -1271,7 +1284,9 @@ async function coverAndPagesSheet(libId = null) {
   if (fromPage) savedOwn.baked = true;
   else if (savedOwn && initial?.photo) savedOwn.state = initial.photo;
   const init = savedOwn ? { ...(initial || {}), kind: "own", ...(fromPage ? { title: false, decos: [] } : {}) } : initial;
-  const picker = await coverPicker({ initial: init, initialOwn: savedOwn, title: () => m.name, reopen });
+  let pAsp = null;
+  try { const vp = (await (libPdf || R.pdf).getPage(1)).getViewport({ scale: 1 }); pAsp = vp.width / vp.height; } catch {}
+  const picker = await coverPicker({ initial: init, initialOwn: savedOwn, title: () => m.name, reopen, aspect: pAsp });
   const keep = el("input", { type: "checkbox" }); keep.checked = true;
   const replace = el("input", { type: "checkbox" }); replace.checked = !!m.coverMade;
   const count = el("input", { type: "number", value: String(total), min: "1", max: "1000", inputmode: "numeric" });

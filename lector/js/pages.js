@@ -219,7 +219,9 @@ const TEMPLATES = {
     page.drawText("Fecha", { x: w - m - 170, y: h - 66, size: 11, font: F.reg, color: PLUM_C });
     page.drawLine({ start: { x: w - m - 136, y: h - 68 }, end: { x: w - m, y: h - 68 }, thickness: 0.6, color: LINE });
     lineField(doc, page, w - m - 134, h - 68, 134, 11, "dia");
-    const parts = ["Mañana", "Tarde", "Noche"], rows = 6, rh = 24, head = 24, gap = 14;
+    // renglones más bajos si la hoja es apaisada, así las tres partes y las notas entran
+    const parts = ["Mañana", "Tarde", "Noche"], rows = 6, head = 24, gap = 14;
+    const rh = Math.min(24, (h - 96 - m - 70 - 3 * (head + gap)) / (3 * rows));
     let y = h - 96;
     for (const name of parts) {
       page.drawRectangle({ x: m, y: y - head, width: w - 2 * m, height: head, color: SOFT });
@@ -227,9 +229,10 @@ const TEMPLATES = {
       y -= head;
       for (let r = 0; r < rows; r++) {
         y -= rh;
-        check(doc, page, m + 4, y + 5, 14);
+        const cs = Math.min(14, rh - 6);
+        check(doc, page, m + 4, y + 4 + (14 - cs) / 2 * (rh < 24 ? 0 : 1), cs);
         page.drawLine({ start: { x: m + 28, y: y + 2 }, end: { x: w - m, y: y + 2 }, thickness: 0.5, color: LINE });
-        lineField(doc, page, m + 30, y + 2, w - 2 * m - 32, 12, "rutina");
+        lineField(doc, page, m + 30, y + 2, w - 2 * m - 32, Math.min(12, rh * 0.5), "rutina");
       }
       y -= gap;
     }
