@@ -1267,6 +1267,7 @@ $("#libMenuBtn").onclick = () => openSheet("Opciones", [
     }, { on: R.girarRevista, sub: R.girarRevista ? "Prendida: en esa vista la pantalla se acuesta sola" : "Apagada" })),
   syncMenu(),
   group("Herramientas",
+    menuItem("i-file", "Mis marcas de agua", () => marksSheet(), { sub: "Escribe tu marca o sube tu logo" }),
     menuItem("i-file", "Marca de agua a un PDF", () => watermarkTool(), { sub: "Eliges un PDF, le pones tu marca y lo descargas. No se suma a tu biblioteca" })),
   group("Copia de seguridad",
     menuItem("i-down", "Hacer una copia", () => makeBackup(), { sub: "Todos tus cuadernos en un archivo, para guardarlo en Drive" }),
@@ -3550,26 +3551,29 @@ async function copyTimes(n, op) {
   runPageOp(op, [k], n + 1, k === 1 ? "Copia lista" : `${k} copias listas`, n - 1);
 }
 /* Exportar: nombre, rango de hojas y cómo */
-async function exportSheet() {
+async function exportSheet(keep = {}) {
   if (!R.viewer) return;
-  R.wm ||= await store.getPref("watermark", null);
   const total = R.viewer.pagesCount, cur = R.viewer.currentPageNumber;
-  let range = "todo";
-  const name = el("input", { type: "text", value: R.meta.name, maxlength: "80" });
-  const from = el("input", { type: "number", value: "1", min: "1", max: String(total), inputmode: "numeric" });
-  const to = el("input", { type: "number", value: String(total), min: "1", max: String(total), inputmode: "numeric" });
-  const fromTo = el("div", { class: "row", hidden: true }, el("label", { class: "field" }, "Desde", from), el("label", { class: "field" }, "Hasta", to));
+  let range = keep.range || "todo";
+  const name = el("input", { type: "text", value: keep.name ?? R.meta.name, maxlength: "80" });
+  const from = el("input", { type: "number", value: keep.from || "1", min: "1", max: String(total), inputmode: "numeric" });
+  const to = el("input", { type: "number", value: keep.to || String(total), min: "1", max: String(total), inputmode: "numeric" });
+  const fromTo = el("div", { class: "row", hidden: range !== "rango" }, el("label", { class: "field" }, "Desde", from), el("label", { class: "field" }, "Hasta", to));
   const chips = el("div", { class: "chips" }, ...[["todo", "Todo"], ["esta", `Esta hoja (${cur})`], ["rango", "Elegir hojas"]].map(([k, t]) =>
     el("button", { class: "chip", "data-k": k, "aria-pressed": String(k === range), text: t, onclick: () => {
       range = k; fromTo.hidden = k !== "rango"; chips.querySelectorAll(".chip").forEach(c => c.setAttribute("aria-pressed", String(c.dataset.k === k))); } })));
   const pages = () => range === "todo" ? [1, total] : range === "esta" ? [cur, cur]
     : [Math.max(1, Math.min(total, parseInt(from.value) || 1)), Math.max(1, Math.min(total, parseInt(to.value) || total))].sort((a, b) => a - b);
   // marca de agua: se guarda como preferencia para la próxima vez
-  const wm = R.wm || { on: false, kind: "texto", text: "", opacity: 0.18, place: "centro", img: null, imgType: "png" };
+  const marks = await getMarks(), savedWm = (await store.getPref("watermark", null)) || {};
+  const wm = { on: !!savedWm.on, id: marks.some(m => m.id === savedWm.id) ? savedWm.id : marks[0]?.id };
+  if (keep.wm) Object.assign(wm, keep.wm);
+  if (!marks.some(m => m.id === wm.id)) wm.id = marks[0]?.id;
   R.wm = wm;
   const wmOn = el("input", { type: "checkbox" }); wmOn.checked = wm.on;
-  const { wmBox, paintWm } = wmControls(wm, () => wmOn.checked);
-  wmOn.onchange = () => { wm.on = wmOn.checked; paintWm(); };
+  const back = made => exportSheet({ name: name.value, range, from: from.value, to: to.value, wm: { on: true, id: made?.id || wm.id } });
+  const wmBox = el("div", { class: "wm-box", hidden: !wm.on }, await markChooser(wm.id, v => { wm.id = v; }, back));
+  wmOn.onchange = () => { wm.on = wmOn.checked; wmBox.hidden = !wm.on; };
   const remember = () => store.setPref("watermark", { ...wm });
   const go = how => { remember(); closeSheet(); exportPdf(how, { name: name.value.trim() || R.meta.name, pages: pages() }); };
   openSheet("Exportar", [
@@ -3890,60 +3894,194 @@ async function exportPdf(how, { name: nm = null, pages = null } = {}) {
 }
 
 /* controles de la marca de agua (en Exportar y en la herramienta de la biblioteca) */
-function wmControls(wm, isOn = () => true) {
-  const wmText = el("input", { type: "text", value: wm.text, placeholder: "Tu nombre o tu marca", maxlength: "60" });
-  const wmImgBtn = el("button", { class: "btn ghost small", text: wm.img ? "Cambiar imagen" : "Elegir imagen (PNG con fondo transparente)" });
-  const wmOp = el("input", { type: "range", min: "0.05", max: "0.6", step: "0.01", value: String(wm.opacity), "aria-label": "Transparencia de la marca de agua" });
-  const seg = (k, opts) => el("div", { class: "seg" }, ...opts.map(([v, t]) => el("button", { "data-k": v, text: t, "aria-pressed": String(wm[k] === v), onclick: e => {
-    wm[k] = v; e.currentTarget.parentElement.querySelectorAll("button").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.k === v))); paintWm(); } })));
-  const kindSeg = seg("kind", [["texto", "Texto"], ["imagen", "Imagen"]]), placeSeg = seg("place", [["centro", "En diagonal"], ["abajo", "Abajo"]]);
-  const wmBox = el("div", { class: "wm-box" }, kindSeg, wmText, wmImgBtn, placeSeg, el("label", { class: "size-row" }, "Intensidad", wmOp));
-  const paintWm = () => { wmBox.hidden = !isOn(); wmText.hidden = wm.kind !== "texto"; wmImgBtn.hidden = wm.kind !== "imagen"; };
-  wmText.oninput = () => { wm.text = wmText.value; };
-  wmOp.oninput = () => { wm.opacity = +wmOp.value; };
-  wmImgBtn.onclick = async () => {
-    const f = await pickImageFile(); if (!f) return;
-    const isJpg = /jpe?g/.test(f.type);
-    wm.img = new Uint8Array(await f.arrayBuffer()); wm.imgType = isJpg ? "jpg" : "png";
-    if (!/png|jpe?g/.test(f.type)) { // otro formato: se pasa a PNG
-      const bmp = await createImageBitmap(f), c = document.createElement("canvas"); c.width = bmp.width; c.height = bmp.height;
-      c.getContext("2d").drawImage(bmp, 0, 0);
-      wm.img = new Uint8Array(await (await new Promise(r => c.toBlob(r, "image/png"))).arrayBuffer()); wm.imgType = "png";
+/* ---------- marcas de agua propias: se crean, se editan y se eligen al exportar ---------- */
+const WM_COLORS = ["#2F2A36", "#6B4D84", "#9A72B5", "#E06C5A", "#E3C157", "#6E9E6A", "#4F8DBF", "#a1887f", "#90a4ae", "#FFFFFF"];
+const MARK_PLACES = [["centro", "Centro"], ["arriba", "Arriba"], ["abajo", "Abajo"], ["esquina", "Esquina"], ["mosaico", "Repetida"]];
+const newMark = (o = {}) => ({ id: "m" + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), name: "", kind: "texto", text: "", font: FONTS[0].name,
+  color: "#6B4D84", img: null, angle: -35, size: 0.6, place: "centro", opacity: 0.18, ...o });
+async function getMarks() {
+  let marks = await store.getPref("wmMarks", null);
+  if (!marks) { // pasa la marca que se usaba antes a la lista nueva
+    const old = await store.getPref("watermark", null);
+    marks = [];
+    if (old && (old.text?.trim() || old.img)) {
+      const m = newMark({ kind: old.kind === "imagen" ? "logo" : "texto", text: old.text || "", img: old.img ? await toPngBytes(old.img, old.imgType) : null,
+        angle: old.kind === "imagen" || old.place !== "centro" ? 0 : -35, size: old.place === "centro" ? (old.kind === "imagen" ? 0.5 : 0.7) : 0.25,
+        place: old.place === "abajo" ? "abajo" : "centro", opacity: old.opacity ?? 0.18 });
+      marks.push(m);
+      await store.setPref("watermark", { on: !!old.on, id: m.id });
     }
-    wmImgBtn.textContent = "Cambiar imagen";
+    await store.setPref("wmMarks", marks);
+  }
+  return marks;
+}
+const saveMarks = marks => store.setPref("wmMarks", marks);
+const markName = m => m.name?.trim() || (m.kind === "logo" ? "Logo" : m.text.trim() || "Sin texto");
+const markReady = m => m && (m.kind === "logo" ? !!m.img : !!m.text.trim());
+async function toPngBytes(bytes, type) {
+  if (type !== "jpg") return bytes;
+  const bmp = await createImageBitmap(new Blob([bytes])), c = document.createElement("canvas");
+  c.width = bmp.width; c.height = bmp.height; c.getContext("2d").drawImage(bmp, 0, 0);
+  return new Uint8Array(await (await new Promise(r => c.toBlob(r, "image/png"))).arrayBuffer());
+}
+/** La marca dibujada (texto con su letra y color, o el logo), ya girada y recortada. */
+const markImgCache = new Map();
+async function markCanvas(m) {
+  const key = JSON.stringify([m.kind, m.text, m.font, m.color, m.angle, m.img?.length, m.img?.[100], m.img?.[m.img.length - 9]]);
+  if (markImgCache.has(key)) return markImgCache.get(key);
+  let src;
+  if (m.kind === "logo") {
+    if (!m.img) return null;
+    const bmp = await createImageBitmap(new Blob([m.img]));
+    const k = Math.min(1, 1400 / Math.max(bmp.width, bmp.height));
+    src = document.createElement("canvas"); src.width = Math.round(bmp.width * k); src.height = Math.round(bmp.height * k);
+    src.getContext("2d").drawImage(bmp, 0, 0, src.width, src.height);
+  } else {
+    const t = m.text.trim(); if (!t) return null;
+    const f = FONTS.find(x => x.name === m.font) || FONTS[0], css = f.css.replace("{s}", 200);
+    await document.fonts.load(css, t).catch(() => {});
+    src = document.createElement("canvas"); let g = src.getContext("2d"); g.font = css;
+    const met = g.measureText(t), asc = met.actualBoundingBoxAscent || 160, desc = met.actualBoundingBoxDescent || 50;
+    src.width = Math.ceil(met.width + 40); src.height = Math.ceil(asc + desc + 40);
+    g = src.getContext("2d"); g.font = css; g.fillStyle = m.color; g.textBaseline = "alphabetic"; g.fillText(t, 20, 20 + asc);
+  }
+  const a = (m.angle || 0) * Math.PI / 180, cw = src.width, ch = src.height;
+  const W = Math.ceil(Math.abs(cw * Math.cos(a)) + Math.abs(ch * Math.sin(a))), H = Math.ceil(Math.abs(cw * Math.sin(a)) + Math.abs(ch * Math.cos(a)));
+  const out = document.createElement("canvas"); out.width = W; out.height = H;
+  const g = out.getContext("2d"); g.translate(W / 2, H / 2); g.rotate(a); g.drawImage(src, -cw / 2, -ch / 2);
+  markImgCache.set(key, out);
+  return out;
+}
+/** Dónde va la marca en una hoja de w×h (con y hacia abajo); para el dibujo de muestra y para el PDF. */
+function markRects(m, w, h, mw, mh) {
+  const iw = w * m.size, ih = iw * mh / mw, pad = w * 0.04;
+  if (m.place === "mosaico") {
+    const out = [], sx = iw * 1.5, sy = Math.max(ih * 1.8, iw * 0.6);
+    for (let y = -ih / 2, r = 0; y < h; y += sy, r++)
+      for (let x = (r % 2 ? sx / 2 : 0) - iw / 2; x < w; x += sx) out.push([x, y, iw, ih]);
+    return out;
+  }
+  const x = m.place === "esquina" ? w - iw - pad : (w - iw) / 2;
+  const y = m.place === "arriba" ? pad : m.place === "centro" ? (h - ih) / 2 : h - ih - pad;
+  return [[x, y, iw, ih]];
+}
+async function drawMarkPreview(cv, m) {
+  const g = cv.getContext("2d"), w = cv.width, h = cv.height;
+  g.clearRect(0, 0, w, h); g.fillStyle = "#fff"; g.fillRect(0, 0, w, h);
+  g.fillStyle = "#e6e2ea"; for (let y = h * 0.12; y < h * 0.92; y += h * 0.045) g.fillRect(w * 0.1, y, w * 0.8, Math.max(1, h * 0.004));
+  const img = await markCanvas(m); if (!img) return;
+  g.globalAlpha = m.opacity;
+  for (const [x, y, iw, ih] of markRects(m, w, h, img.width, img.height)) g.drawImage(img, x, y, iw, ih);
+  g.globalAlpha = 1;
+}
+/** Crear o editar una marca. Al guardar vuelve a `back`. */
+async function markEditor(mark, back) {
+  const marks = await getMarks();
+  const isNew = !marks.some(x => x.id === mark.id);
+  const m = { ...mark };
+  const cv = el("canvas", { class: "mark-preview", width: "420", height: "594" });
+  const paint = () => { drawMarkPreview(cv, m); textBox.hidden = m.kind !== "texto"; logoBox.hidden = m.kind !== "logo"; };
+  const seg = (k, opts) => el("div", { class: "seg" }, ...opts.map(([v, t]) => el("button", { "data-k": v, text: t, "aria-pressed": String(m[k] === v), onclick: e => {
+    m[k] = v; e.currentTarget.parentElement.querySelectorAll("button").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.k === v))); paint(); } })));
+  const chipsOf = (k, opts) => el("div", { class: "chips" }, ...opts.map(([v, t]) => el("button", { class: "chip", "data-k": v, text: t, "aria-pressed": String(m[k] === v), onclick: e => {
+    m[k] = v; e.currentTarget.parentElement.querySelectorAll(".chip").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.k === v))); paint(); } })));
+  const text = el("input", { type: "text", value: m.text, placeholder: "Tu nombre o tu marca", maxlength: "60" });
+  text.oninput = () => { m.text = text.value; paint(); };
+  const fonts = el("div", { class: "chips font-chips" }, ...FONTS.map(f => el("button", { class: "chip", "data-k": f.name, "aria-pressed": String(f.name === m.font),
+    style: `font:${f.css.replace("{s}", 17)}`, text: f.name, onclick: e => { m.font = f.name; fonts.querySelectorAll(".chip").forEach(c => c.setAttribute("aria-pressed", String(c === e.currentTarget))); paint(); } })));
+  const dots = el("div", { class: "tag-colors" }, ...WM_COLORS.map(c => el("button", { class: "tag-color" + (c === m.color ? " on" : ""), style: `background:${c}`, "aria-label": "Color " + c, onclick: e => {
+    m.color = c; dots.querySelectorAll(".tag-color").forEach(b => b.classList.toggle("on", b === e.currentTarget)); paint(); } })));
+  const textBox = el("div", { class: "wm-box" }, text, fonts, dots);
+  const logoBtn = el("button", { class: "btn ghost small", text: m.img ? "Cambiar logo" : "Subir logo (mejor PNG con fondo transparente)" });
+  logoBtn.onclick = async () => {
+    const f = await pickImageFile(); if (!f) return;
+    const bmp = await createImageBitmap(f), c = document.createElement("canvas"); c.width = bmp.width; c.height = bmp.height;
+    c.getContext("2d").drawImage(bmp, 0, 0);
+    m.img = new Uint8Array(await (await new Promise(r => c.toBlob(r, "image/png"))).arrayBuffer());
+    logoBtn.textContent = "Cambiar logo"; paint();
   };
-  paintWm();
-  return { wmBox, paintWm };
+  const logoBox = el("div", { class: "wm-box" }, logoBtn);
+  const slider = (label, k, min, max, step) => { const r = el("input", { type: "range", min, max, step, value: String(m[k]), "aria-label": label });
+    r.oninput = () => { m[k] = +r.value; paint(); }; return el("label", { class: "size-row" }, label, r); };
+  const name = el("input", { type: "text", value: m.name || "", placeholder: "Nombre (opcional)", maxlength: "40" });
+  paint();
+  openSheet(isNew ? "Nueva marca de agua" : "Editar marca de agua", [
+    el("div", { class: "mark-stage" }, cv),
+    seg("kind", [["texto", "Texto"], ["logo", "Logo"]]),
+    textBox, logoBox,
+    el("div", { class: "field" }, "Posición", chipsOf("place", MARK_PLACES)),
+    slider("Tamaño", "size", "0.1", "0.95", "0.01"),
+    slider("Giro", "angle", "-90", "90", "1"),
+    slider("Intensidad", "opacity", "0.05", "0.8", "0.01"),
+    el("label", { class: "field" }, "Nombre", name),
+    el("div", { class: "row end" },
+      isNew ? null : el("button", { class: "btn ghost small danger", onclick: oneTap(async () => {
+        if (!await confirmBox(`¿Borrar "${markName(m)}"?`, "", "Borrar", true)) return markEditor(m, back);
+        const list = (await getMarks()).filter(x => x.id !== m.id); await saveMarks(list); toast("Marca borrada"); back?.();
+      }) }, "Borrar"),
+      el("button", { class: "btn small", onclick: oneTap(async () => {
+        if (!markReady(m)) { toast(m.kind === "logo" ? "Sube el logo" : "Escribe el texto"); return; }
+        m.name = name.value.trim();
+        const list = await getMarks(), k = list.findIndex(x => x.id === m.id);
+        if (k >= 0) list[k] = m; else list.push(m);
+        await saveMarks(list); toast("Marca guardada"); back?.(m);
+      }) }, "Guardar")),
+  ], null);
+}
+/** Las marcas guardadas como tarjetas para elegir una; `pick` = la elegida. */
+async function markChooser(pickedId, onPick, reopen) {
+  const marks = await getMarks();
+  const box = el("div", { class: "mark-list" });
+  for (const m of marks) {
+    const cv = el("canvas", { width: "120", height: "170" }); drawMarkPreview(cv, m);
+    box.append(el("div", { class: "mark-card" + (m.id === pickedId ? " on" : "") },
+      el("button", { class: "mark-pick", "aria-label": "Usar " + markName(m), onclick: e => {
+        box.querySelectorAll(".mark-card").forEach(c => c.classList.toggle("on", c === e.currentTarget.parentElement)); onPick(m.id); } }, cv, el("span", { text: markName(m) })),
+      el("button", { class: "mark-edit", text: "Editar", onclick: () => markEditor(m, reopen) })));
+  }
+  box.append(el("button", { class: "mark-card mark-new", onclick: () => markEditor(newMark(), reopen) }, icon("i-plus"), el("span", { text: "Nueva marca" })));
+  return box;
+}
+/* Mis marcas de agua (desde la biblioteca) */
+async function marksSheet() {
+  const list = await markChooser(null, () => {}, () => marksSheet());
+  list.querySelectorAll(".mark-pick").forEach(b => { const ed = b.parentElement.querySelector(".mark-edit"); b.onclick = () => ed.click(); });
+  openSheet("Mis marcas de agua", [
+    el("p", { class: "muted", text: "Escribe tu marca o sube tu logo. Después la eliges al exportar." }),
+    list,
+    menuItem("i-file", "Ponerle una marca a un PDF", () => watermarkTool(), { sub: "Se descarga con la marca, sin sumarse a tu biblioteca" }),
+  ]);
 }
 async function withWatermark(bytes, wm = R.wm) {
-  if (!wm?.on || (wm.kind === "texto" ? !wm.text.trim() : !wm.img)) return bytes;
-  const hex = (getComputedStyle(document.documentElement).getPropertyValue("--deep").trim() || "#6B4D84").replace("#", "");
-  const color = [0, 2, 4].map(i => parseInt(hex.slice(i, i + 2), 16) / 255);
-  return (await pageOp("addWatermark", bytes, wm.kind === "texto"
-    ? { text: wm.text.trim(), opacity: wm.opacity, place: wm.place, color: color.some(isNaN) ? undefined : color }
-    : { img: wm.img.slice(), imgType: wm.imgType, opacity: wm.opacity, place: wm.place })).bytes;
+  if (!wm?.on) return bytes;
+  const m = (await getMarks()).find(x => x.id === wm.id);
+  if (!markReady(m)) return bytes;
+  const cv = await markCanvas(m);
+  const png = new Uint8Array(await (await new Promise(r => cv.toBlob(r, "image/png"))).arrayBuffer());
+  return (await pageOp("addWatermark", bytes, { img: png, imgType: "png", opacity: m.opacity, place: m.place, scale: m.size })).bytes;
 }
 /* herramienta de la biblioteca: marca de agua a cualquier PDF, sin guardarlo en la app */
-async function watermarkTool() {
-  const f = await new Promise(res => {
+async function watermarkTool(file = null) {
+  const f = file || await new Promise(res => {
     const i = el("input", { type: "file", accept: "application/pdf,.pdf" });
     i.addEventListener("change", () => res(i.files?.[0] || null), { once: true });
     i.addEventListener("cancel", () => res(null), { once: true });
     i.click();
   });
   if (!f) return;
-  const saved = await store.getPref("watermark", null);
-  const wm = { kind: "texto", text: "", opacity: 0.18, place: "centro", img: null, imgType: "png", ...(saved || {}), on: true };
-  const { wmBox } = wmControls(wm);
+  const saved = (await store.getPref("watermark", null)) || {};
+  const marks = await getMarks();
+  let id = marks.some(m => m.id === saved.id) ? saved.id : marks[0]?.id;
+  const list = await markChooser(id, v => { id = v; }, () => watermarkTool(f));
   openSheet("Marca de agua", [
     el("p", { class: "muted small-hint", text: f.name }),
-    wmBox,
+    list,
     el("div", { class: "row end" }, el("button", { class: "btn small", onclick: oneTap(async () => {
-      if (wm.kind === "texto" ? !wm.text.trim() : !wm.img) { toast(wm.kind === "texto" ? "Escribe el texto de la marca" : "Elige la imagen"); return; }
+      if (!id) { toast("Crea una marca primero"); return; }
       closeSheet(); busy(true, "Poniendo la marca de agua…");
       try {
-        await store.setPref("watermark", { ...wm, on: saved?.on ?? false });
-        const out = await withWatermark(new Uint8Array(await f.arrayBuffer()), wm);
+        await store.setPref("watermark", { on: !!saved.on, id });
+        const out = await withWatermark(new Uint8Array(await f.arrayBuffer()), { on: true, id });
         const name = f.name.replace(/\.pdf$/i, "") + " - con marca.pdf";
         busy(false); downloadBlob(new File([out], name, { type: "application/pdf" }), name); toast("Listo, descargado");
       } catch (e) { busy(false); toast("No se pudo: " + e.message, 4000); }

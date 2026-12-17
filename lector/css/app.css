@@ -557,3 +557,15 @@ body.msel-on .dock-wrap{z-index:27}
 
 .wm-box{display:flex;flex-direction:column;gap:8px;padding:4px 0 10px}.wm-box input[type=text]{padding:10px 12px;border:1px solid var(--line);border-radius:10px;font:inherit;background:var(--card);color:var(--ink)}
 .wm-box .seg{align-self:flex-start}
+
+.mark-stage{display:flex;justify-content:center;padding:4px 0 10px;position:sticky;top:-2px;z-index:2;background:var(--card)}
+.mark-preview{width:min(44vw,190px);height:auto;border-radius:6px;box-shadow:0 1px 6px rgb(0 0 0 / .18);background:#fff}
+.mark-list{display:flex;gap:10px;overflow-x:auto;padding:4px 2px 10px}
+.mark-card{flex:none;width:96px;display:flex;flex-direction:column;align-items:center;gap:4px;border:2px solid transparent;border-radius:12px;padding:6px;background:var(--card);color:var(--ink);font:inherit}
+.mark-card.on{border-color:var(--deep)}
+.mark-pick{display:flex;flex-direction:column;align-items:center;gap:4px;background:none;border:0;padding:0;color:inherit;font:inherit;font-size:.8rem;width:100%}
+.mark-pick canvas{width:72px;height:auto;border-radius:4px;box-shadow:0 1px 3px rgb(0 0 0 / .2)}
+.mark-pick span{max-width:84px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mark-edit{background:none;border:0;color:var(--deep);font:inherit;font-size:.78rem;padding:2px 6px}
+.mark-new{justify-content:center;min-height:150px;border:2px dashed var(--line);cursor:pointer;font-size:.8rem}
+.mark-new svg{width:22px;height:22px}

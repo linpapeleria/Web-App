@@ -942,14 +942,22 @@ export async function imposePrinter(images) {
 }
 
 /** Marca de agua en todas las hojas: un texto o una imagen, en diagonal al centro o abajo. */
-export async function addWatermark(bytes, { text = "", img = null, imgType = "png", opacity = 0.18, place = "centro", color = [0.42, 0.30, 0.52] } = {}) {
+export async function addWatermark(bytes, { text = "", img = null, imgType = "png", opacity = 0.18, place = "centro", color = [0.42, 0.30, 0.52], scale = null } = {}) {
   const doc = await load(bytes);
   const font = text ? await doc.embedFont(StandardFonts.HelveticaBold) : null;
   const pic = img ? (imgType === "jpg" ? await doc.embedJpg(img) : await doc.embedPng(img)) : null;
   const ink = rgb(...color);
   for (const p of doc.getPages()) {
     const { x: cx, y: cy, width: w, height: h } = p.getCropBox();
-    if (pic) {
+    if (pic && scale) {
+      // misma cuenta que la muestra de la app (y hacia abajo), pasada a coordenadas del PDF
+      const iw = w * scale, ih = iw * pic.height / pic.width, pad = w * 0.04, rects = [];
+      if (place === "mosaico") {
+        const sx = iw * 1.5, sy = Math.max(ih * 1.8, iw * 0.6);
+        for (let y = -ih / 2, r = 0; y < h; y += sy, r++) for (let x = (r % 2 ? sx / 2 : 0) - iw / 2; x < w; x += sx) rects.push([x, y]);
+      } else rects.push([place === "esquina" ? w - iw - pad : (w - iw) / 2, place === "arriba" ? pad : place === "centro" ? (h - ih) / 2 : h - ih - pad]);
+      for (const [x, y] of rects) p.drawImage(pic, { x: cx + x, y: cy + h - y - ih, width: iw, height: ih, opacity });
+    } else if (pic) {
       const k = (place === "centro" ? 0.5 : 0.22) * w / pic.width, iw = pic.width * k, ih = pic.height * k;
       const x = cx + (w - iw) / 2, y = place === "centro" ? cy + (h - ih) / 2 : cy + 18;
       p.drawImage(pic, { x, y, width: iw, height: ih, opacity });
