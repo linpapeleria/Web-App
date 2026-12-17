@@ -569,7 +569,33 @@ async function coverPicker({ initial = null, initialOwn = null, title, reopen })
   stRot.oninput = () => { const s = stickerOf(target); if (s) { s.rot = +stRot.value; paint(); } };
   const stickerCtl = el("div", { class: "cover-sub", hidden: true },
     el("label", { class: "size-row" }, "Tamaño", stSize), el("label", { class: "size-row" }, "Girar", stRot),
-    el("p", { class: "muted small-hint", text: "Arrastra el sticker en la vista previa para moverlo." }));
+    el("p", { class: "muted small-hint", text: "Arrastra el sticker en la vista previa para moverlo." }),
+    el("button", { class: "btn ghost small danger-text", onclick: () => { const i = /^s:\d+$/.test(target) ? +target.slice(2) : -1; if (i >= 0) { st.stickers.splice(i, 1); target = "bg"; paint(); } } }, icon("i-trash"), "Quitar este sticker"));
+  // deshacer y rehacer: se guarda cómo estaba la portada antes de cada cambio
+  const hist = { undo: [], redo: [], last: null, t: 0, busy: false };
+  const snap = () => ({ s: JSON.stringify(st), own, target });
+  const undoBtn = el("button", { class: "icon-btn cp-undo", "aria-label": "Deshacer", disabled: true, onclick: () => step(true) }, icon("i-undo"));
+  const redoBtn = el("button", { class: "icon-btn cp-undo", "aria-label": "Rehacer", disabled: true, onclick: () => step(false) }, icon("i-redo"));
+  const histRow = el("div", { class: "cp-hist" }, undoBtn, redoBtn);
+  const updHist = () => { undoBtn.disabled = !hist.undo.length; redoBtn.disabled = !hist.redo.length; };
+  function record() {
+    if (hist.busy) return;
+    const now = snap();
+    if (!hist.last) { hist.last = now; return; }
+    if (now.s === hist.last.s && now.own === hist.last.own) return;
+    // los cambios seguidos de una misma barra (tamaño, girar, arrastrar) cuentan como uno solo
+    const t = Date.now();
+    if (!(t - hist.t < 500 && hist.undo.length && hist.lastTarget === target)) { hist.undo.push(hist.last); if (hist.undo.length > 60) hist.undo.shift(); }
+    hist.redo = []; hist.t = t; hist.lastTarget = target; hist.last = now; updHist();
+  }
+  function step(isUndo) {
+    const from = isUndo ? hist.undo : hist.redo, to = isUndo ? hist.redo : hist.undo;
+    const e = from.pop(); if (!e) return;
+    to.push(hist.last);
+    for (const k of Object.keys(st)) delete st[k];
+    Object.assign(st, JSON.parse(e.s)); own = e.own; target = e.target;
+    hist.last = e; hist.t = 0; hist.busy = true; paint(); hist.busy = false; updHist();
+  }
   const hint = el("p", { class: "muted small-hint" });
   // tipografía del nombre
   const fontChips = el("div", { class: "chips" }, ...FONTS.map(f => el("button", { class: "chip", "data-k": f.name, text: f.name,
@@ -578,6 +604,7 @@ async function coverPicker({ initial = null, initialOwn = null, title, reopen })
 
   let painting = 0;
   async function paint() {
+    record();
     const key = st.kind === "lin" ? "l:" + st.i : st.kind;
     for (const b of others.children) b.setAttribute("aria-pressed", String(b.dataset.k === key));
     const onImg = st.kind === "own" || st.kind === "lin";
@@ -680,7 +707,7 @@ async function coverPicker({ initial = null, initialOwn = null, title, reopen })
   });
   preview.addEventListener("keydown", e => { if (e.key === "Enter" && (st.kind === "own" || st.kind === "lin")) editCoverImage(); });
   const node = el("div", { class: "field" }, st.back ? "Contratapa" : "Portada",
-    el("div", { class: "cover-row" }, el("div", { class: "cover-left" }, preview, editBtn),
+    el("div", { class: "cover-row" }, el("div", { class: "cover-left" }, preview, histRow, editBtn),
       el("div", { class: "cover-opts" }, others, el("div", { class: "cover-sub" }, "Color de", targets), colors, fadeRow, decos,
         el("div", { class: "cover-sub" }, "Stickers", stickerPick), stickerCtl)),
     titleRow, fontRow, customPanel, hint, ownInput);

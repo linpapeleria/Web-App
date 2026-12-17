@@ -702,3 +702,7 @@ body.msel-on .dock-wrap{z-index:27}
 .pp-key svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:2.6}
 .pp-cancel{margin-top:4px}
 .nb-clasp .padlock circle{fill:var(--deep)}
+.cp-hist{display:flex;gap:6px;justify-content:center}
+.cp-hist .icon-btn{width:34px;height:34px}
+.cp-hist .icon-btn:disabled{opacity:.35}
+.danger-text{color:#B4443F}
