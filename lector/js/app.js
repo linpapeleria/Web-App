@@ -5049,13 +5049,29 @@ async function watermarkTool(file = null) {
 }
 /* Exportar para imprimir: cada hoja se dibuja con todo lo escrito (a 220 ppp) y se arma el PDF:
    cuadernillo (dos por carilla, en orden de doblado) o imprenta (sangrado y marcas de corte). */
+/* firma al pie de cada hoja impresa: la estrella y "Lin Papelería Digital", chiquita y centrada */
+let brandStar = null;
+async function brandFooter(g, W, H, s) {
+  if (!brandStar) { brandStar = new Image(); brandStar.src = "icons/estrella_lin.svg"; }
+  await brandStar.decode().catch(() => {});
+  await document.fonts.load(`600 ${Math.round(7 * s)}px Fraunces`).catch(() => {});
+  const txt = "Lin Papelería Digital", fs = 7 * s, star = 8.5 * s, gap = 2.5 * s, base = H - 12 * s;
+  g.save();
+  g.font = `600 ${fs}px Fraunces, Georgia, serif`;
+  const tw = g.measureText(txt).width, x0 = (W - (star + gap + tw)) / 2;
+  g.globalAlpha = 0.85;
+  if (brandStar.naturalWidth) g.drawImage(brandStar, x0, base - star + 1.2 * s, star, star);
+  g.fillStyle = "#8a7393"; g.textBaseline = "alphabetic";
+  g.fillText(txt, x0 + star + gap, base);
+  g.restore();
+}
 async function exportForPrint(mode, a, b, nm) {
   const DPI = 220, s = DPI / 72, BLEED = 8.5; // 3 mm
   busy(true, "Preparando para imprimir…");
   let task;
   try {
     R.dirty = true;
-    const bytes = await withWatermark(await currentBytes());
+    const bytes = await currentBytes();
     const boxes = (await pageOp("pageBoxes", bytes.slice())).info;
     task = pdfjsLib.getDocument({ ...DOC_OPTS, data: bytes });
     const pd = await task.promise, images = [];
@@ -5067,6 +5083,9 @@ async function exportForPrint(mode, a, b, nm) {
       const g = c.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height);
       await p.render({ canvasContext: g, canvas: c, viewport: vp, annotationMode: AnnotationMode.ENABLE_STORAGE, intent: "print" }).promise;
       const box = boxes[i - 1], [cx, cy, cw, ch] = box.crop;
+      // la firma va al pie de la hoja (si trae sangrado, al pie del corte)
+      if (mode === "imprenta" && box.trim) { const [tx, ty, tw] = box.trim; g.save(); g.translate((tx - cx) * s + (tw * s - c.width) / 2, 0); await brandFooter(g, c.width, (cy + ch - ty) * s, s); g.restore(); }
+      else await brandFooter(g, c.width, c.height, s);
       let out = c, w = cw, h = ch, bl = 0;
       if (mode === "imprenta") {
         if (box.trim) { // el PDF trae sangrado: se corta en el TrimBox y se dejan hasta 3 mm alrededor
@@ -5252,6 +5271,7 @@ async function doPrint(a, b) {
       const c = document.createElement("canvas"); c.width = vp.width; c.height = vp.height;
       const ctx = c.getContext("2d"); ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, c.width, c.height);
       await p.render({ canvasContext: ctx, canvas: c, viewport: vp, annotationMode: AnnotationMode.ENABLE_STORAGE, intent: "print" }).promise;
+      await brandFooter(ctx, c.width, c.height, 150 / 72);
       const blob = await new Promise(r => c.toBlob(r, "image/jpeg", 0.92));
       area.append(el("img", { src: URL.createObjectURL(blob), alt: "" }));
     }

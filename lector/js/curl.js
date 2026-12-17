@@ -83,11 +83,16 @@ export function makeCurl({ front, under, rect, corner = "bottom", host = documen
     // muy cerca de la esquina ya no se dibuja el doblez: así, al terminar de volver una hoja,
     // no queda un pedacito de la otra hoja asomando en el borde
     if (len < Math.max(0.5, W * 0.1)) {   // sin doblez
-      fr.style.clipPath = "none"; flap.style.display = "none"; cast.style.display = "none"; return;
+      fr.style.clipPath = "none"; fr.style.opacity = "1"; flap.style.display = "none"; cast.style.display = "none"; return;
     }
     const n = [vx / len, vy / len], M = [(C[0] + F[0]) / 2, (C[1] + F[1]) / 2];
     const u = [-n[1], n[0]];
-    fr.style.clipPath = poly(clipRect(W, H, M, n, false));
+    const rest = clipRect(W, H, M, n, false);
+    fr.style.clipPath = poly(rest);
+    // lo que queda sin doblar junto al lomo se desvanece cuando ya es una franja finita: si no,
+    // al terminar de pasar la hoja se veía un segundo un pedazo de la anterior (la portada) en el borde
+    const restW = rest.reduce((mx, q) => Math.max(mx, q[0]), 0);
+    fr.style.opacity = Math.max(0, Math.min(1, (restW - W * 0.04) / (W * 0.14))).toFixed(3);
     const folded = clipRect(W, H, M, n, true);
     flap.style.display = cast.style.display = "";
     // reflejo sobre la recta del doblez: no estira la imagen
