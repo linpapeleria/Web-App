@@ -2469,6 +2469,7 @@ const DECO_CTX = { openSheet, closeSheet, el, toast, colorWheel, store, icon: n 
   addImage: f => f && addStamp(f, "Muévelo o agrándalo. Toca Tipear para terminar. Después: mantenlo apretado para moverlo.") };
 function addMenu() {
   openSheet("Insertar", [
+    menuItem("i-addpage", "Hojas", () => addPagesSheet(), { sub: "Lisas, rayadas, plantillas, de otro PDF o una imagen" }),
     menuItem("i-sticker", "Sticker", () => stickersSheet(DECO_CTX), { sub: "Los de Lin y los tuyos, tal cual, sin editar" }),
     menuItem("i-palette", "Forma", () => shapesSheet(DECO_CTX), { sub: "Líneas, flechas, rectángulos, círculos, corazones" }),
   ]);
@@ -2955,7 +2956,6 @@ $("#moreBtn").onclick = () => {
         { sub: v.showFields ? "La agenda se ve más limpia" : "Marca en lila dónde puedes escribir" }),
       menuItem("i-type", "Letra al tipear", () => typeFontSheet(), { sub: typeFont(R.meta?.typeFont)?.name || "La del PDF" })),
     group("Insertar",
-      matchMedia("(max-width:520px)").matches ? menuItem("i-addpage", "Agregar hojas", () => addPagesSheet(), { sub: "Lisas, rayadas, plantillas, de otro PDF o una imagen" }) : null,
       menuItem("i-palette", "Portada y hojas", () => coverAndPagesSheet(), { sub: "Cambiar la portada y cuántas hojas tiene" }),
       menuItem("i-book", "Unir con otro cuaderno", () => joinSheet(), { sub: "Sus hojas se suman al final de este" })),
     group("Hojas",
