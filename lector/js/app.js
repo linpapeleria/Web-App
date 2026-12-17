@@ -138,6 +138,45 @@ async function renderThumb(pdfPage, width, type = "image/jpeg") {
 /* estanterías: grupos de cuadernos con nombre, guardados en las preferencias
    (cada cuaderno guarda en d.shelf el id de su estantería) */
 const getShelves = () => store.getPref("shelves", []).then(x => Array.isArray(x) ? x : []);
+/* etiquetas de colores para los cuadernos */
+const TAG_COLORS = ["#e57373", "#ffb74d", "#f2d35b", "#81c784", "#4db6ac", "#64b5f6", "#9575cd", "#f06292", "#a1887f", "#90a4ae"];
+const getTags = () => store.getPref("tags", []).then(x => Array.isArray(x) ? x : []);
+const setTags = list => store.setPref("tags", list);
+let tagFilter = null; // id de la etiqueta elegida para filtrar, o null
+async function tagsSheet(d) {
+  const draw = async () => {
+    const tags = await getTags(), mine = new Set(d.tags || []);
+    const row = t => el("div", { class: "tag-row" },
+      el("button", { class: "tag-pick" + (mine.has(t.id) ? " on" : ""), "aria-pressed": String(mine.has(t.id)), onclick: async () => {
+        mine.has(t.id) ? mine.delete(t.id) : mine.add(t.id);
+        d.tags = [...mine]; if (!d.tags.length) delete d.tags;
+        await store.putDoc(d); renderLibrary(); draw();
+      } }, el("i", { class: "tag-dot", style: `background:${t.color}` }), el("span", { text: t.name }), mine.has(t.id) ? icon("i-check") : null),
+      el("button", { class: "icon-btn", "aria-label": "Borrar la etiqueta " + t.name, onclick: async () => {
+        if (!await confirmBox(`¿Borrar "${t.name}"?`, "Se quita de todos los cuadernos. No se borra ningún cuaderno.", "Borrar")) return draw();
+        await setTags((await getTags()).filter(x => x.id !== t.id));
+        for (const x of await store.listDocs()) if (x.tags?.includes(t.id)) { x.tags = x.tags.filter(y => y !== t.id); if (!x.tags.length) delete x.tags; await store.putDoc(x); if (x.id === d.id) d.tags = x.tags; }
+        if (tagFilter === t.id) tagFilter = null;
+        renderLibrary(); tagsSheet(d);
+      } }, icon("i-close")));
+    let color = TAG_COLORS[tags.length % TAG_COLORS.length];
+    const name = el("input", { type: "text", placeholder: "Nueva etiqueta", "aria-label": "Nombre de la nueva etiqueta", maxlength: "24" });
+    const dots = el("div", { class: "tag-colors" }, ...TAG_COLORS.map(c => el("button", { class: "tag-color" + (c === color ? " on" : ""), style: `background:${c}`, "aria-label": "Color " + c, onclick: e => {
+      color = c; dots.querySelectorAll(".tag-color").forEach(b => b.classList.toggle("on", b === e.currentTarget)); } })));
+    const add = async () => {
+      const n = name.value.trim(); if (!n) return name.focus();
+      const list = await getTags(), t = { id: store.newId(), name: n, color };
+      list.push(t); await setTags(list);
+      d.tags = [...(d.tags || []), t.id]; await store.putDoc(d); renderLibrary(); draw();
+    };
+    name.addEventListener("keydown", e => { if (e.key === "Enter") add(); });
+    openSheet("Etiquetas", [
+      tags.length ? el("div", { class: "tag-list" }, ...tags.map(row)) : el("p", { class: "muted small-hint", text: "Todavía no hay etiquetas." }),
+      el("div", { class: "tag-new" }, name, dots, el("button", { class: "btn", onclick: add }, "Agregar")),
+    ]);
+  };
+  draw();
+}
 const setShelves = list => store.setPref("shelves", list);
 async function newShelf() {
   const n = await ask("Nueva estantería", { label: "Nombre (por ejemplo: Agendas, Libros, Facultad)", ok: "Crear" });
@@ -146,12 +185,14 @@ async function newShelf() {
   list.push(sh); await setShelves(list);
   return sh;
 }
+let TAGS_NOW = [];
 function nbCard(d) {
   return el("div", { class: "nb" + (d.lock ? " locked" : "") },
     el("button", { class: "nb-cover", "aria-label": "Abrir " + d.name + (d.lock ? " (con candado)" : ""), onclick: () => openDoc(d.id) },
       d.thumb ? el("img", { src: d.thumb, alt: "" }) : null),
     el("b", {}, d.lock ? el("span", { class: "name-lock", title: "Con candado" }, icon("i-lock")) : null, d.name),
     el("small", { text: `${d.pages === 1 ? "1 página" : `${d.pages || "?"} páginas`} · ${fmtDate(d.updated)}` }),
+    d.tags?.length && TAGS_NOW.length ? el("div", { class: "nb-tags" }, ...TAGS_NOW.filter(t => d.tags.includes(t.id)).map(t => el("i", { class: "tag-dot", style: `background:${t.color}`, title: t.name }))) : null,
     el("button", { class: "nb-menu", "aria-label": "Opciones de " + d.name, onclick: () => docMenu(d) }, icon("i-dots")));
 }
 function shelfMenu(sh, count) {
@@ -193,9 +234,15 @@ async function renderLibrary() {
   const all = await store.listDocs(), shelves = await getShelves();
   const q = fold($("#libSearch")?.value.trim());
   $("#libSearchWrap").hidden = all.length < 2;
-  const docs = q ? all.filter(d => fold(d.name).includes(q)) : all;
-  $("#noResults").hidden = !q || docs.length > 0;
+  TAGS_NOW = await getTags();
+  if (tagFilter && !TAGS_NOW.some(t => t.id === tagFilter)) tagFilter = null;
+  $("#tagFilter").hidden = !TAGS_NOW.length;
+  $("#tagFilter").replaceChildren(...TAGS_NOW.map(t => el("button", { class: "chip tag-chip" + (tagFilter === t.id ? " on" : ""), "aria-pressed": String(tagFilter === t.id),
+    onclick: () => { tagFilter = tagFilter === t.id ? null : t.id; renderLibrary(); } }, el("i", { class: "tag-dot", style: `background:${t.color}` }), t.name)));
+  const docs = all.filter(d => (!q || fold(d.name).includes(q)) && (!tagFilter || d.tags?.includes(tagFilter)));
+  $("#noResults").hidden = !(q || tagFilter) || docs.length > 0;
   if (q) $("#noResults").textContent = `No encontré cuadernos con "${$("#libSearch").value.trim()}".`;
+  else if (tagFilter) $("#noResults").textContent = "Ningún cuaderno tiene esa etiqueta.";
   $("#deepSearchBtn").hidden = !q;
   if (q) $("#deepSearchBtn span").textContent = `Buscar "${$("#libSearch").value.trim()}" dentro de las hojas`;
   if (!q || q !== deepQ) { $("#deepResults").hidden = true; $("#deepResults").replaceChildren(); deepQ = ""; }
@@ -240,6 +287,7 @@ function docMenu(d) {
   openSheet(d.name, [
     menuItem("i-book", "Abrir", () => openDoc(d.id)),
     menuItem("i-up", "Mover a estantería", () => moveToShelf(d), { sub: "Agrupa tus agendas, libros y cuadernos" }),
+    menuItem("i-tag", "Etiquetas", () => tagsSheet(d), { sub: "Marca tus cuadernos con colores" }),
     d.lock ? menuItem("i-lock", "Quitar candado", () => removeLock(d), { sub: "Te pide el PIN" })
       : menuItem("i-lock", "Poner candado", () => setLock(d), { sub: "Pide un PIN para abrirlo en esta app" }),
     menuItem("i-palette", "Portada y hojas", async () => {
