@@ -1266,6 +1266,8 @@ $("#libMenuBtn").onclick = () => openSheet("Opciones", [
       toast(R.girarRevista ? "Revista o libro se pone horizontal sola" : "Revista o libro ya no gira sola");
     }, { on: R.girarRevista, sub: R.girarRevista ? "Prendida: en esa vista la pantalla se acuesta sola" : "Apagada" })),
   syncMenu(),
+  group("Herramientas",
+    menuItem("i-file", "Marca de agua a un PDF", () => watermarkTool(), { sub: "Eliges un PDF, le pones tu marca y lo descargas. No se suma a tu biblioteca" })),
   group("Copia de seguridad",
     menuItem("i-down", "Hacer una copia", () => makeBackup(), { sub: "Todos tus cuadernos en un archivo, para guardarlo en Drive" }),
     menuItem("i-up", "Recuperar una copia", () => { closeSheet(); $("#backupInput").click(); }, { sub: "Suma los cuadernos de un archivo de copia" })),
@@ -3559,29 +3561,8 @@ async function exportSheet() {
   const wm = R.wm || { on: false, kind: "texto", text: "", opacity: 0.18, place: "centro", img: null, imgType: "png" };
   R.wm = wm;
   const wmOn = el("input", { type: "checkbox" }); wmOn.checked = wm.on;
-  const wmText = el("input", { type: "text", value: wm.text, placeholder: "Tu nombre o tu marca", maxlength: "60" });
-  const wmImgBtn = el("button", { class: "btn ghost small", text: wm.img ? "Cambiar imagen" : "Elegir imagen (PNG con fondo transparente)" });
-  const wmOp = el("input", { type: "range", min: "0.05", max: "0.6", step: "0.01", value: String(wm.opacity), "aria-label": "Transparencia de la marca de agua" });
-  const seg = (k, opts) => el("div", { class: "seg" }, ...opts.map(([v, t]) => el("button", { "data-k": v, text: t, "aria-pressed": String(wm[k] === v), onclick: e => {
-    wm[k] = v; e.currentTarget.parentElement.querySelectorAll("button").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.k === v))); paintWm(); } })));
-  const kindSeg = seg("kind", [["texto", "Texto"], ["imagen", "Imagen"]]), placeSeg = seg("place", [["centro", "En diagonal"], ["abajo", "Abajo"]]);
-  const wmBox = el("div", { class: "wm-box" }, kindSeg, wmText, wmImgBtn, placeSeg, el("label", { class: "size-row" }, "Intensidad", wmOp));
-  const paintWm = () => { wmBox.hidden = !wmOn.checked; wmText.hidden = wm.kind !== "texto"; wmImgBtn.hidden = wm.kind !== "imagen"; };
+  const { wmBox, paintWm } = wmControls(wm, () => wmOn.checked);
   wmOn.onchange = () => { wm.on = wmOn.checked; paintWm(); };
-  wmText.oninput = () => { wm.text = wmText.value; };
-  wmOp.oninput = () => { wm.opacity = +wmOp.value; };
-  wmImgBtn.onclick = async () => {
-    const f = await pickImageFile(); if (!f) return;
-    const isJpg = /jpe?g/.test(f.type);
-    wm.img = new Uint8Array(await f.arrayBuffer()); wm.imgType = isJpg ? "jpg" : "png";
-    if (!/png|jpe?g/.test(f.type)) { // otro formato: se pasa a PNG
-      const bmp = await createImageBitmap(f), c = document.createElement("canvas"); c.width = bmp.width; c.height = bmp.height;
-      c.getContext("2d").drawImage(bmp, 0, 0);
-      wm.img = new Uint8Array(await (await new Promise(r => c.toBlob(r, "image/png"))).arrayBuffer()); wm.imgType = "png";
-    }
-    wmImgBtn.textContent = "Cambiar imagen";
-  };
-  paintWm();
   const remember = () => store.setPref("watermark", { ...wm });
   const go = how => { remember(); closeSheet(); exportPdf(how, { name: name.value.trim() || R.meta.name, pages: pages() }); };
   openSheet("Exportar", [
@@ -3900,14 +3881,66 @@ async function exportPdf(how, { name: nm = null, pages = null } = {}) {
   } catch (e) { busy(false); toast("No se pudo exportar: " + e.message, 4000); }
 }
 
-async function withWatermark(bytes) {
-  const wm = R.wm;
+/* controles de la marca de agua (en Exportar y en la herramienta de la biblioteca) */
+function wmControls(wm, isOn = () => true) {
+  const wmText = el("input", { type: "text", value: wm.text, placeholder: "Tu nombre o tu marca", maxlength: "60" });
+  const wmImgBtn = el("button", { class: "btn ghost small", text: wm.img ? "Cambiar imagen" : "Elegir imagen (PNG con fondo transparente)" });
+  const wmOp = el("input", { type: "range", min: "0.05", max: "0.6", step: "0.01", value: String(wm.opacity), "aria-label": "Transparencia de la marca de agua" });
+  const seg = (k, opts) => el("div", { class: "seg" }, ...opts.map(([v, t]) => el("button", { "data-k": v, text: t, "aria-pressed": String(wm[k] === v), onclick: e => {
+    wm[k] = v; e.currentTarget.parentElement.querySelectorAll("button").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.k === v))); paintWm(); } })));
+  const kindSeg = seg("kind", [["texto", "Texto"], ["imagen", "Imagen"]]), placeSeg = seg("place", [["centro", "En diagonal"], ["abajo", "Abajo"]]);
+  const wmBox = el("div", { class: "wm-box" }, kindSeg, wmText, wmImgBtn, placeSeg, el("label", { class: "size-row" }, "Intensidad", wmOp));
+  const paintWm = () => { wmBox.hidden = !isOn(); wmText.hidden = wm.kind !== "texto"; wmImgBtn.hidden = wm.kind !== "imagen"; };
+  wmText.oninput = () => { wm.text = wmText.value; };
+  wmOp.oninput = () => { wm.opacity = +wmOp.value; };
+  wmImgBtn.onclick = async () => {
+    const f = await pickImageFile(); if (!f) return;
+    const isJpg = /jpe?g/.test(f.type);
+    wm.img = new Uint8Array(await f.arrayBuffer()); wm.imgType = isJpg ? "jpg" : "png";
+    if (!/png|jpe?g/.test(f.type)) { // otro formato: se pasa a PNG
+      const bmp = await createImageBitmap(f), c = document.createElement("canvas"); c.width = bmp.width; c.height = bmp.height;
+      c.getContext("2d").drawImage(bmp, 0, 0);
+      wm.img = new Uint8Array(await (await new Promise(r => c.toBlob(r, "image/png"))).arrayBuffer()); wm.imgType = "png";
+    }
+    wmImgBtn.textContent = "Cambiar imagen";
+  };
+  paintWm();
+  return { wmBox, paintWm };
+}
+async function withWatermark(bytes, wm = R.wm) {
   if (!wm?.on || (wm.kind === "texto" ? !wm.text.trim() : !wm.img)) return bytes;
   const hex = (getComputedStyle(document.documentElement).getPropertyValue("--deep").trim() || "#6B4D84").replace("#", "");
   const color = [0, 2, 4].map(i => parseInt(hex.slice(i, i + 2), 16) / 255);
   return (await pageOp("addWatermark", bytes, wm.kind === "texto"
     ? { text: wm.text.trim(), opacity: wm.opacity, place: wm.place, color: color.some(isNaN) ? undefined : color }
     : { img: wm.img.slice(), imgType: wm.imgType, opacity: wm.opacity, place: wm.place })).bytes;
+}
+/* herramienta de la biblioteca: marca de agua a cualquier PDF, sin guardarlo en la app */
+async function watermarkTool() {
+  const f = await new Promise(res => {
+    const i = el("input", { type: "file", accept: "application/pdf,.pdf" });
+    i.addEventListener("change", () => res(i.files?.[0] || null), { once: true });
+    i.addEventListener("cancel", () => res(null), { once: true });
+    i.click();
+  });
+  if (!f) return;
+  const saved = await store.getPref("watermark", null);
+  const wm = { kind: "texto", text: "", opacity: 0.18, place: "centro", img: null, imgType: "png", ...(saved || {}), on: true };
+  const { wmBox } = wmControls(wm);
+  openSheet("Marca de agua", [
+    el("p", { class: "muted small-hint", text: f.name }),
+    wmBox,
+    el("div", { class: "row end" }, el("button", { class: "btn small", onclick: oneTap(async () => {
+      if (wm.kind === "texto" ? !wm.text.trim() : !wm.img) { toast(wm.kind === "texto" ? "Escribe el texto de la marca" : "Elige la imagen"); return; }
+      closeSheet(); busy(true, "Poniendo la marca de agua…");
+      try {
+        await store.setPref("watermark", { ...wm, on: saved?.on ?? false });
+        const out = await withWatermark(new Uint8Array(await f.arrayBuffer()), wm);
+        const name = f.name.replace(/\.pdf$/i, "") + " - con marca.pdf";
+        busy(false); downloadBlob(new File([out], name, { type: "application/pdf" }), name); toast("Listo, descargado");
+      } catch (e) { busy(false); toast("No se pudo: " + e.message, 4000); }
+    }) }, "Descargar con marca")),
+  ]);
 }
 /* Exportar para imprimir: cada hoja se dibuja con todo lo escrito (a 220 ppp) y se arma el PDF:
    cuadernillo (dos por carilla, en orden de doblado) o imprenta (sangrado y marcas de corte). */
