@@ -144,22 +144,25 @@ const TAG_COLORS = ["#e57373", "#ffb74d", "#f2d35b", "#81c784", "#4db6ac", "#64b
 const getTags = () => store.getPref("tags", []).then(x => Array.isArray(x) ? x : []);
 const setTags = list => store.setPref("tags", list);
 let tagFilter = null; // id de la etiqueta elegida para filtrar, o null
-async function tagsSheet(d) {
+async function tagsSheet(d = null) {
   const draw = async () => {
-    const tags = await getTags(), mine = new Set(d.tags || []);
-    const row = t => el("div", { class: "tag-row" },
+    const tags = await getTags(), mine = new Set(d?.tags || []);
+    // desde Opciones (sin cuaderno) se crean y se borran; desde un cuaderno, se ponen y se sacan
+    const row = t => !d ? el("div", { class: "tag-row" },
+      el("span", { class: "tag-pick" }, el("i", { class: "tag-dot", style: `background:${t.color}` }), el("span", { text: t.name })),
+      el("button", { class: "icon-btn", "aria-label": "Borrar la etiqueta " + t.name, onclick: async () => {
+        if (!await confirmBox(`¿Borrar "${t.name}"?`, "Se quita de todos los cuadernos. No se borra ningún cuaderno.", "Borrar")) return draw();
+        await setTags((await getTags()).filter(x => x.id !== t.id));
+        for (const x of await store.listDocs()) if (x.tags?.includes(t.id)) { x.tags = x.tags.filter(y => y !== t.id); if (!x.tags.length) delete x.tags; await store.putDoc(x); }
+        if (tagFilter === t.id) tagFilter = null;
+        renderLibrary(); tagsSheet();
+      } }, icon("i-trash")))
+    : el("div", { class: "tag-row" },
       el("button", { class: "tag-pick" + (mine.has(t.id) ? " on" : ""), "aria-pressed": String(mine.has(t.id)), onclick: async () => {
         mine.has(t.id) ? mine.delete(t.id) : mine.add(t.id);
         d.tags = [...mine]; if (!d.tags.length) delete d.tags;
         await store.putDoc(d); renderLibrary(); draw();
-      } }, el("i", { class: "tag-dot", style: `background:${t.color}` }), el("span", { text: t.name }), mine.has(t.id) ? icon("i-check") : null),
-      el("button", { class: "icon-btn", "aria-label": "Borrar la etiqueta " + t.name, onclick: async () => {
-        if (!await confirmBox(`¿Borrar "${t.name}"?`, "Se quita de todos los cuadernos. No se borra ningún cuaderno.", "Borrar")) return draw();
-        await setTags((await getTags()).filter(x => x.id !== t.id));
-        for (const x of await store.listDocs()) if (x.tags?.includes(t.id)) { x.tags = x.tags.filter(y => y !== t.id); if (!x.tags.length) delete x.tags; await store.putDoc(x); if (x.id === d.id) d.tags = x.tags; }
-        if (tagFilter === t.id) tagFilter = null;
-        renderLibrary(); tagsSheet(d);
-      } }, icon("i-close")));
+      } }, el("i", { class: "tag-dot", style: `background:${t.color}` }), el("span", { text: t.name }), mine.has(t.id) ? icon("i-check") : null));
     let color = TAG_COLORS[tags.length % TAG_COLORS.length];
     const name = el("input", { type: "text", placeholder: "Nueva etiqueta", "aria-label": "Nombre de la nueva etiqueta", maxlength: "24" });
     const dots = el("div", { class: "tag-colors" }, ...TAG_COLORS.map(c => el("button", { class: "tag-color" + (c === color ? " on" : ""), style: `background:${c}`, "aria-label": "Color " + c, onclick: e => {
@@ -168,11 +171,13 @@ async function tagsSheet(d) {
       const n = name.value.trim(); if (!n) return name.focus();
       const list = await getTags(), t = { id: store.newId(), name: n, color };
       list.push(t); await setTags(list);
-      d.tags = [...(d.tags || []), t.id]; await store.putDoc(d); renderLibrary(); draw();
+      if (d) { d.tags = [...(d.tags || []), t.id]; await store.putDoc(d); }
+      renderLibrary(); draw();
     };
     name.addEventListener("keydown", e => { if (e.key === "Enter") add(); });
     openSheet("Etiquetas", [
       tags.length ? el("div", { class: "tag-list" }, ...tags.map(row)) : el("p", { class: "muted small-hint", text: "Todavía no hay etiquetas." }),
+      d && tags.length ? el("p", { class: "muted small-hint", text: "Para borrar una etiqueta: ⋯ de la biblioteca, Etiquetas." }) : null,
       el("div", { class: "tag-new" }, name, dots, el("button", { class: "btn", onclick: add }, "Agregar")),
     ]);
   };
@@ -1495,6 +1500,7 @@ $("#libMenuBtn").onclick = () => openSheet("Opciones", [
     }, { on: R.girarRevista, sub: R.girarRevista ? "Prendida: en esa vista la pantalla se acuesta sola" : "Apagada" })),
   syncMenu(),
   group("Herramientas",
+    menuItem("i-tag", "Etiquetas", () => tagsSheet(), { sub: "Crea o borra las etiquetas de colores" }),
     menuItem("i-file", "Mis marcas de agua", () => marksSheet(), { sub: "Escribe tu marca o sube tu logo" }),
     menuItem("i-file", "Marca de agua a un PDF", () => watermarkTool(), { sub: "Eliges un PDF, le pones tu marca y lo descargas. No se suma a tu biblioteca" })),
   group("Copia de seguridad",
