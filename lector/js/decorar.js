@@ -11,6 +11,9 @@ export const FONTS = [
   { name: "Dancing", css: '700 {s}px "Dancing Script", cursive' },
   { name: "Pacifico", css: '400 {s}px "Pacifico", cursive' },
   { name: "Amatic", css: '700 {s}px "Amatic SC", cursive' },
+  { name: "Nunito", css: '600 {s}px "Nunito", system-ui, sans-serif' },
+  { name: "Arimo (tipo Arial)", css: '400 {s}px "Arimo", Arial, sans-serif' },
+  { name: "Tinos (tipo Times)", css: '400 {s}px "Tinos", "Times New Roman", serif' },
 ];
 export const SHAPES = [
   ["linea", "Línea"], ["flecha", "Flecha"], ["rect", "Rectángulo"], ["redondeado", "Redondeado"],

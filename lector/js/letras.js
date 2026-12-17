@@ -13,6 +13,9 @@ export const TYPE_FONTS = [
   { key: "Dancing", name: "Dancing", family: "Dancing Script", weight: 700, file: W + "dancing-script-latin-700-normal.woff" },
   { key: "Pacifico", name: "Pacifico", family: "Pacifico", weight: 400, file: W + "pacifico-latin-400-normal.woff" },
   { key: "Amatic", name: "Amatic", family: "Amatic SC", weight: 700, file: W + "amatic-sc-latin-700-normal.woff" },
+  { key: "Nunito", name: "Nunito", family: "Nunito", weight: 600, file: W + "nunito-latin-600-normal.woff" },
+  { key: "Arimo", name: "Arimo (tipo Arial)", family: "Arimo", weight: 400, file: W + "arimo-latin-400-normal.woff" },
+  { key: "Tinos", name: "Tinos (tipo Times)", family: "Tinos", weight: 400, file: W + "tinos-latin-400-normal.woff" },
 ];
 let mine = [];   // [{ id, name, blob }]
 const famOf = id => "LinU-" + id;
