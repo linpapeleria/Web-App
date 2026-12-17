@@ -2723,7 +2723,9 @@ function showToolOpts(force = false) {
     onclick: () => { box.hidden = true; R.picking = t; container.classList.add("picking"); toast("Toca la hoja donde está el color que quieres", 3000); } }, icon("i-drop")));
   const gs = $("#graffitiStyles"); gs.hidden = t !== "graffiti" && t !== "pen";
   if (t === "pen") gs.replaceChildren(el("button", { class: "chip", text: "Línea recta", "aria-pressed": String(!!p.straight),
-    onclick: () => { p.straight = !p.straight; store.setPref("tools", R.toolPrefs); showToolOpts(); if (p.straight) toast("Arrastra de un punto a otro y queda una línea recta", 3000); } }));
+    onclick: () => { p.straight = !p.straight; store.setPref("tools", R.toolPrefs); showToolOpts(); if (p.straight) toast("Arrastra de un punto a otro y queda una línea recta", 3000); } }),
+    el("button", { class: "chip", text: "Forma perfecta", "aria-pressed": String(p.shapes !== false),
+      onclick: () => { p.shapes = p.shapes === false; store.setPref("tools", R.toolPrefs); showToolOpts(); if (p.shapes) toast("Dibuja una forma y deja el dedo quieto: se endereza sola", 3200); } }));
   if (t === "graffiti") gs.replaceChildren(...GRAFFITI.map(([k, l]) => el("button", { class: "chip", text: l, "aria-label": k, "aria-pressed": String(p.style === k),
     onclick: async () => {
       if (k === "sticker") { const url = await pickStickerFor(); if (!url) return; p.sticker = url; }
@@ -3087,6 +3089,165 @@ const loadImg = src => new Promise((ok, no) => { const i = new Image(); i.onload
   }, true);
 }
 
+/* ---------- forma perfecta: dibujas una forma con el lápiz, dejas el dedo quieto y se endereza ----------
+   Reconoce línea, círculo, óvalo, triángulo, rectángulo y estrella. Queda como un trazo de lápiz más. */
+function rdp(pts, eps) {
+  if (pts.length < 3) return pts.slice();
+  const [ax, ay] = pts[0], [bx, by] = pts[pts.length - 1];
+  let idx = 0, best = -1; const L = Math.hypot(bx - ax, by - ay);
+  for (let i = 1; i < pts.length - 1; i++) {
+    const [x, y] = pts[i];
+    const d = L > 1e-6 ? Math.abs((bx - ax) * (ay - y) - (ax - x) * (by - ay)) / L : Math.hypot(x - ax, y - ay);
+    if (d > best) { best = d; idx = i; }
+  }
+  if (best <= eps) return [pts[0], pts[pts.length - 1]];
+  return [...rdp(pts.slice(0, idx + 1), eps).slice(0, -1), ...rdp(pts.slice(idx), eps)];
+}
+function resample(pts, n) {
+  const d = [0]; for (let i = 1; i < pts.length; i++) d.push(d[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]));
+  const L = d[d.length - 1], out = []; let j = 0;
+  for (let k = 0; k < n; k++) { const t = L * k / n; while (j < d.length - 2 && d[j + 1] < t) j++; const f = (t - d[j]) / ((d[j + 1] - d[j]) || 1); out.push([pts[j][0] + (pts[j + 1][0] - pts[j][0]) * f, pts[j][1] + (pts[j + 1][1] - pts[j][1]) * f]); }
+  return out;
+}
+function shapeCorners(pts, diag) {
+  const r = resample([...pts, pts[0]], 96);
+  const cx = r.reduce((a, p) => a + p[0], 0) / r.length, cy = r.reduce((a, p) => a + p[1], 0) / r.length;
+  let far = 0, fi = 0; r.forEach(([x, y], i) => { const d = Math.hypot(x - cx, y - cy); if (d > far) { far = d; fi = i; } });
+  const rot = [...r.slice(fi), ...r.slice(0, fi)]; rot.push(rot[0]);
+  let v = rdp(rot, diag * 0.07).slice(0, -1);
+  // quita vértices casi rectos (sin esquina) y los que quedan muy juntos
+  for (let changed = true; changed && v.length > 2;) {
+    changed = false;
+    for (let i = 0; i < v.length; i++) {
+      const a = v[(i - 1 + v.length) % v.length], b = v[i], c = v[(i + 1) % v.length];
+      const a1 = Math.atan2(b[1] - a[1], b[0] - a[0]), a2 = Math.atan2(c[1] - b[1], c[0] - b[0]);
+      let turn = Math.abs(a2 - a1); if (turn > Math.PI) turn = 2 * Math.PI - turn;
+      if (turn < 0.45 || Math.hypot(c[0] - b[0], c[1] - b[1]) < diag * 0.1) { v.splice(turn < 0.45 ? i : (i + 1) % v.length, 1); changed = true; break; }
+    }
+  }
+  return v;
+}
+
+function perfectShape(pts) {
+  if (pts.length < 6) return null;
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity, len = 0;
+  pts.forEach(([x, y], i) => { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); if (i) len += Math.hypot(x - pts[i - 1][0], y - pts[i - 1][1]); });
+  const w = x1 - x0, h = y1 - y0, diag = Math.hypot(w, h);
+  if (diag < 12) return null;
+  const [sx, sy] = pts[0], [ex, ey] = pts[pts.length - 1];
+  const gap = Math.hypot(ex - sx, ey - sy);
+  if (gap > diag * 0.3) { // abierta: si va bastante derecha, es una línea
+    const straight = Math.hypot(ex - sx, ey - sy) / len;
+    if (straight < 0.85) return null;
+    let [ax, ay, bx, by] = [sx, sy, ex, ey];
+    const dx = bx - ax, dy = by - ay;
+    if (Math.abs(dy) < Math.abs(dx) * 0.08) by = ay; else if (Math.abs(dx) < Math.abs(dy) * 0.08) bx = ax;
+    return { kind: "línea", pts: [[ax, ay], [bx, by]] };
+  }
+  const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+  const v = shapeCorners(pts, diag), corners = v.length, poly = [...v, v[0]];
+  const ring = (n, r, rot, r2) => { const out = []; for (let i = 0; i <= n; i++) { const a = rot + i * 2 * Math.PI / n, rr = r2 && i % 2 ? r2 : r; out.push([cx + rr * Math.cos(a), cy + rr * Math.sin(a)]); } return out; };
+  // estrella: 10 esquinas que alternan lejos y cerca del centro
+  if (corners >= 9 && corners <= 11) {
+    const ds = poly.slice(0, -1).map(([x, y]) => Math.hypot(x - cx, y - cy));
+    const far = Math.max(...ds), near = Math.min(...ds);
+    if (near < far * 0.7) {
+      const outerIdx = ds.indexOf(far), [ox, oy] = poly[outerIdx];
+      const rot = Math.atan2(oy - cy, ox - cx), ro = (w + h) / 4, ri = ro * 0.45;
+      const out = []; for (let i = 0; i <= 10; i++) { const a = rot + i * Math.PI / 5; const rr = i % 2 ? ri : ro; out.push([cx + rr * Math.cos(a), cy + rr * Math.sin(a)]); }
+      return { kind: "estrella", pts: out };
+    }
+  }
+  if (corners === 3) {
+    const v = poly.slice(0, 3);
+    return { kind: "triángulo", pts: [...v, v[0]] };
+  }
+  if (corners === 4) {
+    // casi derecho: rectángulo alineado; si no, el cuadrilátero tal cual
+    const v = poly.slice(0, 4);
+    const angles = v.map(([x, y], i) => { const [nx, ny] = v[(i + 1) % 4]; return Math.abs(Math.atan2(ny - y, nx - x)) % (Math.PI / 2); });
+    const aligned = angles.every(a => a < 0.2 || a > Math.PI / 2 - 0.2);
+    if (aligned) return { kind: "rectángulo", pts: [[x0, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0]] };
+    return { kind: "rectángulo", pts: [...v, v[0]] };
+  }
+  // redonda: círculo si es casi tan ancha como alta, si no un óvalo
+  const ds = pts.map(([x, y]) => Math.hypot((x - cx) / (w / 2 || 1), (y - cy) / (h / 2 || 1)));
+  const avg = ds.reduce((a, b) => a + b, 0) / ds.length, dev = Math.sqrt(ds.reduce((a, b) => a + (b - avg) ** 2, 0) / ds.length);
+  if (dev > 0.25) return null;
+  const round = Math.abs(w - h) < Math.max(w, h) * 0.18;
+  const rx = round ? (w + h) / 4 : w / 2, ry = round ? (w + h) / 4 : h / 2, out = [];
+  for (let i = 0; i <= 72; i++) { const a = i * Math.PI / 36; out.push([cx + rx * Math.cos(a), cy + ry * Math.sin(a)]); }
+  return { kind: round ? "círculo" : "óvalo", pts: out };
+}
+{
+  container.addEventListener("pointerdown", e => {
+    const p = R.toolPrefs.pen;
+    if (R.tool !== "pen" || p?.straight || p?.shapes === false || !R.viewer || (e.pointerType === "mouse" && e.button !== 0)) return;
+    const pgEl = e.target.closest?.(".page[data-page-number]"); if (!pgEl) return;
+    const pageIndex = +pgEl.dataset.pageNumber - 1, vp = R.viewer.getPageView(pageIndex)?.viewport; if (!vp) return;
+    const box = pgEl.getBoundingClientRect(), k = box.width / vp.width;
+    const scr = [[e.clientX - box.left, e.clientY - box.top]];
+    let last = { x: e.clientX, y: e.clientY, t: performance.now() }, shape = null, cv = null, timer = 0;
+    const clearPreview = () => { cv?.remove(); cv = null; shape = null; };
+    const check = () => {
+      timer = 0;
+      if (scr.length < 6) return;
+      const sh = perfectShape(scr); if (!sh) return;
+      shape = sh;
+      const dpr = Math.min(3, devicePixelRatio || 1);
+      cv = el("canvas", { class: "graffiti-live" }); cv.width = Math.round(box.width * dpr); cv.height = Math.round(box.height * dpr); pgEl.append(cv);
+      const g = cv.getContext("2d"); g.scale(dpr, dpr);
+      g.strokeStyle = p.color; g.globalAlpha = .9; g.lineWidth = Math.max(1, p.size * vp.scale * k); g.lineJoin = g.lineCap = "round";
+      g.beginPath(); sh.pts.forEach(([x, y], i) => i ? g.lineTo(x, y) : g.moveTo(x, y)); g.stroke();
+      navigator.vibrate?.(15);
+    };
+    const arm = () => { clearTimeout(timer); timer = setTimeout(check, 550); };
+    arm();
+    const move = ev => {
+      if (ev.pointerId !== e.pointerId) return;
+      scr.push([ev.clientX - box.left, ev.clientY - box.top]);
+      if (Math.hypot(ev.clientX - last.x, ev.clientY - last.y) > 5) { last = { x: ev.clientX, y: ev.clientY }; if (shape) clearPreview(); arm(); }
+    };
+    const up = async ev => {
+      if (ev.pointerId !== e.pointerId) return;
+      clearTimeout(timer);
+      removeEventListener("pointermove", move, true); removeEventListener("pointerup", up, true); removeEventListener("pointercancel", up, true);
+      if (!shape || ev.type === "pointercancel") { clearPreview(); return; }
+      const sh = shape;
+      const toPdf = ([x, y]) => vp.convertToPdfPoint(x / k, y / k);
+      await new Promise(r => setTimeout(r, 120)); // que pdf.js termine de guardar el trazo
+      const ok = await replaceLastStroke(pageIndex, toPdf(scr[0]), toPdf(scr[scr.length - 1]), sh.pts.map(toPdf));
+      clearPreview();
+      if (ok) toast(sh.kind[0].toUpperCase() + sh.kind.slice(1), 1200);
+    };
+    addEventListener("pointermove", move, true); addEventListener("pointerup", up, true); addEventListener("pointercancel", up, true);
+  }, true);
+}
+async function replaceLastStroke(pageIndex, a, z, shapePts) {
+  // el lápiz junta los trazos en una "sesión" que todavía no es un trazo editable: la cerramos
+  try { (R.ui.getLayer?.(pageIndex) || R.ui.currentLayer)?.endDrawingSession?.(); } catch (err) { console.warn(err); }
+  const near = (x, y, q) => Math.hypot(x - q[0], y - q[1]) < 8;
+  for (const ed of [...R.ui.getEditors(pageIndex)].reverse()) {
+    if (ed.constructor?._type !== "ink") continue;
+    let data; try { data = ed.serialize(true); } catch { continue; }
+    const pts = data?.paths?.points; if (!pts?.length) continue;
+    for (let i = pts.length - 1; i >= 0; i--) {
+      const arr = pts[i]; if (arr.length < 4) continue;
+      if (!near(arr[0], arr[1], a) || !near(arr[arr.length - 2], arr[arr.length - 1], z)) continue;
+      // puntos seguidos en cada lado, para que las esquinas queden en punta y los lados derechos
+      const dense = [shapePts[0]];
+      for (let j = 1; j < shapePts.length; j++) {
+        const [x0, y0] = shapePts[j - 1], [x1, y1] = shapePts[j], n = Math.max(1, Math.ceil(Math.hypot(x1 - x0, y1 - y0) / 1.5));
+        for (let t = 1; t <= n; t++) dense.push([x0 + (x1 - x0) * t / n, y0 + (y1 - y0) * t / n]);
+      }
+      const flat = Float32Array.from(dense.flat());
+      const points = pts.map((q, j) => j === i ? flat : Float32Array.from(q));
+      return swapInk(pageIndex, [{ ed, data: { ...data, id: undefined, isCopy: false, annotationElementId: undefined, paths: { lines: null, points } } }]);
+    }
+  }
+  return false;
+}
+
 /* corrector: se marca un rectángulo en la hoja y se tapa con el color del fondo de esa zona
    (va como una imagen más: se mueve, se deshace y sale en el PDF exportado) */
 $("#whiteoutBtn").onclick = () => {
@@ -3219,8 +3380,12 @@ function erasePieces(pageIndex, path, rad) {
   return out;
 }
 async function applyErase(pageIndex, path, rad) {
-  const layer = R.ui.getLayer?.(pageIndex); if (!layer) return false;
   const pieces = erasePieces(pageIndex, path, rad); if (!pieces.length) return false;
+  return swapInk(pageIndex, pieces);
+}
+/* cambia trazos del lápiz por otros (borrar partes, forma perfecta) como un solo paso de deshacer */
+async function swapInk(pageIndex, pieces) {
+  const layer = R.ui.getLayer?.(pageIndex); if (!layer) return false;
   const olds = pieces.map(p => p.ed), news = [];
   for (const p of pieces) if (p.data) { try { const n = await layer.deserialize(p.data); if (n) news.push(n); } catch (err) { console.warn(err); } }
   // pdf.js anota cada trazo nuevo como un paso más: todo junto cuenta como un solo "deshacer"
