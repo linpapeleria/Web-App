@@ -4576,7 +4576,7 @@ function addPagesSheet(where = "after") {
       addPagesInOrder(picks, at, bg, where === "replace" ? n - 1 : null);
     } }, "Agregar")),
     group("También puedes agregar",
-      other("i-file", "Páginas de otro PDF", null, () => $("#insertPdfInput").click()),
+      other("i-file", "Páginas de otro PDF", "Por ejemplo hojas extra de tu agenda", () => $("#insertPdfInput").click()),
       other("i-image", "Una imagen como hoja", "Una foto, un dibujo o una lámina", () => $("#imagePageInput").click()),
       menuItem("i-book", `Copia en blanco de la página ${n}`, () => copyTimes(n, "duplicateBlank"), { sub: "Para seguir escribiendo en la misma plantilla" })),
   ]);
