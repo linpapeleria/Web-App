@@ -1494,6 +1494,7 @@ const R = {
   },
 };
 
+const PAPER_BGS = [["", "Blanco"], ["#FBF4E6", "Crema"], ["#FFF8DC", "Amarillo"], ["#FBE9EE", "Rosa"], ["#F1EAF7", "Lila"], ["#E8F2FA", "Celeste"], ["#EAF4E6", "Verde"]];
 const PEN_COLORS = ["#2F2A36", "#6B4D84", "#9A72B5", "#D9768F", "#C0504D", "#E39A57", "#6E9E6A", "#4F8DBF"];
 const MARK_COLORS = ["#FFF176", "#E3D0F0", "#F8C8D4", "#CDEBC5", "#C6E2F5", "#F7D9B5"];
 
@@ -3854,19 +3855,24 @@ function addPagesSheet(where = "after") {
     convert: f => { picks = picks.map(p => ({ ...p, s: f(p.s) })).filter((p, i, a) => a.findIndex(q => q.s === p.s) === i); drawList(); },
   } });
   drawList();
-  const places = [["after", `Después de la página ${n}`], ["before", `Antes de la página ${n}`], ["end", "Al final"]];
+  const places = [["after", `Después de la página ${n}`], ["before", `Antes de la página ${n}`], ["end", "Al final"], ["replace", `En lugar de la página ${n}`]];
+  // color del papel, como en Kilonotes
+  let bg = R.paperBg || "";
+  const bgs = el("div", { class: "tag-colors paper-bgs" }, ...PAPER_BGS.map(([c, name]) => el("button", { class: "tag-color" + (c === bg ? " on" : ""), style: `background:${c || "#fff"}`, "aria-label": "Papel " + name, title: name,
+    onclick: e => { bg = c; R.paperBg = c; bgs.querySelectorAll(".tag-color").forEach(b => b.classList.toggle("on", b === e.currentTarget)); } })));
   const chips = el("div", { class: "chips" }, ...places.map(([k, t]) => el("button", { class: "chip", "data-k": k, "aria-pressed": String(k === where), text: t,
     onclick: () => { where = k; chips.querySelectorAll(".chip").forEach(c => c.setAttribute("aria-pressed", String(c.dataset.k === k))); } })));
-  const other = (ic, label, sub, fn) => menuItem(ic, label, () => { insertAfter = insertIndex(where); fn(); }, { sub });
+  const other = (ic, label, sub, fn) => menuItem(ic, label, () => { insertAfter = insertIndex(where === "replace" ? "after" : where); fn(); }, { sub });
   openSheet("Agregar hojas", [
     el("div", { class: "field" }, "¿Dónde?", chips),
+    el("div", { class: "field" }, "Color del papel", bgs),
     el("div", { class: "field" }, "Hojas (toca varias para agregarlas en ese orden)", papers),
     el("div", { class: "field" }, "¿Cuántas de cada una?", list),
     el("div", { class: "row end" }, el("button", { class: "btn small", onclick: () => {
       if (!picks.length) { toast("Elige al menos un tipo de hoja"); return; }
-      const at = insertIndex(where);
+      const at = where === "replace" ? n - 1 : insertIndex(where);
       closeSheet();
-      addPagesInOrder(picks, at);
+      addPagesInOrder(picks, at, bg, where === "replace" ? n - 1 : null);
     } }, "Agregar")),
     group("También puedes agregar",
       other("i-file", "Páginas de otro PDF", "Por ejemplo hojas extra de tu agenda", () => $("#insertPdfInput").click()),
@@ -3875,16 +3881,20 @@ function addPagesSheet(where = "after") {
   ]);
 }
 $("#addPagesBtn").onclick = () => addPagesSheet();
-async function addPagesInOrder(picks, at) {
+async function addPagesInOrder(picks, at, bg = "", replace = null) {
+  if (replace != null && !await confirmBox(`¿Reemplazar la página ${replace + 1}?`, "Se borra con lo que tenga escrito y en su lugar van las hojas nuevas.", "Reemplazar", true)) return;
   busy(true, "Agregando hojas…");
   try {
     R.dirty = true;
     let bytes = await currentBytes(), idx = at, total = 0;
-    for (const p of picks) { const res = await pageOp("insertBlank", bytes, idx, p.s, p.n); bytes = res.bytes; idx += res.count; total += res.count; }
+    for (const p of picks) { const res = await pageOp("insertBlank", bytes, idx, p.s, p.n, bg || null); bytes = res.bytes; idx += res.count; total += res.count; }
+    if (replace != null) bytes = (await pageOp("deletePage", bytes, replace)).bytes;
     await store.putFile(R.meta.id, bytes);
     R.meta.updated = Date.now(); await store.putDoc(R.meta);
-    await loadPdf(new Uint8Array(await (await store.getFile(R.meta.id)).arrayBuffer()), at + 2);
-    toast(total === 1 ? `Hoja agregada en la página ${at + 2}` : `${total} hojas agregadas desde la página ${at + 2}`);
+    const first = replace != null ? replace + 1 : at + 2;
+    await loadPdf(new Uint8Array(await (await store.getFile(R.meta.id)).arrayBuffer()), first);
+    toast(replace != null ? (total === 1 ? `Página ${first} reemplazada` : `Página ${first} reemplazada por ${total} hojas`)
+      : total === 1 ? `Hoja agregada en la página ${at + 2}` : `${total} hojas agregadas desde la página ${at + 2}`);
   } catch (e) { console.error(e); toast("No se pudo: " + e.message, 4000); }
   finally { busy(false); }
 }

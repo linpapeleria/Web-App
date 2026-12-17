@@ -22,9 +22,11 @@ async function save(doc) {
 export const TYPE_GAP = 18, TYPE_FONT = TYPE_GAP / 1.35;
 const TYPING = { tipeable: "rayada", "tipeable-punteada": "punteada", "tipeable-cuadriculada": "cuadriculada" };
 
-export async function drawPaper(page, style, doc = null) {
+export async function drawPaper(page, style, doc = null, bg = null) {
   const { width: w, height: h } = page.getSize();
   const m = 36;
+  // color del papel (lo que viene después se dibuja encima)
+  if (bg && /^#[0-9a-f]{6}$/i.test(bg)) page.drawRectangle({ x: 0, y: 0, width: w, height: h, color: rgb(...[1, 3, 5].map(i => parseInt(bg.slice(i, i + 2), 16) / 255)) });
   if (TYPING[style]) { typingPage(page, TYPING[style], doc, w, h, m); return; }
   // plantilla para tipear, o su versión "-lapiz": el mismo dibujo sin cuadros para tipear
   const base = style.replace(/-lapiz$/, "");
@@ -527,13 +529,13 @@ function copyPage(doc, index, keep, at, i) {
 }
 
 /** `count` hojas nuevas (lisas, rayadas, punteadas o cuadriculadas) después de `index` (-1 = al principio). */
-export async function insertBlank(bytes, index, style, count = 1) {
+export async function insertBlank(bytes, index, style, count = 1, bg = null) {
   const doc = await load(bytes);
   const ref = doc.getPage(Math.max(0, Math.min(index, doc.getPageCount() - 1)));
   const { width, height } = ref.getSize();
   const rot = ref.getRotation().angle % 180 !== 0;
   const n = Math.max(1, Math.min(200, count | 0 || 1));
-  for (let i = 0; i < n; i++) await drawPaper(doc.insertPage(index + 1 + i, rot ? [height, width] : [width, height]), style, doc);
+  for (let i = 0; i < n; i++) await drawPaper(doc.insertPage(index + 1 + i, rot ? [height, width] : [width, height]), style, doc, bg);
   return { bytes: await save(doc), count: n };
 }
 
