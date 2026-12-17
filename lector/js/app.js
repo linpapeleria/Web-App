@@ -1632,7 +1632,7 @@ async function loadPdf(bytes, page = 1) {
     markDirty();
   });
   bus.on("annotationlayerrendered", ({ source }) => { addPhotoSlots(source).catch(e => console.warn(e)); });
-  bus.on("pagerendered", ({ source }) => { addPhotoSlots(source).catch(e => console.warn(e)); renderAudioChips(source.div, source.id); });
+  bus.on("pagerendered", ({ source }) => { addPhotoSlots(source).catch(e => console.warn(e)); renderAudioChips(source.div, source.id); renderCards(source.div, source.id); });
   bus.on("pagesinit", () => {
     applyView();
     viewer.currentPageNumber = Math.min(R.jumpPage || page, viewer.pagesCount);
@@ -2799,6 +2799,117 @@ function audioMenu(a) {
   ]);
 }
 
+/* ---------- tarjetas de estudio: pregunta de un lado, respuesta del otro ----------
+   Van sobre la hoja (se tocan para darlas vuelta y se arrastran) y se repasan todas juntas desde ⋯. */
+function refreshCards() { document.querySelectorAll("#viewer .page").forEach(p => renderCards(p, +p.dataset.pageNumber)); }
+function renderCards(div, n) {
+  if (!div || !R.meta) return;
+  div.querySelector(".fc-layer")?.remove();
+  const list = (R.meta.cards || []).filter(c => c.page === n);
+  if (!list.length) return;
+  const layer = el("div", { class: "fc-layer" });
+  for (const c of list) {
+    const card = el("div", { class: "fcard", style: `left:${c.x * 100}%;top:${c.y * 100}%;--fc:${c.color}` },
+      el("div", { class: "fc-inner" },
+        el("div", { class: "fc-face fc-front" }, el("small", { text: "Pregunta" }), el("p", { text: c.front })),
+        el("div", { class: "fc-face fc-back" }, el("small", { text: "Respuesta" }), el("p", { text: c.back }))),
+      el("button", { class: "fc-more", "aria-label": "Opciones de la tarjeta", onclick: e => { e.stopPropagation(); cardMenu(c); } }, icon("i-dots")));
+    card.addEventListener("pointerdown", e => {
+      if (e.target.closest(".fc-more")) return;
+      e.stopPropagation();
+      const b = div.getBoundingClientRect();
+      const d = { sx: e.clientX, sy: e.clientY, x: c.x, y: c.y, w: b.width, h: b.height, moved: false };
+      const move = ev => {
+        const dx = ev.clientX - d.sx, dy = ev.clientY - d.sy;
+        if (!d.moved && Math.hypot(dx, dy) < 8) return;
+        d.moved = true; ev.preventDefault();
+        c.x = Math.min(0.8, Math.max(0.2, d.x + dx / d.w)); c.y = Math.min(0.9, Math.max(0, d.y + dy / d.h));
+        card.style.left = c.x * 100 + "%"; card.style.top = c.y * 100 + "%";
+      };
+      const up = () => {
+        removeEventListener("pointermove", move); removeEventListener("pointerup", up); removeEventListener("pointercancel", up);
+        if (d.moved) store.putDoc(R.meta); else card.classList.toggle("flipped");
+      };
+      addEventListener("pointermove", move, { passive: false }); addEventListener("pointerup", up); addEventListener("pointercancel", up);
+    });
+    layer.append(card);
+  }
+  div.append(layer);
+}
+function cardEditor(c = null) {
+  if (!R.viewer) return;
+  const front = el("textarea", { rows: "3", maxlength: "300", placeholder: "Ej: ¿Qué es la Bauhaus?" }); front.value = c?.front || "";
+  const back = el("textarea", { rows: "4", maxlength: "600", placeholder: "La respuesta" }); back.value = c?.back || "";
+  let color = c?.color || TAG_COLORS[5];
+  const dots = el("div", { class: "tag-colors" }, ...TAG_COLORS.map(k => el("button", { class: "tag-color" + (k === color ? " on" : ""), style: `background:${k}`, "aria-label": "Color " + k, onclick: e => {
+    color = k; dots.querySelectorAll(".tag-color").forEach(b => b.classList.toggle("on", b === e.currentTarget)); } })));
+  openSheet(c ? "Editar tarjeta" : "Tarjeta de estudio", [
+    el("label", { class: "field" }, "Frente: la pregunta", front),
+    el("label", { class: "field" }, "Dorso: la respuesta", back),
+    dots,
+    el("div", { class: "row end" }, el("button", { class: "btn small", onclick: oneTap(async () => {
+      if (!front.value.trim() || !back.value.trim()) { toast("Escribe la pregunta y la respuesta"); return; }
+      R.meta.cards ||= [];
+      if (c) Object.assign(c, { front: front.value.trim(), back: back.value.trim(), color });
+      else {
+        const n = R.viewer.currentPageNumber, same = R.meta.cards.filter(x => x.page === n).length;
+        R.meta.cards.push({ id: "c" + Date.now().toString(36), page: n, front: front.value.trim(), back: back.value.trim(), color, x: 0.5, y: Math.min(0.78, 0.06 + same * 0.2) });
+      }
+      await store.putDoc(R.meta); closeSheet(); refreshCards();
+      toast(c ? "Tarjeta cambiada" : "Tarjeta lista. Tócala para darla vuelta");
+    }) }, c ? "Guardar" : "Agregar")),
+  ]);
+  setTimeout(() => front.focus(), 200);
+}
+function cardMenu(c) {
+  openSheet("Tarjeta", [
+    menuItem("i-note", "Editar", () => cardEditor(c)),
+    menuItem("i-card", "Repasar las de este cuaderno", () => reviewCards()),
+    menuItem("i-trash", "Borrar", async () => {
+      if (!await confirmBox("¿Borrar la tarjeta?", c.front, "Borrar", true)) return;
+      R.meta.cards = R.meta.cards.filter(x => x !== c); await store.putDoc(R.meta); refreshCards();
+    }, { danger: true }),
+  ]);
+}
+/* Repaso: una por una, mezcladas; las que no sabías vuelven al final */
+function reviewCards(only = null) {
+  const all = only || (R.meta?.cards || []);
+  if (!all.length) { toast("Este cuaderno no tiene tarjetas"); return; }
+  const deck = [...all].sort(() => Math.random() - 0.5), total = deck.length, missed = [];
+  let i = 0, knew = 0;
+  const ov = el("div", { class: "fc-review", role: "dialog", "aria-label": "Repasar tarjetas" });
+  const count = el("div", { class: "fcr-count" });
+  const big = el("div", { class: "fcard big" });
+  const actions = el("div", { class: "fcr-actions" });
+  const close = () => ov.remove();
+  const show = () => {
+    if (i >= deck.length) return end();
+    const c = deck[i];
+    count.textContent = `${i + 1} de ${deck.length}`;
+    big.className = "fcard big"; big.style.setProperty("--fc", c.color);
+    big.replaceChildren(el("div", { class: "fc-inner" },
+      el("div", { class: "fc-face fc-front" }, el("small", { text: "Pregunta" }), el("p", { text: c.front })),
+      el("div", { class: "fc-face fc-back" }, el("small", { text: "Respuesta" }), el("p", { text: c.back }))));
+    actions.replaceChildren(el("button", { class: "btn", onclick: () => big.classList.add("flipped") }, "Ver respuesta"));
+    big.onclick = () => { big.classList.toggle("flipped"); if (big.classList.contains("flipped")) answerBtns(); };
+  };
+  const answerBtns = () => actions.replaceChildren(
+    el("button", { class: "btn ghost", onclick: () => { missed.push(deck[i]); i++; show(); } }, "Otra vez"),
+    el("button", { class: "btn", onclick: () => { knew++; i++; show(); } }, "La sabía"));
+  actions.addEventListener("click", e => { if (e.target.textContent === "Ver respuesta") answerBtns(); });
+  const end = () => {
+    big.className = "fcard big done"; big.onclick = null;
+    big.replaceChildren(el("div", { class: "fcr-end" }, el("p", { class: "fcr-score", text: `${knew} de ${total}` }), el("p", { text: missed.length ? "Te quedaron algunas para repasar." : "¡Las sabías todas!" })));
+    count.textContent = "Terminaste";
+    actions.replaceChildren(
+      missed.length ? el("button", { class: "btn", onclick: () => { close(); reviewCards(missed); } }, "Repasar las que faltaron") : null,
+      el("button", { class: "btn ghost", onclick: close }, "Cerrar"));
+  };
+  ov.append(el("div", { class: "fcr-top" }, count, el("button", { class: "icon-btn", "aria-label": "Cerrar", onclick: close }, icon("i-close"))), big, actions);
+  document.body.append(ov);
+  show();
+}
+
 /* corrector: se marca un rectángulo en la hoja y se tapa con el color del fondo de esa zona
    (va como una imagen más: se mueve, se deshace y sale en el PDF exportado) */
 $("#whiteoutBtn").onclick = () => {
@@ -3007,6 +3118,7 @@ function addMenu() {
     menuItem("i-addpage", "Agregar hojas", () => addPagesSheet(), { sub: "Lisas, rayadas, plantillas, de otro PDF o una imagen" }),
     menuItem("i-sticker", "Sticker", () => stickersSheet(DECO_CTX), { sub: "Los de Lin y los tuyos, tal cual, sin editar" }),
     menuItem("i-mic", "Audio", () => recordSheet(), { sub: "Graba una nota de voz en esta hoja" }),
+    menuItem("i-card", "Tarjeta de estudio", () => cardEditor(), { sub: "Pregunta de un lado, respuesta del otro" }),
     menuItem("i-palette", "Forma", () => shapesSheet(DECO_CTX), { sub: "Líneas, flechas, rectángulos, círculos, corazones" }),
     menuItem("i-sticker", "Cinta", () => tapeSheet(DECO_CTX), { sub: "Washi tape con rayas, lunares, cuadrillé o tu diseño" }),
   ]);
@@ -3486,6 +3598,7 @@ $("#moreBtn").onclick = () => {
     menuItem("i-side", "Hojas", () => sheetsMenu(), { sub: "Ordenar, separar, unir, portada y sangrado" }),
     menuItem("i-palette", "Apariencia", () => looksMenu(), { sub: "Color, modo noche, papel y casillas para tipear" }),
     menuItem("i-type", "Leer en voz alta", () => readAloud(), { sub: "Lee el texto de esta hoja" }),
+    (R.meta.cards || []).length ? menuItem("i-card", "Repasar tarjetas", () => reviewCards(), { sub: `${R.meta.cards.length} tarjeta${R.meta.cards.length === 1 ? "" : "s"} en este cuaderno` }) : null,
     menuItem("i-search", "Traducir", () => translatePage(), { sub: "Lo que marcaste, o el texto de esta hoja" }),
     menuItem("i-note", "Cambiar nombre", async () => {
       const nm = await ask("Cambiar nombre", { label: "Nombre del cuaderno", value: R.meta.name });

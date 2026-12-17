@@ -578,3 +578,25 @@ body.msel-on .dock-wrap{z-index:27}
 .mark-edit{background:none;border:0;color:var(--deep);font:inherit;font-size:.78rem;padding:2px 6px}
 .mark-new{justify-content:center;min-height:150px;border:2px dashed var(--line);cursor:pointer;font-size:.8rem}
 .mark-new svg{width:22px;height:22px}
+
+/* tarjetas de estudio */
+.fc-layer{position:absolute;inset:0;pointer-events:none;z-index:6}
+.fcard{position:absolute;pointer-events:auto;width:40%;aspect-ratio:1.6;transform:translateX(-50%);perspective:800px;touch-action:none;cursor:pointer}
+.fcard .fc-inner{position:relative;width:100%;height:100%;transition:transform .45s ease;transform-style:preserve-3d}
+.fcard.flipped .fc-inner{transform:rotateY(180deg)}
+.fc-face{position:absolute;inset:0;backface-visibility:hidden;-webkit-backface-visibility:hidden;border-radius:10px;background:#fff;border:2px solid var(--fc,#64b5f6);box-shadow:0 3px 10px rgb(0 0 0 / .18);padding:6% 8%;display:flex;flex-direction:column;gap:2px;overflow:hidden;color:#2F2A36}
+.fc-face small{font-size:clamp(7px,1.6vw,11px);text-transform:uppercase;letter-spacing:.06em;color:var(--fc,#64b5f6);font-weight:700}
+.fc-face p{margin:0;font-size:clamp(9px,2.3vw,15px);line-height:1.25;overflow:hidden;display:-webkit-box;-webkit-line-clamp:5;-webkit-box-orient:vertical}
+.fc-back{transform:rotateY(180deg);background:color-mix(in srgb,var(--fc,#64b5f6) 12%,#fff)}
+.fcard .fc-more{position:absolute;top:2px;right:2px;z-index:2;width:24px;height:24px;border:0;border-radius:50%;background:rgb(255 255 255 / .85);display:grid;place-items:center;color:#77707D}
+.fcard .fc-more svg{width:14px;height:14px}
+.fc-review{position:fixed;inset:0;z-index:60;background:var(--bg);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:22px;padding:20px}
+.fcr-top{position:absolute;top:max(12px,env(safe-area-inset-top));left:16px;right:12px;display:flex;justify-content:space-between;align-items:center}
+.fcr-count{font-weight:600;color:var(--muted)}
+.fcard.big{position:relative;width:min(88vw,440px);transform:none;left:auto;top:auto;touch-action:manipulation}
+.fcard.big .fc-face{padding:24px;justify-content:center;text-align:center;gap:10px}
+.fcard.big .fc-face small{font-size:12px}
+.fcard.big .fc-face p{font-size:clamp(17px,4.6vw,24px);-webkit-line-clamp:8}
+.fcard.big.done{display:grid;place-items:center;background:var(--card);border-radius:14px;box-shadow:0 3px 10px rgb(0 0 0 / .12);aspect-ratio:1.6}
+.fcr-end{text-align:center}.fcr-score{font-size:2.4rem;font-weight:700;color:var(--deep);margin:0}
+.fcr-actions{display:flex;gap:12px;flex-wrap:wrap;justify-content:center}
