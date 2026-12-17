@@ -345,7 +345,7 @@ function docMenu(d) {
   ]);
 }
 
-function safeName(name) { return (name.replace(/[\\/:*?"<>|]+/g, " ").trim() || "cuaderno") + ".pdf"; }
+function safeName(name) { return (name.replace(/[\\/:*?"<>|\s]+/g, " ").trim() || "cuaderno") + ".pdf"; }
 function downloadBlob(blob, name) {
   const a = el("a", { href: URL.createObjectURL(blob), download: name });
   document.body.append(a); a.click(); a.remove();
@@ -906,7 +906,7 @@ async function newNotebookSheet() {
   // como en Agregar hojas: se tocan varias y van en ese orden, cada una con su cantidad
   let picks = [{ s: PAPER_MODE === "tipear" ? "tipeable" : "rayada", n: 60 }];
   const styleOf = () => picks[0]?.s || "rayada";
-  const name = el("input", { type: "text", maxlength: "60", placeholder: "Por ejemplo: Diario de ideas", autocomplete: "off" });
+  const name = el("textarea", { rows: "2", maxlength: "60", class: "name-area", placeholder: "Por ejemplo: Diario de ideas", autocomplete: "off" });
   const count = el("input", { type: "number", value: "60", min: "1", max: "500", inputmode: "numeric", hidden: true }); // lo usa la parte de los PDF
   const pickList = el("div", { class: "pick-list" });
   const countLabel = el("div", { class: "field" }, "¿Cuántas de cada una?", pickList);
@@ -989,7 +989,7 @@ async function newNotebookSheet() {
     backBox.replaceChildren(backPicker.node);
   };
   step1 = [
-    el("label", { class: "field" }, "Nombre", name),
+    el("label", { class: "field" }, "Nombre", name, el("small", { class: "muted", text: "Con Enter pasas a otro renglón en la portada" })),
     sizeRow, orientRow,
     el("div", { class: "cover-big" }, picker.node),
     el("label", { class: "check-row" }, backChk, el("span", { text: "Agregar contratapa" })),
@@ -1537,12 +1537,16 @@ async function coverJpg(cover, own, text, size = null) {
   return new Uint8Array(await blob.arrayBuffer());
 }
 function wrapText(g, text, max) {
-  const out = []; let line = "";
-  for (const w of text.split(/\s+/)) {
-    const t = line ? line + " " + w : w;
-    if (g.measureText(t).width > max && line) { out.push(line); line = w; } else line = t;
+  // con Enter en el nombre, cada renglón va aparte (y si no entra, se parte igual)
+  const out = [];
+  for (const para of String(text).split(/\n+/)) {
+    let line = "";
+    for (const w of para.trim().split(/\s+/).filter(Boolean)) {
+      const t = line ? line + " " + w : w;
+      if (g.measureText(t).width > max && line) { out.push(line); line = w; } else line = t;
+    }
+    if (line) out.push(line);
   }
-  if (line) out.push(line);
   return out;
 }
 $("#newShelfBtn").onclick = async () => { const sh = await newShelf(); if (sh) { await renderLibrary(); toast(`Lista "${sh.name}". Toca ⋯ en un cuaderno para guardarlo ahí`, 3600); } };
@@ -1931,7 +1935,7 @@ async function openDoc(id) {
     R.toolPrefs = { ...R.toolPrefs, ...(await store.getPref("tools", {})) };
     R.lectura = await store.getPref("lectura", false);
     $("#library").hidden = true; $("#reader").hidden = false;
-    $("#docTitle").textContent = meta.name;
+    $("#docTitle").textContent = meta.name.replace(/\s+/g, " ");
     document.title = meta.name + " · Cuaderno Todo en Uno";
     if (history.state?.reader !== id) history.pushState({ reader: id }, "");
     let bytes = new Uint8Array(await blob.arrayBuffer());

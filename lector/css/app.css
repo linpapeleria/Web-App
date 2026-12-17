@@ -183,7 +183,7 @@ svg:not(.pdfViewer *){width:22px;height:22px;fill:none;stroke:currentColor;strok
 .menu-item.danger{color:#B4475A}
 .menu-item small{display:block;color:var(--muted);font-size:.8rem;font-weight:400}
 .field{display:flex;flex-direction:column;gap:6px;font-size:.9rem;color:var(--muted)}
-.field input,.field select{border:1px solid var(--line);border-radius:12px;padding:11px 14px;background:var(--bg);color:var(--ink);font-size:1rem}
+.field input,.field select,.field .name-area{border:1px solid var(--line);border-radius:12px;padding:11px 14px;background:var(--bg);color:var(--ink);font-size:1rem}
 .row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
 .row.end{justify-content:flex-end}
 .papers{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
@@ -719,3 +719,4 @@ body.msel-on .dock-wrap{z-index:27}
 .frame-pick{display:flex;flex-direction:column;align-items:center;gap:4px;background:none;border:0;padding:6px;border-radius:12px;color:var(--ink);font:inherit;font-size:.8rem}
 .frame-pick:active{background:var(--card)}
 .frame-thumb{width:100%;height:72px;object-fit:contain}
+.field .name-area{font:inherit;font-size:1rem;resize:none;line-height:1.35}
