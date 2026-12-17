@@ -506,3 +506,11 @@ svg:not(.pdfViewer *){width:22px;height:22px;fill:none;stroke:currentColor;strok
 .side-tab span{writing-mode:vertical-rl;display:block;max-height:84px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin:auto}
 .side-tab.on{width:34px;opacity:1}
 #reader.lectura .tab-strip{top:20px}
+.paper-pick{display:flex;flex-direction:column;gap:6px}
+.paper-mode{align-self:flex-start;margin-bottom:4px}
+.paper-group{font-size:.72rem;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);margin-top:6px}
+.paper[style*="background-image"]{background-size:100% 100%;background-repeat:no-repeat}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:999px;padding:3px;background:var(--bg);gap:2px}
+.seg button{border:0;background:none;border-radius:999px;padding:8px 16px;font:inherit;font-weight:600;font-size:.9rem;color:var(--muted);cursor:pointer}
+.seg button[aria-pressed="true"]{background:var(--deep);color:var(--bg)}
+.paper-pick .paper.lapiz::after{display:none}

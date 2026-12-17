@@ -441,16 +441,23 @@ const COVER_STYLES = ["Liso", "Rayas", "Lunares", "Estrellas", "Marco"];
 // tamaños de hoja para un cuaderno nuevo (en puntos de PDF)
 const PAPER_SIZES = [["a4", "A4", [595.28, 841.89]], ["a5", "A5", [419.53, 595.28]], ["carta", "Carta", [612, 792]]];
 const DECO_KINDS = COVER_STYLES.filter(d => d !== "Liso");
-const TEMPLATE_KEYS = ["semanal", "mensual", "habitos", "pendientes", "rutina", "alastair"];
+let PAPER_MODE = "lapiz"; store.getPref("paperMode", "lapiz").then(v => { PAPER_MODE = v; });
+const ORG_KEYS = ["semanal", "mensual", "habitos", "pendientes", "rutina", "alastair", "eisenhower"];
+const STUDY_KEYS = ["cornell", "mapa", "esquema", "comparativa", "cajas", "linea", "tarjetas", "feynman", "sketchnote"];
+const TEMPLATE_KEYS = [...ORG_KEYS, ...STUDY_KEYS];
 const PAPER_NAME = { lisa: "liso", rayada: "rayado", punteada: "punteado", cuadriculada: "cuadriculado",
   tipeable: "para tipear", "tipeable-punteada": "punteado para tipear", "tipeable-cuadriculada": "cuadriculado para tipear",
-  semanal: "semanal", mensual: "mensual", habitos: "de hábitos", pendientes: "de pendientes", rutina: "de rutina", alastair: "Alastair", ninguna: "con mis PDF" };
+  semanal: "semanal", mensual: "mensual", habitos: "de hábitos", pendientes: "de pendientes", rutina: "de rutina", alastair: "Alastair", ninguna: "con mis PDF",
+  eisenhower: "Eisenhower", cornell: "Cornell", mapa: "de mapa mental", esquema: "de esquema", comparativa: "de tabla comparativa", cajas: "de cajas",
+  linea: "de línea de tiempo", tarjetas: "de tarjetas", feynman: "Feynman", sketchnote: "de sketchnote" };
 for (const k of TEMPLATE_KEYS) PAPER_NAME[k + "-lapiz"] = PAPER_NAME[k];
 const PAPERS = ["lisa", "rayada", "punteada", "cuadriculada", "tipeable", "tipeable-punteada", "tipeable-cuadriculada",
   ...TEMPLATE_KEYS.flatMap(k => [k, k + "-lapiz"])];
 const PAPER_LABEL = { lisa: "Lisa", rayada: "Rayada", punteada: "Punteada", cuadriculada: "Cuadrícula",
   tipeable: "Rayas para tipear", "tipeable-punteada": "Puntos para tipear", "tipeable-cuadriculada": "Cuadros para tipear",
-  semanal: "Semanal", mensual: "Mensual", habitos: "Hábitos", pendientes: "Pendientes", rutina: "Rutina", alastair: "Método Alastair", ninguna: "Ninguna" };
+  semanal: "Semanal", mensual: "Mensual", habitos: "Hábitos", pendientes: "Pendientes", rutina: "Rutina", alastair: "Método Alastair", ninguna: "Ninguna",
+  eisenhower: "Eisenhower", cornell: "Cornell", mapa: "Mapa mental", esquema: "Esquema", comparativa: "Comparativa", cajas: "Cajas",
+  linea: "Línea de tiempo", tarjetas: "Tarjetas", feynman: "Feynman", sketchnote: "Sketchnote" };
 for (const k of TEMPLATE_KEYS) PAPER_LABEL[k + "-lapiz"] = PAPER_LABEL[k] + " · lápiz";
 // Diseños propios de Lin: imágenes en la carpeta portadas/ listadas en portadas/portadas.json
 let linCovers = null;
@@ -708,7 +715,7 @@ function decoList(c) {
 }
 
 async function newNotebookSheet() {
-  let style = "rayada";
+  let style = PAPER_MODE === "tipear" ? "tipeable" : "rayada";
   const name = el("input", { type: "text", maxlength: "60", placeholder: "Por ejemplo: Diario de ideas", autocomplete: "off" });
   const count = el("input", { type: "number", value: "60", min: "1", max: "500", inputmode: "numeric" });
   const countLabel = el("label", { class: "field" }, "¿Cuántas hojas?", count);
@@ -860,19 +867,65 @@ function openViewSheet(meta, { firstTime = false } = {}) {
       }) }, "Guardar")),
   ]);
 }
+/* Elegir hoja: un interruptor "Para tipear / A lápiz" y debajo solo las hojas de ese modo,
+   en tres grupos (básicas, organización y estudio). */
+const TYPE_TWIN = { lisa: "tipeable", rayada: "tipeable", punteada: "tipeable-punteada", cuadriculada: "tipeable-cuadriculada" };
+const isTypingPaper = s => s.startsWith("tipeable") || TEMPLATE_KEYS.includes(s);
+function paperTwin(s, mode) {
+  if (s === "ninguna") return s;
+  if (mode === "tipear") return isTypingPaper(s) ? s : s.endsWith("-lapiz") ? s.replace(/-lapiz$/, "") : TYPE_TWIN[s] || "tipeable";
+  if (!isTypingPaper(s)) return s;
+  if (TEMPLATE_KEYS.includes(s)) return s + "-lapiz";
+  return { tipeable: "rayada", "tipeable-punteada": "punteada", "tipeable-cuadriculada": "cuadriculada" }[s] || "rayada";
+}
+const svgThumb = body => `url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 60 80' fill='none' stroke='%23C9BCD3' stroke-width='1'>${body}</svg>`).replace(/%2523/g, "%23")}")`;
+const L = (x1, y1, x2, y2) => `<path d='M${x1} ${y1}H${x2}'/>`.replace(`H${x2}`, y1 === y2 ? `H${x2}` : `L${x2} ${y2}`);
+const rowsSvg = (x, w, y0, y1, g = 5) => { let o = ""; for (let y = y0; y <= y1; y += g) o += `<path d='M${x} ${y}h${w}'/>`; return o; };
+const TPL_THUMBS = {
+  eisenhower: `<rect x='6' y='10' width='23' height='31' fill='%23F7E1E3'/><rect x='31' y='10' width='23' height='31' fill='%23EDF2EA'/><rect x='6' y='43' width='23' height='31' fill='%23FBEFDD'/><rect x='31' y='43' width='23' height='31' fill='%23ECEEF6'/>`,
+  cornell: `<path d='M22 12v48' stroke='%239A72B5'/>${rowsSvg(6, 14, 16, 58)}${rowsSvg(25, 29, 16, 58)}<rect x='6' y='62' width='48' height='12' fill='%23F1E9F5'/>`,
+  mapa: `<path d='M30 42L13 18M30 42L13 42M30 42L13 66M30 42L47 18M30 42L47 42M30 42L47 66' stroke='%23B79CCB'/><ellipse cx='30' cy='42' rx='10' ry='6' fill='%23F1E9F5' stroke='%239A72B5'/>${["8 14","8 38","8 62","42 14","42 38","42 62"].map(p => `<rect x='${p.split(" ")[0]}' y='${p.split(" ")[1]}' width='11' height='8' fill='white'/>`).join("")}`,
+  esquema: `${rowsSvg(6, 48, 14, 74)}<path d='M12 12v62M18 12v62' stroke='%23B8AEBF' stroke-dasharray='1.5 2'/>`,
+  comparativa: `<rect x='6' y='10' width='48' height='7' fill='%23F1E9F5'/>${rowsSvg(6, 48, 17, 74, 7)}<path d='M17 10v63M29 10v63M41 10v63'/>`,
+  cajas: `${[[6,10],[31,10],[6,32],[31,32],[6,54],[31,54]].map(([x,y]) => `<rect x='${x}' y='${y}' width='23' height='20'/><rect x='${x}' y='${y}' width='23' height='5' fill='%23F1E9F5'/>`).join("")}`,
+  linea: `<path d='M18 12v62' stroke='%239A72B5' stroke-width='1.6'/>${[16,28,40,52,64].map(y => `<circle cx='18' cy='${y}' r='2' fill='white' stroke='%239A72B5'/><path d='M23 ${y}h30M6 ${y}h8'/>`).join("")}`,
+  tarjetas: `${[10,24,38,52,66].map(y => `<rect x='6' y='${y}' width='48' height='11'/><path d='M30 ${y}v11' stroke='%239A72B5' stroke-dasharray='1.5 1.5'/>`).join("")}`,
+  feynman: `<rect x='6' y='10' width='48' height='8' fill='%23F1E9F5'/><rect x='6' y='21' width='48' height='22'/><rect x='6' y='46' width='48' height='12'/><rect x='6' y='61' width='48' height='14'/>`,
+  sketchnote: `<rect x='10' y='8' width='40' height='9' fill='%23F1E9F5' stroke='%239A72B5'/><path d='M14 30c6-8 14 4 20-3M16 48c4 4 10 4 14 0' stroke='%23B79CCB'/><circle cx='24' cy='40' r='5' stroke='%23B79CCB'/>${rowsSvg(42, 12, 24, 52, 5)}<rect x='41' y='58' width='13' height='16' fill='%23F1E9F5'/>`,
+};
 function paperChips(get, set, { withNone = false } = {}) {
-  const list = withNone ? ["ninguna", ...PAPERS] : PAPERS;
-  const papers = el("div", { class: "papers" }, ...list.map(s =>
-    el("button", { class: paperClass(s), "data-k": s, hidden: s === "ninguna", "aria-pressed": String(s === get()), onclick: e => {
-      set(s); papers.querySelectorAll(".paper").forEach(p => p.setAttribute("aria-pressed", String(p === e.currentTarget)));
-    } }, el("span", { text: PAPER_LABEL[s] }))));
-  // "Ninguna" solo tiene sentido si hay PDF subidos para armar las hojas
-  papers.showNone = on => {
-    const b = papers.querySelector('[data-k="ninguna"]'); if (!b) return;
-    b.hidden = !on;
-    if (!on && get() === "ninguna") papers.querySelector('[data-k="rayada"]')?.click();
+  let mode = isTypingPaper(get()) && get() !== "ninguna" ? "tipear" : "lapiz";
+  const wrap = el("div", { class: "paper-pick" });
+  const label = s => s === "tipeable" ? "Rayas" : s === "tipeable-punteada" ? "Puntos" : s === "tipeable-cuadriculada" ? "Cuadros" : PAPER_LABEL[s.replace(/-lapiz$/, "")];
+  const btn = s => {
+    const base = s.replace(/-lapiz$/, ""), b = el("button", { class: paperClass(s), "data-k": s, "aria-pressed": String(s === get()), onclick: () => { set(s); paint(); } },
+      el("span", { text: label(s) }));
+    if (TPL_THUMBS[base]) b.style.backgroundImage = svgThumb(TPL_THUMBS[base]);
+    return b;
   };
-  return papers;
+  const sw = el("div", { class: "seg paper-mode", role: "group", "aria-label": "Tipo de hoja" },
+    ...[["tipear", "Para tipear"], ["lapiz", "A lápiz"]].map(([k, t]) => el("button", { "data-k": k, text: t, onclick: () => {
+      if (mode === k) return; mode = k; PAPER_MODE = k; store.setPref("paperMode", k); set(paperTwin(get(), k)); paint();
+    } })));
+  let showNone = false;
+  function paint() {
+    sw.querySelectorAll("button").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.k === mode)));
+    const basic = mode === "tipear" ? ["tipeable", "tipeable-punteada", "tipeable-cuadriculada"] : ["lisa", "rayada", "punteada", "cuadriculada"];
+    const suf = mode === "tipear" ? "" : "-lapiz";
+    const grid = list => el("div", { class: "papers" }, ...list.map(btn));
+    wrap.replaceChildren(sw,
+      el("small", { class: "paper-group", text: "Hojas" }), grid([...(withNone && showNone ? ["ninguna"] : []), ...basic]),
+      el("small", { class: "paper-group", text: "Organización" }), grid(ORG_KEYS.map(k => k + suf)),
+      el("small", { class: "paper-group", text: "Estudio" }), grid(STUDY_KEYS.map(k => k + suf)));
+  }
+  paint();
+  // "Ninguna" solo tiene sentido si hay PDF subidos para armar las hojas
+  wrap.showNone = on => {
+    showNone = !!on;
+    if (!on && get() === "ninguna") set(mode === "tipear" ? "tipeable" : "rayada");
+    paint();
+  };
+  return wrap;
 }
 
 /* "Portada y hojas" de un cuaderno que ya existe: cambiar o quitar la portada y la cantidad de hojas */
@@ -3217,11 +3270,8 @@ function insertIndex(where) {
 function addPagesSheet(where = "after") {
   if (!R.viewer) return;
   const n = R.viewer.currentPageNumber;
-  let style = "rayada";
-  const papers = el("div", { class: "papers" }, ...PAPERS.map(s =>
-    el("button", { class: paperClass(s), "aria-pressed": String(s === style), onclick: e => {
-      style = s; papers.querySelectorAll(".paper").forEach(p => p.setAttribute("aria-pressed", String(p === e.currentTarget)));
-    } }, el("span", { text: PAPER_LABEL[s] }))));
+  let style = PAPER_MODE === "tipear" ? "tipeable" : "rayada";
+  const papers = paperChips(() => style, s => { style = s; });
   const count = el("input", { type: "number", value: "1", min: "1", max: "200", inputmode: "numeric" });
   const places = [["after", `Después de la página ${n}`], ["before", `Antes de la página ${n}`], ["end", "Al final"]];
   const chips = el("div", { class: "chips" }, ...places.map(([k, t]) => el("button", { class: "chip", "data-k": k, "aria-pressed": String(k === where), text: t,
