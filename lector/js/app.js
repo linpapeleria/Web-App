@@ -4905,7 +4905,7 @@ $("#imagePageInput").onchange = async e => {
 
 /* ---------- sangrado: si el PDF trae bordes de más, en doble página el centro no encaja ---------- */
 async function checkBleed() {
-  if (!R.viewer || !R.meta || R.meta.bleedAsked || R.meta.bleedTrimmed || R.wideDoc) return;
+  if (!R.viewer || !R.meta || R.meta.bleedAsked || R.meta.bleedTrimmed) return;
   try {
     const { count } = await pageOp("bleedInfo", await currentBytes());
     R.meta.bleedAsked = true; await store.putDoc(R.meta);
