@@ -2404,7 +2404,11 @@ async function buildSidebar() {
     pumpThumbs();
   }, { root: box, rootMargin: "300px" });
   for (let i = 1; i <= pdf.numPages; i++) {
-    const b = el("button", { class: "thumb", "data-page": i, onclick: () => { if (!box.classList.contains("reordering")) goTo(i); } }, el("div", { class: "ph" }), el("span", { class: "n", text: String(i) }));
+    const b = el("button", { class: "thumb", "data-page": i, onclick: e => {
+      if (box.classList.contains("reordering")) return;
+      if (e.target.closest(".th-menu")) { e.stopPropagation(); pageMenu(+b.querySelector(".n").textContent); return; }
+      goTo(i);
+    } }, el("div", { class: "ph" }), el("span", { class: "n", text: String(i) }), el("span", { class: "th-menu", role: "button", "aria-label": "Opciones de la hoja " + i }, icon("i-dots")));
     box.append(b); thumbObserver.observe(b);
   }
   // ordenar desde acá: mantener apretada una hoja y arrastrarla; Guardar o Deshacer
@@ -2520,8 +2524,9 @@ $("#bookmarkBtn").onclick = () => R.viewer && toggleBookmark(R.viewer.currentPag
 
 /* ---------- herramientas ---------- */
 const TOOL_MODE = { type: ED.NONE, pen: ED.INK, marker: ED.HIGHLIGHT, text: ED.FREETEXT, image: ED.STAMP, sign: ED.STAMP, eraser: ED.INK };
-document.querySelectorAll(".tool").forEach(b => b.onclick = () => {
+document.querySelectorAll(".tool[data-tool]").forEach(b => b.onclick = async () => {
   const t = b.dataset.tool;
+  if (MS.on) await stopMultiSelect();
   if (t === "image") { $("#imageInput").click(); return; }
   if (t === "sign") { signatureDialog(); return; }
   if (t === R.tool && (t === "pen" || t === "marker" || t === "text")) { $("#toolOpts").hidden = !$("#toolOpts").hidden; return; }
@@ -2541,7 +2546,7 @@ function dispatchParam(type, value) { R.bus?.dispatch("switchannotationeditorpar
 
 async function setTool(t) {
   R.tool = t;
-  document.querySelectorAll(".tool").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.tool === t)));
+  document.querySelectorAll(".tool[data-tool]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.tool === t)));
   container.classList.toggle("drawing", t === "pen" || t === "eraser");
   container.classList.toggle("erasing", t === "eraser");
   container.classList.toggle("slots-on", t === "type");
@@ -2831,7 +2836,9 @@ async function startMultiSelect() {
   await setTool("type");
   await setMode(ED.STAMP); // en modo edición PDF.js trae como editables todos los agregados de la hoja
   MS.on = true; MS.items = [];
+  document.querySelectorAll(".tool[data-tool]").forEach(b => b.setAttribute("aria-pressed", "false"));
   $("#selectBtn").setAttribute("aria-pressed", "true");
+  document.body.classList.add("msel-on");
   const cr = container.getBoundingClientRect();
   MS.overlay = el("div", { class: "msel-overlay", style: `left:${cr.left}px;top:${cr.top}px;width:${cr.width}px;height:${cr.height}px` });
   MS.pill = el("div", { class: "zoom-pill msel-pill", role: "group", "aria-label": "Selección" },
@@ -2943,6 +2950,7 @@ function msDelete() {
 async function stopMultiSelect() {
   if (!MS.on) return;
   $("#selectBtn").setAttribute("aria-pressed", "false");
+  document.body.classList.remove("msel-on");
   MS.on = false; MS.items = []; msMark();
   MS.overlay?.remove(); MS.pill?.remove(); MS.overlay = MS.pill = null;
   R.ui?.unselectAll?.();
@@ -3202,64 +3210,115 @@ function viewSheet() {
 $("#viewBtn").onclick = () => viewSheet();
 
 /* ---------- menú "más" ---------- */
+/* ⋯ del cuaderno, corto como en Kilonotes: accesos rápidos arriba y cada tema abre su propia lista */
 $("#moreBtn").onclick = () => {
-  const v = R.view, n = R.viewer?.currentPageNumber || 1;
+  const n = R.viewer?.currentPageNumber || 1, marked = !!R.meta?.bookmarks?.some(b => b.page === n);
+  const quick = (ic, label, fn, on = false) => el("button", { class: "quick" + (on ? " on" : ""), onclick: () => { closeSheet(); fn(); } }, icon(ic), el("span", { text: label }));
   openSheet("Opciones", [
-    group("Vista",
-      matchMedia("(max-width:520px)").matches ? menuItem("i-rotate", "Orientación y tamaño", () => viewSheet()) : null,
-      menuItem("i-v-continua", "Continua (deslizar hacia abajo)", () => setView({ scroll: 0, spread: 0 }), { on: v.scroll === 0 && v.spread === 0 }),
-      menuItem("i-v-pagina", "Página por página", () => setView({ scroll: 3, spread: 0, scale: "page-fit" }), { on: v.scroll === 3 && v.spread === 0, sub: "Desliza a los costados para pasar de hoja" }),
-      menuItem("i-v-revista", "Revista o libro", async () => { await setView({ scroll: 3, spread: 2, scale: "page-fit" }); checkBleed(); }, { on: v.scroll === 3 && v.spread === 2, sub: "A doble página, con portada y contraportada solas: la hoja pasa como en una revista" }),
-      menuItem("i-v-doble", "Doble página", () => setView({ scroll: 0, spread: 1, scale: "page-fit" }), { on: v.scroll === 0 && v.spread === 1 }),
-      menuItem("i-v-girar", "Pantalla", () => orientSheet(), { sub: ORIENTS.find(x => x[0] === (R.meta?.orient || ""))[1] + (R.girarRevista ? " · horizontal en Revista" : "") }),
-      menuItem("i-v-fijar", "Abrir siempre en…", () => openViewSheet(R.meta), { sub: R.meta?.openView ? OPEN_VIEWS.find(x => x[0] === R.meta.openView)[1] : "La última vista que usaste en este cuaderno" }),
-      menuItem("i-v-recorte", "Recortar márgenes", () => toggleCrop(), { on: !!v.crop, sub: "Esconde el blanco de los costados y agranda la hoja, en cualquier vista (el PDF no cambia)" }),
-      el("div", { class: "row", style: "padding:6px 10px;flex-wrap:wrap" },
-        el("button", { class: "btn ghost small", onclick: () => { closeSheet(); zoomBy(1 / 1.2); } }, "− Zoom"),
-        el("button", { class: "btn ghost small", onclick: () => { closeSheet(); zoomBy(1.2); } }, "+ Zoom"),
-        el("button", { class: "btn ghost small", onclick: () => { closeSheet(); setView({ scale: "page-width" }); } }, "Al ancho"),
-        el("button", { class: "btn ghost small", onclick: () => { closeSheet(); setView({ scale: "page-fit" }); } }, "Hoja entera")),
-      menuItem("i-star", v.night ? "Páginas normales" : "Páginas en modo noche", () => setView({ night: !v.night })),
-      menuItem("i-palette", v.warm ? "Papel blanco" : "Papel cálido", () => setView({ warm: !v.warm }), { sub: v.warm ? "Vuelve al blanco de siempre" : "Un tono crema que cansa menos la vista" }),
-      menuItem("i-sound", R.sound ? "Sin sonido al pasar hoja" : "Sonido al pasar hoja", () => toggleSound(), { sub: "En Página por página y Revista o libro" }),
-      menuItem("i-type", "Leer en voz alta", () => readAloud(), { sub: "Lee el texto de esta hoja" }),
-      menuItem("i-search", "Traducir", () => translatePage(), { sub: "Lo que marcaste, o el texto de esta hoja, en el traductor de Google" }),
-      menuItem("i-type", v.showFields ? "Ocultar las casillas para tipear" : "Mostrar las casillas para tipear", () => setView({ showFields: !v.showFields }),
-        { sub: v.showFields ? "La agenda se ve más limpia" : "Marca en lila dónde puedes escribir" }),
-      menuItem("i-type", "Letra al tipear", () => typeFontSheet(), { sub: typeFont(R.meta?.typeFont)?.name || "La del PDF" })),
-    group("Insertar",
-      menuItem("i-palette", "Portada y hojas", () => coverAndPagesSheet(), { sub: "Cambiar la portada y cuántas hojas tiene" }),
-      menuItem("i-book", "Unir con otro cuaderno", () => joinSheet(), { sub: "Sus hojas se suman al final de este" })),
-    group("Hojas",
-      menuItem("i-side", "Ordenar hojas", () => sortSheet(), { sub: "Mantén apretada una hoja y arrástrala a su lugar" }),
-      menuItem("i-file", "Separar en un cuaderno nuevo", () => splitSheet(), { sub: "Copia las hojas que elijas a un cuaderno aparte" }),
-      R.meta?.bleedTrimmed
-        ? menuItem("i-side", "Volver a mostrar el sangrado", () => runPageOp("restoreBleed", [], R.viewer.currentPageNumber, () => { R.meta.bleedTrimmed = false; store.putDoc(R.meta); return "Volvió el sangrado"; }), { sub: "Los bordes de más para la imprenta" })
-        : menuItem("i-side", "Recortar el sangrado", () => bleedSheet(), { sub: "Si en doble página el centro no encaja" })),
-    group(`Página ${n}`,
-      menuItem("i-file", "Duplicar en blanco", () => runPageOp("duplicateBlank", [], n + 1, "Copia en blanco lista"), { sub: "Una copia vacía para seguir escribiendo" }),
-      menuItem("i-file", "Duplicar con contenido", () => runPageOp("duplicateFull", [], n + 1, "Copia lista, con todo lo que tenía"), { sub: "Una copia igual, con lo escrito, dibujos e imágenes" }),
-      menuItem("i-redo", "Girar", () => runPageOp("rotatePage", [90], n, "Página girada")),
-      menuItem("i-up", "Mover a otra posición", async () => {
-        const to = parseInt(await ask("Mover página", { label: `Nueva posición (1 a ${R.viewer.pagesCount})`, type: "number", value: n, ok: "Mover" }));
-        if (to >= 1 && to <= R.viewer.pagesCount && to !== n) runPageOp("movePage", [to - 1], to, "Página movida");
-      }),
-      menuItem("i-image", "Guardar como imagen", () => pageAsImage(n), { sub: "Para compartirla en redes o por WhatsApp" }),
-      menuItem("i-trash", "Borrar esta página", async () => {
-        if (await confirmBox("¿Borrar la página " + n + "?", "Se quita del cuaderno con lo que tenga escrito.", "Borrar", true)) runPageOp("deletePage", [], Math.max(1, n - 1), "Página borrada");
-      }, { danger: true })),
-    group("Guardar y compartir",
-      menuItem("i-down", "Descargar PDF", () => exportPdf("download"), { sub: "Con todo lo que escribiste" }),
-      navigator.canShare ? menuItem("i-up", "Compartir", () => exportPdf("share")) : null,
-      menuItem("i-file", "Imprimir", () => printDialog()),
-      menuItem("i-note", "Cambiar nombre", async () => {
-        const nm = await ask("Cambiar nombre", { label: "Nombre del cuaderno", value: R.meta.name });
-        if (nm && nm.trim()) { R.meta.name = nm.trim(); $("#docTitle").textContent = R.meta.name; await store.putDoc(R.meta); }
-      })),
-    group("Apariencia",
-      menuItem("i-palette", "Color de la interfaz", () => docColorSheet(R.meta), { sub: !R.meta.accent ? "Igual que la app" : R.meta.accent === "auto" ? "Automático" : "Color propio" })),
+    el("div", { class: "quick-row" },
+      quick("i-search", "Buscar", () => $("#searchBtn").click()),
+      quick("i-star", marked ? "Pestaña" : "Pestaña", () => $("#bookmarkBtn").click(), marked),
+      quick("i-rotate", "Vista", () => viewMenu()),
+      quick("i-file", "Esta hoja", () => pageMenu(n))),
+    menuItem("i-export", "Exportar", () => exportSheet(), { sub: "PDF, compartir, imprimir o como imagen" }),
+    menuItem("i-side", "Hojas", () => sheetsMenu(), { sub: "Ordenar, separar, unir, portada y sangrado" }),
+    menuItem("i-palette", "Apariencia", () => looksMenu(), { sub: "Color, modo noche, papel y letra al tipear" }),
+    menuItem("i-type", "Leer en voz alta", () => readAloud(), { sub: "Lee el texto de esta hoja" }),
+    menuItem("i-search", "Traducir", () => translatePage(), { sub: "Lo que marcaste, o el texto de esta hoja" }),
+    menuItem("i-note", "Cambiar nombre", async () => {
+      const nm = await ask("Cambiar nombre", { label: "Nombre del cuaderno", value: R.meta.name });
+      if (nm && nm.trim()) { R.meta.name = nm.trim(); $("#docTitle").textContent = R.meta.name; await store.putDoc(R.meta); }
+    }),
   ]);
 };
+function viewMenu() {
+  const v = R.view;
+  openSheet("Vista", [
+    menuItem("i-rotate", "Orientación y tamaño", () => viewSheet()),
+    menuItem("i-v-continua", "Continua (deslizar hacia abajo)", () => setView({ scroll: 0, spread: 0 }), { on: v.scroll === 0 && v.spread === 0 }),
+    menuItem("i-v-pagina", "Página por página", () => setView({ scroll: 3, spread: 0, scale: "page-fit" }), { on: v.scroll === 3 && v.spread === 0, sub: "Desliza a los costados para pasar de hoja" }),
+    menuItem("i-v-revista", "Revista o libro", async () => { await setView({ scroll: 3, spread: 2, scale: "page-fit" }); checkBleed(); }, { on: v.scroll === 3 && v.spread === 2, sub: "A doble página, la hoja pasa como en una revista" }),
+    menuItem("i-v-doble", "Doble página", () => setView({ scroll: 0, spread: 1, scale: "page-fit" }), { on: v.scroll === 0 && v.spread === 1 }),
+    menuItem("i-v-girar", "Pantalla", () => orientSheet(), { sub: ORIENTS.find(x => x[0] === (R.meta?.orient || ""))[1] + (R.girarRevista ? " · horizontal en Revista" : "") }),
+    menuItem("i-v-fijar", "Abrir siempre en…", () => openViewSheet(R.meta), { sub: R.meta?.openView ? OPEN_VIEWS.find(x => x[0] === R.meta.openView)[1] : "La última vista que usaste en este cuaderno" }),
+    menuItem("i-v-recorte", "Recortar márgenes", () => toggleCrop(), { on: !!v.crop, sub: "Agranda la hoja escondiendo el blanco de los costados" }),
+    el("div", { class: "row", style: "padding:6px 10px;flex-wrap:wrap" },
+      el("button", { class: "btn ghost small", onclick: () => { closeSheet(); zoomBy(1 / 1.2); } }, "− Zoom"),
+      el("button", { class: "btn ghost small", onclick: () => { closeSheet(); zoomBy(1.2); } }, "+ Zoom"),
+      el("button", { class: "btn ghost small", onclick: () => { closeSheet(); setView({ scale: "page-width" }); } }, "Al ancho"),
+      el("button", { class: "btn ghost small", onclick: () => { closeSheet(); setView({ scale: "page-fit" }); } }, "Hoja entera")),
+    menuItem("i-sound", R.sound ? "Sin sonido al pasar hoja" : "Sonido al pasar hoja", () => toggleSound(), { sub: "En Página por página y Revista o libro" }),
+  ]);
+}
+function looksMenu() {
+  const v = R.view;
+  openSheet("Apariencia", [
+    menuItem("i-palette", "Color de la interfaz", () => docColorSheet(R.meta), { sub: !R.meta.accent ? "Igual que la app" : R.meta.accent === "auto" ? "Automático" : "Color propio" }),
+    menuItem("i-star", v.night ? "Páginas normales" : "Páginas en modo noche", () => setView({ night: !v.night })),
+    menuItem("i-palette", v.warm ? "Papel blanco" : "Papel cálido", () => setView({ warm: !v.warm }), { sub: v.warm ? "Vuelve al blanco de siempre" : "Un tono crema que cansa menos la vista" }),
+    menuItem("i-type", v.showFields ? "Ocultar las casillas para tipear" : "Mostrar las casillas para tipear", () => setView({ showFields: !v.showFields }),
+      { sub: v.showFields ? "La agenda se ve más limpia" : "Marca en lila dónde puedes escribir" }),
+    menuItem("i-type", "Letra al tipear", () => typeFontSheet(), { sub: typeFont(R.meta?.typeFont)?.name || "La del PDF" }),
+  ]);
+}
+function sheetsMenu() {
+  openSheet("Hojas", [
+    menuItem("i-palette", "Portada y hojas", () => coverAndPagesSheet(), { sub: "Cambiar la portada y cuántas hojas tiene" }),
+    menuItem("i-side", "Ordenar hojas", () => sortSheet(), { sub: "Mantén apretada una hoja y arrástrala a su lugar" }),
+    menuItem("i-book", "Unir con otro cuaderno", () => joinSheet(), { sub: "Sus hojas se suman al final de este" }),
+    menuItem("i-file", "Separar en un cuaderno nuevo", () => splitSheet(), { sub: "Copia las hojas que elijas a un cuaderno aparte" }),
+    R.meta?.bleedTrimmed
+      ? menuItem("i-side", "Volver a mostrar el sangrado", () => runPageOp("restoreBleed", [], R.viewer.currentPageNumber, () => { R.meta.bleedTrimmed = false; store.putDoc(R.meta); return "Volvió el sangrado"; }), { sub: "Los bordes de más para la imprenta" })
+      : menuItem("i-side", "Recortar el sangrado", () => bleedSheet(), { sub: "Si en doble página el centro no encaja" }),
+  ]);
+}
+/* lo que se puede hacer con una hoja (desde ⋯ o desde la grilla de hojas) */
+function pageMenu(n) {
+  if (!R.viewer) return;
+  openSheet(`Hoja ${n}`, [
+    menuItem("i-addpage", "Añadir hoja después", () => { goTo(n); addPagesSheet("after"); }),
+    menuItem("i-file", "Copiar la hoja", () => runPageOp("duplicateFull", [], n + 1, "Copia lista, con todo lo que tenía"), { sub: "Una copia igual, con lo escrito" }),
+    menuItem("i-file", "Copiar en blanco", () => runPageOp("duplicateBlank", [], n + 1, "Copia en blanco lista"), { sub: "La misma hoja, vacía" }),
+    menuItem("i-eraser", "Limpiar la hoja", async () => {
+      if (!await confirmBox(`¿Limpiar la hoja ${n}?`, "Se borra lo que escribiste, dibujaste o pegaste. La hoja queda.", "Limpiar", true)) return;
+      await runPageOp("duplicateBlank", [], n + 1, "Limpiando…", n - 1);
+      await runPageOp("deletePage", [], n, "Hoja limpia", n - 1);
+    }, { sub: "Queda la hoja, sin lo que le agregaste" }),
+    menuItem("i-redo", "Girar", () => runPageOp("rotatePage", [90], n, "Hoja girada")),
+    menuItem("i-up", "Mover a otra posición", async () => {
+      const to = parseInt(await ask("Mover hoja", { label: `Nueva posición (1 a ${R.viewer.pagesCount})`, type: "number", value: n, ok: "Mover" }));
+      if (to >= 1 && to <= R.viewer.pagesCount && to !== n) runPageOp("movePage", [to - 1], to, "Hoja movida");
+    }),
+    menuItem("i-image", "Guardar como imagen", () => pageAsImage(n), { sub: "Para compartirla en redes o por WhatsApp" }),
+    menuItem("i-trash", "Borrar la hoja", async () => {
+      if (await confirmBox("¿Borrar la hoja " + n + "?", "Se quita del cuaderno con lo que tenga escrito.", "Borrar", true)) runPageOp("deletePage", [], Math.max(1, n - 1), "Hoja borrada");
+    }, { danger: true }),
+  ]);
+}
+/* Exportar: nombre, rango de hojas y cómo */
+function exportSheet() {
+  if (!R.viewer) return;
+  const total = R.viewer.pagesCount, cur = R.viewer.currentPageNumber;
+  let range = "todo";
+  const name = el("input", { type: "text", value: R.meta.name, maxlength: "80" });
+  const from = el("input", { type: "number", value: "1", min: "1", max: String(total), inputmode: "numeric" });
+  const to = el("input", { type: "number", value: String(total), min: "1", max: String(total), inputmode: "numeric" });
+  const fromTo = el("div", { class: "row", hidden: true }, el("label", { class: "field" }, "Desde", from), el("label", { class: "field" }, "Hasta", to));
+  const chips = el("div", { class: "chips" }, ...[["todo", "Todo"], ["esta", `Esta hoja (${cur})`], ["rango", "Elegir hojas"]].map(([k, t]) =>
+    el("button", { class: "chip", "data-k": k, "aria-pressed": String(k === range), text: t, onclick: () => {
+      range = k; fromTo.hidden = k !== "rango"; chips.querySelectorAll(".chip").forEach(c => c.setAttribute("aria-pressed", String(c.dataset.k === k))); } })));
+  const pages = () => range === "todo" ? [1, total] : range === "esta" ? [cur, cur]
+    : [Math.max(1, Math.min(total, parseInt(from.value) || 1)), Math.max(1, Math.min(total, parseInt(to.value) || total))].sort((a, b) => a - b);
+  const go = how => { closeSheet(); exportPdf(how, { name: name.value.trim() || R.meta.name, pages: pages() }); };
+  openSheet("Exportar", [
+    el("label", { class: "field" }, "Nombre del archivo", name),
+    el("div", { class: "field" }, "Hojas", chips), fromTo,
+    menuItem("i-download", "Descargar PDF", () => go("download"), { keep: true }),
+    navigator.canShare ? menuItem("i-export", "Compartir", () => go("share"), { keep: true }) : null,
+    menuItem("i-file", "Imprimir", () => { closeSheet(); printDialog(); }, { keep: true }),
+    menuItem("i-image", "Esta hoja como imagen", () => { closeSheet(); pageAsImage(cur); }, { keep: true }),
+  ]);
+}
 
 /* ---------- agregar hojas ---------- */
 let insertAfter = null; // índice (0 = después de la página 1, -1 = al principio) para PDF e imagen
@@ -3519,12 +3578,14 @@ async function sortSheet() {
   }
 }
 
-async function exportPdf(how) {
+async function exportPdf(how, { name: nm = null, pages = null } = {}) {
   busy(true, "Preparando tu PDF…");
   try {
     R.dirty = true;
-    const bytes = await currentBytes();
-    const name = safeName(R.meta.name);
+    let bytes = await currentBytes();
+    const total = R.viewer?.pagesCount || 0;
+    if (pages && !(pages[0] === 1 && pages[1] === total)) bytes = (await pageOp("extractPages", bytes, pages[0] - 1, pages[1] - 1)).bytes;
+    const name = safeName(nm || R.meta.name);
     const file = new File([bytes], name, { type: "application/pdf" });
     busy(false);
     if (how === "share" && navigator.canShare?.({ files: [file] })) {

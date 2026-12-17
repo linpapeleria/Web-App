@@ -514,3 +514,14 @@ svg:not(.pdfViewer *){width:22px;height:22px;fill:none;stroke:currentColor;strok
 .seg button{border:0;background:none;border-radius:999px;padding:8px 16px;font:inherit;font-weight:600;font-size:.9rem;color:var(--muted);cursor:pointer}
 .seg button[aria-pressed="true"]{background:var(--deep);color:var(--bg)}
 .paper-pick .paper.lapiz::after{display:none}
+
+.rd-top .rd-hide{display:none}
+.quick-row{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-bottom:12px}
+.quick{display:flex;flex-direction:column;align-items:center;gap:6px;border:1px solid var(--line);background:var(--card);border-radius:14px;padding:12px 4px;font:inherit;font-size:.78rem;color:var(--ink);cursor:pointer}
+.quick svg{width:22px;height:22px;fill:none;stroke:var(--deep);stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.quick.on{background:var(--soft);border-color:var(--deep)}
+.thumb-wrap{position:relative}
+.th-menu{position:absolute;top:4px;right:4px;width:26px;height:26px;border-radius:50%;border:0;background:rgb(255 255 255 / .92);box-shadow:0 1px 4px rgb(0 0 0 / .18);display:grid;place-items:center;color:var(--deep);cursor:pointer;z-index:2}
+.th-menu svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2.4}
+.thumb{position:relative}
+body.msel-on .dock-wrap{z-index:27}

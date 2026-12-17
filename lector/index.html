@@ -50,6 +50,8 @@
     <symbol id="i-cloud" viewBox="0 0 24 24"><path d="M7 18h10.5a4 4 0 0 0 .6-7.95A6 6 0 0 0 6.4 9.1 4.5 4.5 0 0 0 7 18z"/></symbol>
     <symbol id="i-rotate" viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.3-5.6"/><path d="M20 4v4h-4"/><rect x="9" y="9" width="6" height="7" rx="1"/></symbol>
     <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12l5 5 9-10"/></symbol>
+    <symbol id="i-export" viewBox="0 0 24 24"><path d="M12 15V4M8 8l4-4 4 4"/><path d="M5 12v6.5A1.5 1.5 0 0 0 6.5 20h11a1.5 1.5 0 0 0 1.5-1.5V12"/></symbol>
+    <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 4v11M8 11l4 4 4-4"/><path d="M5 19h14"/></symbol>
     <symbol id="i-tag" viewBox="0 0 24 24"><path d="M3.5 12.6V4.5a1 1 0 0 1 1-1h8.1l8 8a1.4 1.4 0 0 1 0 2l-7 7a1.4 1.4 0 0 1-2 0z"/><circle cx="8.3" cy="8.3" r="1.5"/></symbol>
     <symbol id="i-select" viewBox="0 0 24 24"><path d="M4 8V5a1 1 0 0 1 1-1h3M12 4h2M18 4h1a1 1 0 0 1 1 1v1M4 12v2M4 18v1a1 1 0 0 0 1 1h1"/><path d="M11 11l9 3.5-4 1.5-1.5 4z"/></symbol>
     <symbol id="i-sticker" viewBox="0 0 24 24"><path d="M20 13V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h7z"/><path d="M13 20v-5a2 2 0 0 1 2-2h5"/><path d="M9 10h.01M15 10h.01M9.5 14.5a3.5 3.5 0 0 0 2 .5"/></symbol>
@@ -111,14 +113,13 @@
     <div class="rd-title"><b id="docTitle">Cuaderno</b><span id="saveState" class="save-state">Guardado</span></div>
     <button class="pager" id="pageBtn" aria-label="Ir a una página"><span id="pageNum">1</span> / <span id="pageCount">1</span></button>
     <button class="icon-btn" id="modeBtn" aria-label="Pasar a modo lectura" title="Modo lectura"><svg><use href="#i-read"/></svg></button>
-    <button class="icon-btn" id="selectBtn" aria-label="Seleccionar o rodear varias cosas" title="Seleccionar" aria-pressed="false"><svg><use href="#i-select"/></svg></button>
     <button class="icon-btn" id="insertBtn" aria-label="Insertar imagen, sticker, texto o forma" title="Insertar"><svg><use href="#i-insert"/></svg></button>
-    <button class="icon-btn" id="bookmarkBtn" aria-label="Poner una pestaña en esta página"><svg><use href="#i-star"/></svg></button>
-    <button class="icon-btn" id="searchBtn" aria-label="Buscar"><svg><use href="#i-search"/></svg></button>
+    <button class="icon-btn rd-hide" id="bookmarkBtn" aria-label="Poner una pestaña en esta página"><svg><use href="#i-star"/></svg></button>
+    <button class="icon-btn rd-hide" id="searchBtn" aria-label="Buscar"><svg><use href="#i-search"/></svg></button>
     <button class="icon-btn" id="undoBtn" aria-label="Deshacer" disabled><svg><use href="#i-undo"/></svg></button>
     <button class="icon-btn" id="redoBtn" aria-label="Rehacer" disabled><svg><use href="#i-redo"/></svg></button>
-    <button class="icon-btn" id="viewBtn" aria-label="Orientación y tamaño de la hoja" title="Orientación y tamaño"><svg><use href="#i-rotate"/></svg></button>
-    <button class="icon-btn" id="addPagesBtn" aria-label="Agregar hojas" title="Agregar hojas"><svg><use href="#i-addpage"/></svg></button>
+    <button class="icon-btn rd-hide" id="viewBtn" aria-label="Orientación y tamaño de la hoja" title="Orientación y tamaño"><svg><use href="#i-rotate"/></svg></button>
+    <button class="icon-btn rd-hide" id="addPagesBtn" aria-label="Agregar hojas" title="Agregar hojas"><svg><use href="#i-addpage"/></svg></button>
     <button class="icon-btn" id="moreBtn" aria-label="Más opciones"><svg><use href="#i-dots"/></svg></button>
   </header>
 
@@ -166,6 +167,7 @@
       <button class="tool" data-tool="image" aria-pressed="false"><svg><use href="#i-image"/></svg><span>Imagen</span></button>
       <button class="tool" data-tool="sign" aria-pressed="false"><svg><use href="#i-sign"/></svg><span>Firma</span></button>
       <button class="tool" data-tool="eraser" aria-pressed="false"><svg><use href="#i-eraser"/></svg><span>Borrar</span></button>
+      <button class="tool" id="selectBtn" aria-label="Seleccionar o rodear varias cosas" aria-pressed="false"><svg><use href="#i-select"/></svg><span>Elegir</span></button>
     </nav>
   </div>
   <button class="del-sel" id="delSelBtn" hidden><svg><use href="#i-trash"/></svg> Borrar lo seleccionado</button>
