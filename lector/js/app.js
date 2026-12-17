@@ -5,6 +5,7 @@ import { createBackup, restoreBackup } from "./backup.js";
 import { editPhoto } from "./photo.js";
 import { makeCurl, snapPage } from "./curl.js";
 import { shapesSheet, textSheet, stickersSheet, tapeSheet, lineFile, FONTS, allStickers } from "./decorar.js";
+import { cutoutSticker } from "./recorte.js";
 import { applyAccent, colorDialog, colorWheel, wheelButton, pickColor, normHex, ACCENT_PRESETS } from "./theme.js";
 import * as store from "./store.js";
 import { loadMyFonts, addMyFont, removeMyFont, typeFonts, typeFont, typeFontBytes } from "./letras.js";
@@ -3227,6 +3228,7 @@ function addMenu() {
   openSheet("Insertar", [
     menuItem("i-addpage", "Agregar hojas", () => addPagesSheet(), { sub: "Lisas, rayadas, plantillas, de otro PDF o una imagen" }),
     menuItem("i-sticker", "Sticker", () => stickersSheet(DECO_CTX), { sub: "Los de Lin y los tuyos, tal cual, sin editar" }),
+    menuItem("i-scissors", "Recortar sticker", async () => cutoutSticker(DECO_CTX, await pickImageFile()), { sub: "De una foto: rodeas lo que quieres o quitas el fondo" }),
     menuItem("i-mic", "Audio", () => recordSheet(), { sub: "Graba una nota de voz en esta hoja" }),
     menuItem("i-card", "Tarjeta de estudio", () => cardEditor(), { sub: "Pregunta de un lado, respuesta del otro" }),
     menuItem("i-palette", "Forma", () => shapesSheet(DECO_CTX), { sub: "Líneas, flechas, rectángulos, círculos, corazones" }),
