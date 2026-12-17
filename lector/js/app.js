@@ -310,7 +310,7 @@ function docMenu(d) {
       // desde la biblioteca se edita sin abrir el cuaderno (si tiene candado, primero se abre para pedir la clave)
       if (d.lock && !unlocked.has(d.id)) { await openDoc(d.id); if (R.viewer) coverAndPagesSheet(); }
       else coverAndPagesSheet(d.id);
-    }, { sub: "Cambiar la portada y cuántas hojas tiene" }),
+    }, { sub: "Cambiar la portada, sumar hojas y cómo se abre" }),
     menuItem("i-v-girar", "Pantalla", () => orientSheet(d), { sub: ORIENTS.find(x => x[0] === (d.orient || ""))[1] }),
     menuItem("i-palette", "Color de la interfaz", () => docColorSheet(d), { sub: !d.accent ? "Igual que la app" : d.accent === "auto" ? "Automático" : "Color propio" }),
     menuItem("i-v-fijar", "Abrir siempre en…", () => openViewSheet(d), { sub: d.openView ? OPEN_VIEWS.find(x => x[0] === d.openView)[1] : "La última vista que usaste en este cuaderno" }),
@@ -1297,20 +1297,47 @@ async function coverAndPagesSheet(libId = null) {
   const picker = await coverPicker({ initial: init, initialOwn: savedOwn, title: () => m.name, reopen, aspect: pAsp });
   const keep = el("input", { type: "checkbox" }); keep.checked = true;
   const replace = el("input", { type: "checkbox" }); replace.checked = !!m.coverMade;
-  const count = el("input", { type: "number", value: String(total), min: "1", max: "1000", inputmode: "numeric" });
-  const papers = paperChips(() => style, s => { style = s; pdf.sync(); }, { withNone: true });
-  const countLabel = el("label", { class: "field" }, `Hojas en total (ahora tiene ${total})`, count);
-  const pdf = pdfSources({ papers, count, countLabel, getStyle: () => style,
-    hintCycle: "Las hojas que se agregan se arman con tus PDF, uno detrás del otro y volviendo a empezar, hasta llegar al total.",
-    hintAppend: "Primero se completan las hojas que elegiste y al final se suman las de tus PDF." });
+  // hojas para sumar al final: como al crear, se tocan varias y van en ese orden, cada una con su cantidad
+  let picks = [];
+  const pickList = el("div", { class: "pick-list" });
+  const pickName = s => s.startsWith("mine:") ? (MY_TPL.find(t => "mine:" + t.id === s)?.name || "Mi plantilla") : PAPER_LABEL[s] || s;
+  const drawPicks = () => {
+    pickList.replaceChildren(...picks.map((p, i) => {
+      const inp = el("input", { type: "number", value: String(p.n), min: "1", max: "500", inputmode: "numeric", "aria-label": "Cuántas hojas" });
+      inp.oninput = () => { p.n = Math.max(1, Math.min(500, parseInt(inp.value) || 1)); };
+      return el("div", { class: "pick-row" }, el("b", { class: "paper-order", text: String(i + 1) }), el("span", { text: pickName(p.s) }), inp, el("small", { text: "hojas" }),
+        el("button", { class: "icon-btn", "aria-label": "Quitar", onclick: () => { picks.splice(i, 1); papers.repaint(); paintMine(); drawPicks(); } }, icon("i-close")));
+    }));
+    pickField.hidden = !picks.length;
+  };
+  const togglePick = s => { const i = picks.findIndex(p => p.s === s); if (i >= 0) picks.splice(i, 1); else picks.push({ s, n: 10 }); drawPicks(); paintMine(); };
+  const papers = paperChips(() => picks[0]?.s || style, () => {}, { multi: {
+    list: () => picks.map(p => p.s),
+    toggle: s => togglePick(s),
+    convert: f => { picks = picks.map(p => ({ ...p, s: p.s.startsWith("mine:") ? p.s : f(p.s) })).filter((p, i, a) => a.findIndex(q => q.s === p.s) === i); drawPicks(); },
+  } });
+  const mine = el("div", { class: "papers" });
+  const paintMine = () => mine.replaceChildren(...MY_TPL.map(t => {
+    const s = "mine:" + t.id, pos = picks.findIndex(p => p.s === s);
+    return el("button", { class: "paper", "aria-pressed": String(pos >= 0), style: `background-image:url(${t.thumb})`, onclick: () => { togglePick(s); papers.repaint(); } },
+      el("span", { text: t.name }), pos >= 0 ? el("b", { class: "paper-order", text: String(pos + 1) }) : null);
+  }));
+  paintMine();
+  const pickField = el("div", { class: "field", hidden: true }, "¿Cuántas de cada una?", pickList);
+  const count = el("input", { type: "number", value: "0", hidden: true }), countLabel = el("span", { hidden: true });
+  let openView = m.openView || "";
+  const pdf = pdfSources({ papers, count, countLabel, getStyle: () => picks[0]?.s || style,
+    hintCycle: "", hintAppend: "Primero se suman las hojas que elegiste y al final las de tus PDF." });
   body = [
     el("label", { class: "check-row" }, keep, el("span", { text: "Dejar la portada como está" })),
     picker.node,
     el("label", { class: "check-row" }, replace, el("span", { text: m.coverMade ? "Reemplazar la portada actual" : "Reemplazar la primera hoja (si ya es una portada)" })),
     el("p", { class: "muted small-hint", text: "Si no reemplazas, la portada nueva se agrega como primera hoja." }),
-    countLabel,
-    el("div", { class: "field" }, "Si agregas hojas, de qué tipo", papers),
+    el("div", { class: "field" }, `Sumar hojas al final (ahora tiene ${total}). Toca varias y se suman en ese orden`, papers),
+    MY_TPL.length ? el("div", { class: "field" }, "Mis plantillas", mine) : null,
+    pickField,
     pdf.node,
+    el("div", { class: "field" }, "Se abre siempre en", openViewChips(() => openView, k => { openView = k; })),
     pdf.fillHint,
     el("div", { class: "row end" }, el("button", { class: "btn small", onclick: oneTap(() => applyCoverAndPages()) }, "Guardar")),
   ];
@@ -1320,24 +1347,24 @@ async function coverAndPagesSheet(libId = null) {
   reopen();
 
   async function applyCoverAndPages() {
-    const typed = parseInt(count.value);
-    if (!(typed >= 1)) { toast("Escribe cuántas hojas quieres en total", 3500); reopen(); return; }
-    // si no tocaste la cantidad, cambiar la portada no agrega ni quita ninguna hoja
-    const touched = typed !== total;
-    let want = Math.min(1000, typed);
     const { cover, own } = picker.state();
     const changeCover = !keep.checked;
-    const removing = !changeCover ? 0 : cover.kind === "none" && replace.checked ? 1 : 0;
-    const onlyPdfs = pdf.pdfs.length > 0 && pdf.onlyPdf.checked, cycle = pdf.pdfs.length > 0 && !onlyPdfs && style === "ninguna";
-    const cut = onlyPdfs || !touched ? 0 : total - removing - want + (changeCover && cover.kind !== "none" && !replace.checked ? 1 : 0);
-    if (cut > 0 && !(await confirmBox("¿Quitar hojas del final?", cut === 1 ? "Se borra la última hoja, con lo que tenga escrito." : `Se borran las últimas ${cut} hojas, con lo que tengan escrito.`, "Quitar", true))) { reopen(); return; }
-    const okCut = Math.max(0, cut);
+    const onlyPdfs = pdf.pdfs.length > 0 && pdf.onlyPdf.checked;
+    if (!changeCover && !picks.length && !pdf.pdfs.length) {
+      // solo cambió la vista con la que se abre
+      if ((m.openView || "") !== openView) {
+        m.openView = openView || undefined; await store.putDoc(m); closeSheet(); libTask?.destroy();
+        const v = openViewOf(openView); if (v && !libId && R.meta?.id === m.id) await setView(v);
+        toast(openView ? `Se abre siempre en "${OPEN_VIEWS.find(x => x[0] === openView)[1]}"` : "Se abre con la última vista que usaste");
+      } else { toast("No hay nada para cambiar"); reopen(); }
+      return;
+    }
     closeSheet();
     busy(true, "Acomodando tu cuaderno…");
     try {
       if (!libId) R.dirty = true;
       let bytes = libId ? new Uint8Array(await (await store.getFile(m.id)).arrayBuffer()) : await currentBytes();
-      let allowed = okCut; // hojas que se pueden ir: las que confirmaste y la portada que se reemplaza
+      let allowed = 0; // hojas que se pueden ir: la portada que se reemplaza
       if (changeCover) {
         if (replace.checked) allowed += 1;
         if (cover.kind === "none") { if (replace.checked && total > 1) bytes = (await pageOp("deletePage", bytes, 0)).bytes; }
@@ -1349,45 +1376,30 @@ async function coverAndPagesSheet(libId = null) {
         }
       }
       const pc = await pageOp("pageCount", bytes); // los bytes viajan al proceso de páginas y vuelven
-      bytes = pc.bytes; const now = pc.count;
-      if (!touched) want = now;
-      if (onlyPdfs) {
-        // la cantidad no cuenta: se suman las hojas de los PDF al final, una vez cada uno
-        let have = now;
-        for (const f of pdf.pdfs) {
-          $("#busyText").textContent = `Sumando las hojas de "${f.name}"…`;
-          const res = await pageOp("insertPdf", bytes, new Uint8Array(await f.arrayBuffer()), have - 1);
-          bytes = res.bytes; have += res.count || 0;
+      bytes = pc.bytes; let have = pc.count;
+      if (!onlyPdfs) for (const p of picks) {
+        if (p.s.startsWith("mine:")) { // una de mis plantillas, tantas veces como se pidió
+          const tpl = new Uint8Array(await (await store.getFile("tpl:" + p.s.slice(5))).arrayBuffer());
+          for (let j = 0; j < p.n; j++) { const res = await pageOp("insertPdf", bytes, tpl.slice(), have - 1); bytes = res.bytes; have += res.count || 0; }
+          continue;
         }
-      } else {
-        if (cycle && want > now) {
-          $("#busyText").textContent = `Armando ${want - now} hojas con tus PDF…`;
-          bytes = (await pageOp("fillWithPdfs", bytes, await pdf.bytesList(), want - now, now)).bytes;
-        } else if (!cycle) for (let have = now; have < want; have += Math.min(200, want - have))
-          bytes = (await pageOp("insertBlank", bytes, have - 1, style, Math.min(200, want - have))).bytes;
-        if (want < now && now - want !== okCut) {
-          busy(false);
-          const gone = now - want;
-          if (!(await confirmBox("¿Quitar hojas del final?", `El cuaderno tiene ${now} hojas. ${gone === 1 ? "Se borra la última, con lo que tenga escrito." : `Se borran las últimas ${gone}, con lo que tengan escrito.`}`, "Quitar", true))) { if (!libId) await loadPdf(new Uint8Array(await (await store.getFile(m.id)).arrayBuffer()), 1); return; }
-          busy(true, "Acomodando tu cuaderno…");
-          allowed += gone;
-          bytes = (await pageOp("removeFrom", bytes, want)).bytes;
-        } else if (want < now) bytes = (await pageOp("removeFrom", bytes, want)).bytes;
-        if (!cycle) {
-          let have = want;
-          for (const f of pdf.pdfs) {
-            $("#busyText").textContent = `Sumando las hojas de "${f.name}"…`;
-            const res = await pageOp("insertPdf", bytes, new Uint8Array(await f.arrayBuffer()), have - 1);
-            bytes = res.bytes; have += res.count || 0;
-          }
+        $("#busyText").textContent = `Sumando ${p.n} hoja${p.n === 1 ? "" : "s"} ${PAPER_NAME[p.s] || ""}…`;
+        for (let left = p.n; left > 0; left -= Math.min(200, left)) {
+          const res = await pageOp("insertBlank", bytes, have - 1, p.s, Math.min(200, left)); bytes = res.bytes; have += res.count || Math.min(200, left);
         }
+      }
+      for (const f of pdf.pdfs) {
+        $("#busyText").textContent = `Sumando las hojas de "${f.name}"…`;
+        const res = await pageOp("insertPdf", bytes, new Uint8Array(await f.arrayBuffer()), have - 1);
+        bytes = res.bytes; have += res.count || 0;
       }
       // red de seguridad: si quedaron menos hojas de las que tienen que quedar, no se guarda nada
       const check = await pageOp("pageCount", bytes); bytes = check.bytes;
       if (check.count < total - allowed) throw new Error(`iban a quedar ${check.count} de ${total} hojas, así que no guardé nada`);
       await store.putFile(m.id, bytes);
       if (changeCover) { Object.assign(m, { coverMade: cover.kind !== "none", coverDesign: cover.kind === "none" ? null : coverMeta(cover) }); await saveCoverImage(m.id, cover, own); }
-      if (style !== "ninguna") m.paper = style;
+      if (picks[0] && !picks[0].s.startsWith("mine:")) m.paper = picks[0].s;
+      m.openView = openView || undefined;
       m.updated = Date.now();
       if (libId) {
         // se queda en la biblioteca: solo se actualiza la tarjeta
@@ -4644,6 +4656,7 @@ $("#moreBtn").onclick = () => {
       quick("i-star", marked ? "Pestaña" : "Pestaña", () => $("#bookmarkBtn").click(), marked),
       quick("i-rotate", "Vista", () => viewMenu()),
       quick("i-file", "Esta hoja", () => pageMenu(n))),
+    menuItem("i-rotate", "Vista", () => viewMenu(), { sub: "Revista o libro, hojas en 3D, sonido y cómo se abre" }),
     menuItem("i-export", "Exportar", () => exportSheet(), { sub: "PDF, compartir, imprimir o como imagen" }),
     menuItem("i-side", "Hojas", () => sheetsMenu(), { sub: "Ordenar, separar, unir, portada y sangrado" }),
     menuItem("i-palette", "Apariencia", () => looksMenu(), { sub: "Color, modo noche, papel y casillas para tipear" }),
@@ -4664,6 +4677,11 @@ function viewMenu() {
     menuItem("i-v-pagina", "Página por página", () => setView({ scroll: 3, spread: 0, scale: "page-fit" }), { on: v.scroll === 3 && v.spread === 0, sub: "Desliza a los costados para pasar de hoja" }),
     menuItem("i-v-revista", "Revista o libro", async () => { await setView({ scroll: 3, spread: 2, scale: "page-fit" }); checkBleed(); }, { on: v.scroll === 3 && v.spread === 2, sub: "A doble página, la hoja pasa como en una revista" }),
     menuItem("i-v-doble", "Doble página", () => setView({ scroll: 0, spread: 1, scale: "page-fit" }), { on: v.scroll === 0 && v.spread === 1 }),
+    menuItem("i-sound", R.sound ? "Sin sonido al pasar hoja" : "Sonido al pasar hoja", () => toggleSound(), { sub: "En Página por página y Revista o libro" }),
+    menuItem("i-v-pagina", R.flat ? "Hojas que se doblan (3D)" : "Hojas planas, sin 3D", async () => {
+      R.flat = !R.flat; await store.setPref("flatPages", R.flat);
+      toast(R.flat ? "Las hojas pasan sin doblarse. Va más liviano." : "Las hojas se doblan al pasar");
+    }, { sub: R.flat ? "Vuelve a doblar la hoja al pasarla" : "Pasa de hoja sin la animación: más liviano para el celu" }),
     menuItem("i-v-girar", "Pantalla", () => orientSheet(), { sub: ORIENTS.find(x => x[0] === (R.meta?.orient || ""))[1] + (R.girarRevista ? " · horizontal en Revista" : "") }),
     menuItem("i-v-fijar", "Abrir siempre en…", () => openViewSheet(R.meta), { sub: R.meta?.openView ? OPEN_VIEWS.find(x => x[0] === R.meta.openView)[1] : "La última vista que usaste en este cuaderno" }),
     menuItem("i-v-recorte", "Recortar márgenes", () => toggleCrop(), { on: !!v.crop, sub: "Agranda la hoja escondiendo el blanco de los costados" }),
@@ -4672,11 +4690,6 @@ function viewMenu() {
       el("button", { class: "btn ghost small", onclick: () => { closeSheet(); zoomBy(1.2); } }, "+ Zoom"),
       el("button", { class: "btn ghost small", onclick: () => { closeSheet(); setView({ scale: "page-width" }); } }, "Al ancho"),
       el("button", { class: "btn ghost small", onclick: () => { closeSheet(); setView({ scale: "page-fit" }); } }, "Hoja entera")),
-    menuItem("i-sound", R.sound ? "Sin sonido al pasar hoja" : "Sonido al pasar hoja", () => toggleSound(), { sub: "En Página por página y Revista o libro" }),
-    menuItem("i-v-pagina", R.flat ? "Hojas que se doblan (3D)" : "Hojas planas, sin 3D", async () => {
-      R.flat = !R.flat; await store.setPref("flatPages", R.flat);
-      toast(R.flat ? "Las hojas pasan sin doblarse. Va más liviano." : "Las hojas se doblan al pasar");
-    }, { sub: R.flat ? "Vuelve a doblar la hoja al pasarla" : "Pasa de hoja sin la animación: más liviano para el celu" }),
   ]);
 }
 function looksMenu() {
@@ -4691,7 +4704,8 @@ function looksMenu() {
 }
 function sheetsMenu() {
   openSheet("Hojas", [
-    menuItem("i-palette", "Portada y hojas", () => coverAndPagesSheet(), { sub: "Cambiar la portada y cuántas hojas tiene" }),
+    menuItem("i-palette", "Portada y hojas", () => coverAndPagesSheet(), { sub: "Cambiar la portada, sumar hojas y cómo se abre" }),
+    menuItem("i-v-fijar", "Abrir siempre en…", () => openViewSheet(R.meta), { sub: R.meta?.openView ? OPEN_VIEWS.find(x => x[0] === R.meta.openView)[1] : "La última vista que usaste en este cuaderno" }),
     menuItem("i-book", "Contratapa", () => backCoverSheet(), { sub: R.meta?.backMade ? "Cambiarla o quitarla" : "Una tapa de atrás, como la portada pero sin el nombre" }),
     menuItem("i-side", "Ordenar hojas", () => sortSheet(), { sub: "Mantén apretada una hoja y arrástrala a su lugar" }),
     menuItem("i-book", "Unir con otro cuaderno", () => joinSheet(), { sub: "Sus hojas se suman al final de este" }),
