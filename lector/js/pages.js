@@ -419,7 +419,7 @@ const TEMPLATES = {
     field(doc, page, kx + 5, m + 5, kwW - 10, ih - 32, { multi: true, size: 11, name: "idea" });
   },
   /* Búsqueda (idea de Lin): arriba una barra de búsqueda con el tema y abajo ventanitas,
-     cada una con su barra de título (–, □, ×), un nombre y renglones, escalonadas en dos columnas */
+     cada una con su barra de título (–, □, ×), un nombre y renglones, en dos columnas */
   async busqueda(page, doc, w, h, m) {
     const F = await labelFont(doc);
     const bx = m + 24, bw = w - 2 * m - 48, bh = 34, by = h - m - 34 - bh, r = bh / 2;
@@ -428,8 +428,8 @@ const TEMPLATES = {
     page.drawCircle({ x: bx + 20, y: by + bh / 2 + 2, size: 6, borderColor: PLUM_C, borderWidth: 1.4 });
     page.drawLine({ start: { x: bx + 24.5, y: by + bh / 2 - 2.5 }, end: { x: bx + 30, y: by + bh / 2 - 8 }, thickness: 1.6, color: PLUM_C });
     field(doc, page, bx + 36, by + 5, bw - 52, bh - 10, { size: 15, name: "busqueda" });
-    const gap = 18, cw = (w - 2 * m - gap) / 2, top = by - 22, drop = 60;
-    const wh = (top - m - drop - gap) / 2;
+    const gap = 18, cw = (w - 2 * m - gap) / 2, top = by - 22;
+    const wh = (top - m - 2 * gap) / 3;
     const win = (x, yTop, ww, hh) => {
       const tb = 16, y = yTop - hh;
       page.drawRectangle({ x, y, width: ww, height: hh, color: rgb(1, 1, 1), borderColor: PLUM_C, borderWidth: 1.1 });
@@ -448,8 +448,8 @@ const TEMPLATES = {
       lineField(doc, page, x + 8, ty + 4, ww - 16, 13, "ventana");
       ruledBox(doc, page, x + 8, ww - 16, ty - 18, y + 6, "nota", 18);
     };
-    win(m, top, cw, wh); win(m, top - wh - gap, cw, wh);
-    win(m + cw + gap, top - drop, cw, wh); win(m + cw + gap, top - drop - wh - gap, cw, wh);
+    // seis ventanitas iguales, en dos columnas y tres filas
+    for (let r = 0; r < 3; r++) for (let c = 0; c < 2; c++) win(m + c * (cw + gap), top - r * (wh + gap), cw, wh);
   },
   async pendientes(page, doc, w, h, m) {
     const F = await labelFont(doc);
