@@ -451,6 +451,92 @@ const TEMPLATES = {
     // seis ventanitas iguales, en dos columnas y tres filas
     for (let r = 0; r < 3; r++) for (let c = 0; c < 2; c++) win(m + c * (cw + gap), top - r * (wh + gap), cw, wh);
   },
+  /* Papel de inglés (caligrafía): grupos de cuatro renglones, el del medio punteado */
+  async ingles(page, doc, w, h, m) {
+    const x = 10, gap = 14, top = h - m - 20;
+    for (let y = top; y - 3 * x > m; y -= 3 * x + gap) {
+      page.drawLine({ start: { x: m, y }, end: { x: w - m, y }, thickness: 0.5, color: LINE });
+      page.drawLine({ start: { x: m, y: y - x }, end: { x: w - m, y: y - x }, thickness: 0.5, color: DOT, dashArray: [3, 3] });
+      page.drawLine({ start: { x: m, y: y - 2 * x }, end: { x: w - m, y: y - 2 * x }, thickness: 0.9, color: rgb(0.78, 0.66, 0.84) });
+      page.drawLine({ start: { x: m, y: y - 3 * x }, end: { x: w - m, y: y - 3 * x }, thickness: 0.5, color: LINE });
+      if (!HAND) field(doc, page, m, y - 2 * x - 6, w - 2 * m, 2 * x + 8, { size: 24, name: "letra" });
+    }
+  },
+  /* Plan del día: horario a la izquierda; prioridades, pendientes y notas a la derecha */
+  async dia(page, doc, w, h, m) {
+    const F = await titled(page, doc, w, h, m, "Plan del día");
+    const top = h - 96, hw = (w - 2 * m) * 0.52, rx = m + hw + 16, rw = w - m - rx;
+    const hours = []; for (let k = 6; k <= 22; k++) hours.push(k);
+    const rh = (top - m) / hours.length;
+    hours.forEach((k, i) => {
+      const y = top - (i + 1) * rh;
+      page.drawText(`${k}:00`, { x: m, y: y + rh / 2 - 3, size: 9, font: F.bold, color: PLUM_C });
+      page.drawLine({ start: { x: m + 34, y }, end: { x: m + hw, y }, thickness: 0.5, color: LINE });
+      lineField(doc, page, m + 36, y, hw - 38, 11, "hora");
+    });
+    page.drawLine({ start: { x: m + 30, y: m }, end: { x: m + 30, y: top }, thickness: 0.5, color: LINE });
+    const sec = (title, y0, n, withCheck) => {
+      page.drawRectangle({ x: rx, y: y0 - 22, width: rw, height: 22, color: SOFT });
+      label(page, F, title, rx + 8, y0 - 15);
+      let y = y0 - 22;
+      for (let i = 0; i < n; i++) {
+        y -= 24;
+        if (withCheck) check(doc, page, rx + 2, y + 5, 12);
+        const lx = rx + (withCheck ? 20 : 2);
+        page.drawLine({ start: { x: lx, y: y + 2 }, end: { x: rx + rw, y: y + 2 }, thickness: 0.5, color: LINE });
+        lineField(doc, page, lx + 2, y + 2, rx + rw - lx - 2, 11, title.toLowerCase());
+      }
+      return y - 16;
+    };
+    let y = sec("Prioridades", top, 3, true);
+    y = sec("Pendientes", y, 6, true);
+    page.drawRectangle({ x: rx, y: y - 22, width: rw, height: 22, color: SOFT });
+    label(page, F, "Notas", rx + 8, y - 15);
+    ruledBox(doc, page, rx, rw, y - 40, m, "notas");
+  },
+  /* Libro de palabras: palabra, significado y ejemplo */
+  async palabras(page, doc, w, h, m) {
+    const F = await titled(page, doc, w, h, m, "Libro de palabras", "Tema", 160);
+    const top = h - 96, cols = [0.26, 0.37, 0.37], head = 24, rh = 28, W = w - 2 * m;
+    page.drawRectangle({ x: m, y: top - head, width: W, height: head, color: SOFT });
+    let cx = m;
+    ["Palabra", "Significado", "Ejemplo"].forEach((t, i) => { label(page, F, t, cx + 8, top - 16); cx += cols[i] * W; });
+    let y = top - head;
+    while (y - rh >= m) {
+      y -= rh;
+      page.drawLine({ start: { x: m, y }, end: { x: w - m, y }, thickness: 0.5, color: LINE });
+      let x = m;
+      cols.forEach((c, i) => { lineField(doc, page, x + 4, y + 3, c * W - 8, i ? 10 : 11, ["palabra", "significado", "ejemplo"][i]); x += c * W; });
+    }
+    let x = m;
+    for (const c of cols.slice(0, -1)) { x += c * W; page.drawLine({ start: { x, y }, end: { x, y: top }, thickness: 0.5, color: LINE }); }
+  },
+  /* Pentagrama: pentagramas de cinco líneas, con lugar para el título */
+  async pentagrama(page, doc, w, h, m) {
+    const F = await titled(page, doc, w, h, m, "Pentagrama", "Título", 220);
+    const sp = 7, gap = 30, top = h - 110;
+    for (let y = top; y - 4 * sp > m; y -= 4 * sp + gap)
+      for (let k = 0; k < 5; k++) page.drawLine({ start: { x: m, y: y - k * sp }, end: { x: w - m, y: y - k * sp }, thickness: 0.6, color: rgb(0.62, 0.55, 0.68) });
+  },
+  /* Año: los 12 meses, cada uno con su grilla para escribir los números de los días */
+  async anual(page, doc, w, h, m) {
+    const F = await titled(page, doc, w, h, m, "Mi año", "Año", 120);
+    const months = ["Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio", "Julio", "Agosto", "Septiembre", "Octubre", "Noviembre", "Diciembre"];
+    const days = ["L", "M", "M", "J", "V", "S", "D"];
+    const top = h - 96, gx = 14, gy = 12, mw = (w - 2 * m - 2 * gx) / 3, mh = (top - m - 3 * gy) / 4;
+    months.forEach((name, i) => {
+      const x = m + (i % 3) * (mw + gx), yTop = top - Math.floor(i / 3) * (mh + gy);
+      page.drawRectangle({ x, y: yTop - 18, width: mw, height: 18, color: SOFT });
+      label(page, F, name, x + mw / 2 - F.bold.widthOfTextAtSize(name, 10) / 2, yTop - 13);
+      const cw = mw / 7, dh = 12, ch = (mh - 18 - dh) / 6;
+      days.forEach((d, k) => page.drawText(d, { x: x + k * cw + cw / 2 - F.bold.widthOfTextAtSize(d, 7) / 2, y: yTop - 18 - 9, size: 7, font: F.bold, color: PLUM_C }));
+      for (let r = 0; r < 6; r++) for (let c = 0; c < 7; c++) {
+        const cx = x + c * cw, cy = yTop - 18 - dh - (r + 1) * ch;
+        page.drawRectangle({ x: cx, y: cy, width: cw, height: ch, borderWidth: 0.4, borderColor: LINE });
+        field(doc, page, cx + 1, cy + 1, cw - 2, ch - 2, { size: 8, name: "dia" });
+      }
+    });
+  },
   async pendientes(page, doc, w, h, m) {
     const F = await labelFont(doc);
     await heading(page, doc, "Pendientes", m, h - 70);
