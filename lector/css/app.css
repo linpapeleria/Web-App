@@ -653,3 +653,7 @@ body.msel-on .dock-wrap{z-index:27}
 .erase-trail{position:absolute;inset:0;pointer-events:none;z-index:50}
 .chip.erase-size{display:inline-flex;align-items:center;justify-content:center;min-width:36px}
 .chip.erase-size i{display:block;border-radius:50%;background:currentColor;opacity:.7}
+.tpl-row{display:flex;align-items:center;gap:10px;padding:6px 0;border-bottom:1px solid var(--line)}
+.tpl-row img{width:44px;height:60px;object-fit:cover;border-radius:6px;border:1px solid var(--line);background:#fff}
+.tpl-row span{flex:1}
+.row.between{display:flex;justify-content:space-between;align-items:center}

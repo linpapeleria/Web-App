@@ -978,3 +978,11 @@ export async function addWatermark(bytes, { text = "", img = null, imgType = "pn
   }
   return save(doc);
 }
+
+/** Un "bloque": el dibujo de una plantilla solo, en una hoja aparte, para ponerlo como imagen. */
+export async function blockPdf(style) {
+  const doc = await PDFDocument.create();
+  const page = doc.addPage([595.28, 841.89]);
+  await drawPaper(page, style.endsWith("-lapiz") ? style : style + "-lapiz", doc);
+  return save(doc);
+}

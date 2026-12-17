@@ -3563,7 +3563,96 @@ function addMenu() {
     menuItem("i-mic", "Audio", () => recordSheet(), { sub: "Graba una nota de voz en esta hoja" }),
     menuItem("i-card", "Tarjeta de estudio", () => cardEditor(), { sub: "Pregunta de un lado, respuesta del otro" }),
     menuItem("i-palette", "Forma", () => shapesSheet(DECO_CTX), { sub: "Líneas, flechas, rectángulos, círculos, corazones" }),
+    menuItem("i-book", "Bloques", () => blocksSheet(), { sub: "Un mapa mental, una lista con casillas y más, sacados de las plantillas" }),
     menuItem("i-sticker", "Cinta", () => tapeSheet(DECO_CTX), { sub: "Washi tape con rayas, lunares, cuadrillé o tu diseño" }),
+  ]);
+}
+/* ---------- mis plantillas: una hoja tuya guardada para volver a agregarla ----------
+   Se guarda tal cual (con lo dibujado y escrito) y aparece en Agregar hojas. */
+let MY_TPL = []; store.getPref("myTemplates", []).then(v => { MY_TPL = Array.isArray(v) ? v : []; });
+async function saveAsTemplate(n) {
+  const name = await ask("Guardar como plantilla", { label: "Nombre de la plantilla", value: "Mi plantilla " + (MY_TPL.length + 1), ok: "Guardar" });
+  if (!name) return;
+  busy(true, "Guardando la plantilla…");
+  try {
+    const { bytes } = await pageOp("extractPages", await currentBytes(), n - 1, n - 1);
+    const id = store.newId();
+    await store.putFile("tpl:" + id, bytes);
+    const t = pdfjsLib.getDocument({ ...DOC_OPTS, data: bytes.slice() });
+    const thumb = await renderThumb(await (await t.promise).getPage(1), 220); t.destroy();
+    MY_TPL = [...MY_TPL, { id, name: name.trim().slice(0, 40) || "Mi plantilla", thumb }];
+    await store.setPref("myTemplates", MY_TPL);
+    toast("Guardada. La encuentras en Agregar hojas.");
+  } catch (e) { console.error(e); toast("No se pudo: " + e.message, 4000); }
+  finally { busy(false); }
+}
+function myTemplatesSheet(back) {
+  const body = () => MY_TPL.length ? MY_TPL.map(t => el("div", { class: "tpl-row" },
+    el("img", { src: t.thumb, alt: "" }), el("span", { text: t.name }),
+    el("button", { class: "icon-btn", "aria-label": "Cambiar nombre", onclick: async () => {
+      const v = await ask("Cambiar nombre", { label: "Nombre de la plantilla", value: t.name }); if (!v) { myTemplatesSheet(back); return; }
+      t.name = v.trim().slice(0, 40) || t.name; await store.setPref("myTemplates", MY_TPL); myTemplatesSheet(back); } }, icon("i-note")),
+    el("button", { class: "icon-btn", "aria-label": "Borrar", onclick: async () => {
+      if (!await confirmBox(`¿Borrar "${t.name}"?`, "Las hojas que ya agregaste con ella quedan.", "Borrar", true)) { myTemplatesSheet(back); return; }
+      MY_TPL = MY_TPL.filter(x => x.id !== t.id); await store.setPref("myTemplates", MY_TPL); await store.deleteFile("tpl:" + t.id).catch(() => {});
+      myTemplatesSheet(back); } }, icon("i-trash"))))
+    : [el("p", { class: "muted", text: "Todavía no guardaste plantillas. En una hoja, toca ⋯ y Guardar como plantilla." })];
+  openSheet("Mis plantillas", [...body(), back ? el("div", { class: "row end" }, el("button", { class: "btn ghost small", text: "Volver", onclick: back })) : null]);
+}
+
+/* ---------- bloques: el dibujo de una plantilla para sumar a cualquier hoja ----------
+   Va como imagen: se mueve, se agranda y se elige el color. */
+async function blockImage(style, color) {
+  const { bytes } = await pageOp("blockPdf", style);
+  const task = pdfjsLib.getDocument({ ...DOC_OPTS, data: bytes });
+  try {
+    const page = await (await task.promise).getPage(1), vp = page.getViewport({ scale: 2.4 });
+    const cv = document.createElement("canvas"); cv.width = Math.ceil(vp.width); cv.height = Math.ceil(vp.height);
+    const g = cv.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0, 0, cv.width, cv.height);
+    await page.render({ canvasContext: g, viewport: vp }).promise;
+    // sin el encabezado de la plantilla (título y fecha): queda solo el dibujo
+    g.fillStyle = "#fff"; g.fillRect(0, 0, cv.width, Math.round(86 * vp.scale));
+    const img = g.getImageData(0, 0, cv.width, cv.height), d = img.data;
+    const tint = color && /^#[0-9a-f]{6}$/i.test(color) ? [1, 3, 5].map(i => parseInt(color.slice(i, i + 2), 16)) : null;
+    let x0 = cv.width, y0 = cv.height, x1 = 0, y1 = 0;
+    for (let i = 0; i < d.length; i += 4) {
+      // el blanco se vuelve transparente; el resto conserva su color (o toma el elegido)
+      const r = d[i], gg = d[i + 1], b = d[i + 2], a = 1 - Math.min(r, gg, b) / 255;
+      if (a < 0.03) { d[i + 3] = 0; continue; }
+      if (tint) { d[i] = tint[0]; d[i + 1] = tint[1]; d[i + 2] = tint[2]; d[i + 3] = Math.min(255, Math.round(a * 255 * 2.2)); }
+      else { d[i] = Math.round((r - 255 * (1 - a)) / a); d[i + 1] = Math.round((gg - 255 * (1 - a)) / a); d[i + 2] = Math.round((b - 255 * (1 - a)) / a); d[i + 3] = Math.round(a * 255); }
+      const p = i / 4, x = p % cv.width, y = (p / cv.width) | 0;
+      if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+    }
+    if (x1 <= x0) return null;
+    g.putImageData(img, 0, 0);
+    const pad = 8; x0 = Math.max(0, x0 - pad); y0 = Math.max(0, y0 - pad); x1 = Math.min(cv.width - 1, x1 + pad); y1 = Math.min(cv.height - 1, y1 + pad);
+    const out = document.createElement("canvas"); out.width = x1 - x0 + 1; out.height = y1 - y0 + 1;
+    out.getContext("2d").drawImage(cv, -x0, -y0);
+    return new File([await new Promise(r => out.toBlob(r, "image/png"))], "bloque.png", { type: "image/png" });
+  } finally { task.destroy(); }
+}
+function blocksSheet() {
+  let pick = null, color = "";
+  const grid = el("div", { class: "papers" }, ...TEMPLATE_KEYS.map(k => {
+    const b = el("button", { class: paperClass(k + "-lapiz"), "data-k": k, "aria-pressed": "false", onclick: () => { pick = k; grid.querySelectorAll("button").forEach(x => x.setAttribute("aria-pressed", String(x.dataset.k === k))); } },
+      el("span", { text: PAPER_LABEL[k] }));
+    if (TPL_THUMBS[k]) b.style.backgroundImage = svgThumb(TPL_THUMBS[k]);
+    return b;
+  }));
+  const cols = el("div", { class: "tag-colors" }, ...[["", "Sus colores"], ...PEN_COLORS.map(c => [c, c])].map(([c, name]) => el("button", {
+    class: "tag-color" + (c === color ? " on" : ""), "aria-label": name, title: name, style: c ? `background:${c}` : "background:conic-gradient(#F3D9DF,#DCE8DA,#D8E7F0,#F7E2CC,#F3D9DF)",
+    onclick: e => { color = c; cols.querySelectorAll(".tag-color").forEach(x => x.classList.toggle("on", x === e.currentTarget)); } })));
+  openSheet("Bloques", [
+    el("p", { class: "muted", text: "El dibujo de una plantilla, para sumarlo a esta hoja. Después lo mueves y lo agrandas como una imagen." }),
+    el("div", { class: "field" }, "Elige uno", grid),
+    el("div", { class: "field" }, "Color", cols),
+    el("div", { class: "row end" }, el("button", { class: "btn small", text: "Agregar", onclick: async () => {
+      if (!pick) { toast("Elige un bloque"); return; }
+      closeSheet(); busy(true, "Preparando el bloque…");
+      try { const f = await blockImage(pick, color); busy(false); if (f) await addStamp(f, "Muévelo o agrándalo. Toca Tipear para terminar.", 0.6); }
+      catch (e) { busy(false); console.error(e); toast("No se pudo: " + e.message, 4000); }
+    } })),
   ]);
 }
 async function addStamp(file, msg, width = 0.5) {
@@ -4108,6 +4197,7 @@ function pageMenu(n) {
       if (to >= 1 && to <= R.viewer.pagesCount && to !== n) runPageOp("movePage", [to - 1], to, "Hoja movida");
     }),
     menuItem("i-image", "Guardar como imagen", () => pageAsImage(n), { sub: "Para compartirla en redes o por WhatsApp" }),
+    menuItem("i-book", "Guardar como plantilla", () => saveAsTemplate(n), { sub: "Para agregarla después desde Agregar hojas" }),
     menuItem("i-trash", "Borrar la hoja", async () => {
       if (await confirmBox("¿Borrar la hoja " + n + "?", "Se quita del cuaderno con lo que tenga escrito.", "Borrar", true)) runPageOp("deletePage", [], Math.max(1, n - 1), "Hoja borrada");
     }, { danger: true }),
@@ -4173,18 +4263,27 @@ function addPagesSheet(where = "after") {
   let picks = [{ s: PAPER_MODE === "tipear" ? "tipeable" : "rayada", n: 1 }];
   const list = el("div", { class: "pick-list" });
   const drawList = () => list.replaceChildren(...picks.map((p, i) => {
-    const inp = el("input", { type: "number", value: String(p.n), min: "1", max: "200", inputmode: "numeric", "aria-label": "Cuántas de " + PAPER_LABEL[p.s.replace(/-lapiz$/, "")] });
+    const inp = el("input", { type: "number", value: String(p.n), min: "1", max: "200", inputmode: "numeric", "aria-label": "Cuántas hojas" });
     inp.oninput = () => { p.n = Math.max(1, Math.min(200, parseInt(inp.value) || 1)); };
     return el("div", { class: "pick-row" }, el("b", { class: "paper-order", text: String(i + 1) }),
-      el("span", { text: PAPER_LABEL[p.s] || p.s }), inp, el("small", { text: "hojas" }),
-      el("button", { class: "icon-btn", "aria-label": "Quitar", onclick: () => { picks.splice(i, 1); papers.repaint(); drawList(); } }, icon("i-close")));
+      el("span", { text: p.s.startsWith("mine:") ? (MY_TPL.find(t => "mine:" + t.id === p.s)?.name || "Mi plantilla") : PAPER_LABEL[p.s] || p.s }), inp, el("small", { text: "hojas" }),
+      el("button", { class: "icon-btn", "aria-label": "Quitar", onclick: () => { picks.splice(i, 1); papers.repaint(); paintMine?.(); drawList(); } }, icon("i-close")));
   }));
   const papers = paperChips(() => picks[0]?.s || "rayada", () => {}, { multi: {
     list: () => picks.map(p => p.s),
-    toggle: s => { const i = picks.findIndex(p => p.s === s); if (i >= 0) picks.splice(i, 1); else picks.push({ s, n: 1 }); drawList(); },
+    toggle: s => { const i = picks.findIndex(p => p.s === s); if (i >= 0) picks.splice(i, 1); else picks.push({ s, n: 1 }); drawList(); paintMine(); },
     convert: f => { picks = picks.map(p => ({ ...p, s: f(p.s) })).filter((p, i, a) => a.findIndex(q => q.s === p.s) === i); drawList(); },
   } });
   drawList();
+  const mine = el("div", { class: "papers" });
+  const paintMine = () => mine.replaceChildren(...MY_TPL.map(t => {
+    const s = "mine:" + t.id, pos = picks.findIndex(p => p.s === s);
+    const b = el("button", { class: "paper", "aria-pressed": String(pos >= 0), style: `background-image:url(${t.thumb})`,
+      onclick: () => { if (pos >= 0) picks.splice(pos, 1); else picks.push({ s, n: 1 }); paintMine(); papers.repaint(); drawList(); } },
+      el("span", { text: t.name }), pos >= 0 ? el("b", { class: "paper-order", text: String(pos + 1) }) : null);
+    return b;
+  }));
+  paintMine();
   const places = [["after", `Después de la página ${n}`], ["before", `Antes de la página ${n}`], ["end", "Al final"], ["replace", `En lugar de la página ${n}`]];
   // color del papel, como en Kilonotes
   let bg = R.paperBg || "";
@@ -4197,6 +4296,8 @@ function addPagesSheet(where = "after") {
     el("div", { class: "field" }, "¿Dónde?", chips),
     el("div", { class: "field" }, "Color del papel", bgs),
     el("div", { class: "field" }, "Hojas (toca varias para agregarlas en ese orden)", papers),
+    MY_TPL.length ? el("div", { class: "field" }, el("span", { class: "row between" }, "Mis plantillas",
+      el("button", { class: "btn ghost small", text: "Editar", onclick: () => myTemplatesSheet(() => addPagesSheet(where)) })), mine) : null,
     el("div", { class: "field" }, "¿Cuántas de cada una?", list),
     el("div", { class: "row end" }, el("button", { class: "btn small", onclick: () => {
       if (!picks.length) { toast("Elige al menos un tipo de hoja"); return; }
@@ -4217,7 +4318,14 @@ async function addPagesInOrder(picks, at, bg = "", replace = null) {
   try {
     R.dirty = true;
     let bytes = await currentBytes(), idx = at, total = 0;
-    for (const p of picks) { const res = await pageOp("insertBlank", bytes, idx, p.s, p.n, bg || null); bytes = res.bytes; idx += res.count; total += res.count; }
+    for (const p of picks) {
+      if (p.s.startsWith("mine:")) { // una de mis plantillas, tantas veces como se pidió
+        const tpl = new Uint8Array(await (await store.getFile("tpl:" + p.s.slice(5))).arrayBuffer());
+        for (let j = 0; j < p.n; j++) { const res = await pageOp("insertPdf", bytes, tpl.slice(), idx); bytes = res.bytes; idx += res.count; total += res.count; }
+        continue;
+      }
+      const res = await pageOp("insertBlank", bytes, idx, p.s, p.n, bg || null); bytes = res.bytes; idx += res.count; total += res.count;
+    }
     if (replace != null) bytes = (await pageOp("deletePage", bytes, replace)).bytes;
     await store.putFile(R.meta.id, bytes);
     R.meta.updated = Date.now(); await store.putDoc(R.meta);
