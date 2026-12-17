@@ -2320,6 +2320,7 @@ function showToolOpts() {
   if (!p && t !== "eraser") { box.hidden = true; return; }
   box.hidden = false;
   $("#optHint").textContent = hints[t] || "";
+  $("#fancyTextBtn").hidden = t !== "text";
   const sw = $("#swatches"); sw.replaceChildren(); sw.hidden = !p;
   $("#sizeRange").parentElement.hidden = !p;
   if (!p) return;
@@ -2340,6 +2341,8 @@ function showToolOpts() {
   [r.min, r.max] = ranges[t]; r.value = p.size;
   $("#sizeLabel").textContent = t === "text" ? "Tamaño" : "Grosor";
 }
+// en Nota: texto con las letras lindas (va como imagen, con el color de la nota)
+$("#fancyTextBtn").onclick = () => { $("#toolOpts").hidden = true; textSheet(DECO_CTX, { color: R.toolPrefs.text?.color }); };
 $("#sizeRange").oninput = e => {
   const p = R.toolPrefs[R.tool]; if (!p) return;
   p.size = +e.target.value; applyToolParams(); store.setPref("tools", R.toolPrefs);
@@ -2466,9 +2469,7 @@ const DECO_CTX = { openSheet, closeSheet, el, toast, colorWheel, store, icon: n 
   addImage: f => f && addStamp(f, "Muévelo o agrándalo. Toca Tipear para terminar. Después: mantenlo apretado para moverlo.") };
 function addMenu() {
   openSheet("Insertar", [
-    menuItem("i-image", "Imagen", () => $("#imageInput").click(), { sub: "Una foto tuya, con recorte, formas, filtros y borde" }),
     menuItem("i-sticker", "Sticker", () => stickersSheet(DECO_CTX), { sub: "Los de Lin y los tuyos, tal cual, sin editar" }),
-    menuItem("i-type", "Texto con tipografía", () => textSheet(DECO_CTX), { sub: "Letras lindas para títulos" }),
     menuItem("i-palette", "Forma", () => shapesSheet(DECO_CTX), { sub: "Líneas, flechas, rectángulos, círculos, corazones" }),
   ]);
 }

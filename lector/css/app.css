@@ -478,3 +478,4 @@ svg:not(.pdfViewer *){width:22px;height:22px;fill:none;stroke:currentColor;strok
 .auto-swatch{width:28px;height:28px;border-radius:50%;flex:none;box-shadow:0 0 0 2px var(--card),0 0 0 3px var(--line)}
 /* las barras deslizables no llevan el relleno de los campos de texto: así llegan al inicio y al final */
 .field input[type=range]{border:0;padding:0;background:none;border-radius:0}
+.fancy-text-btn{align-self:flex-start;display:inline-flex;align-items:center;gap:6px}.fancy-text-btn svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:2}

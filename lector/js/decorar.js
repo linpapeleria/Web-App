@@ -133,9 +133,9 @@ export function shapesSheet(ctx) {
   ]);
 }
 
-export function textSheet(ctx) {
+export function textSheet(ctx, opts = {}) {
   const { el } = ctx;
-  const st = { text: "", font: "Caveat", color: DECO_COLORS[0], align: "center" };
+  const st = { text: "", font: "Caveat", color: opts.color || DECO_COLORS[0], align: "center" };
   const cv = el("canvas", { class: "deco-preview" });
   let t = 0;
   const paint = () => { clearTimeout(t); t = setTimeout(() => drawText(cv, st), 80); };
@@ -150,7 +150,7 @@ export function textSheet(ctx) {
     for (const b of aligns.children) b.setAttribute("aria-pressed", String(b.dataset.a === st.align));
   };
   mark(); paint();
-  ctx.openSheet("Texto con tipografía", [
+  ctx.openSheet("Letras lindas", [
     el("div", { class: "deco-stage" }, cv),
     el("label", { class: "field" }, "Texto", ta),
     el("div", { class: "field" }, "Tipografía", fonts),
