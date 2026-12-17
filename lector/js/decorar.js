@@ -204,9 +204,9 @@ export function tapeSheet(ctx) {
   const st = { pattern: "rayas", color: "#E3A6B8", color2: "#FFFFFF", alpha: 0.85, img: null };
   const cv = el("canvas", { class: "deco-preview" });
   const paint = () => drawTape(cv, st);
-  const file = el("input", { type: "file", accept: "image/*", hidden: true });
+  const file = el("input", { type: "file", accept: "image/*,.svg", hidden: true });
   file.onchange = async () => {
-    const f = file.files?.[0]; file.value = ""; if (!f) return;
+    const f = await rasterIfSvg(file.files?.[0]); file.value = ""; if (!f) return;
     try { st.img = await createImageBitmap(f); st.pattern = "propio"; mark(); paint(); } catch { ctx.toast("No pude abrir esa imagen"); }
   };
   const chips = el("div", { class: "chips" }, ...TAPES.map(([k, t]) => el("button", { class: "chip", "data-k": k, text: t, onclick: () => {
@@ -299,7 +299,7 @@ export async function stickersSheet(ctx) {
   let mine = await store.getPref("stickers", []);
   let names = await store.getPref("stickerNames", []); // nombre de cada sticker tuyo (sale del archivo), para buscarlo
   while (names.length < mine.length) names.push("");
-  const input = el("input", { type: "file", accept: "image/png,image/webp,image/jpeg,image/gif", multiple: true, hidden: true });
+  const input = el("input", { type: "file", accept: "image/png,image/webp,image/jpeg,image/gif,image/svg+xml,.svg", multiple: true, hidden: true });
   const use = async url => { ctx.closeSheet(); const b = await (await fetch(url)).blob(); ctx.addImage(new File([b], "sticker.png", { type: b.type || "image/png" })); };
   const norm = t => (t || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
   const search = el("input", { type: "search", placeholder: "Buscar sticker", class: "stk-search", autocomplete: "off" });
@@ -333,8 +333,33 @@ export async function stickersSheet(ctx) {
     grid, input,
   ]);
 }
+/* Un SVG se pasa a PNG antes de usarlo (stickers, fotos, portada, hojas): el resto de la app
+   trabaja con imágenes comunes. Se dibuja como imagen, así que no corre nada de lo que traiga adentro. */
+const isSvg = f => !!f && (/svg/i.test(f.type || "") || /\.svg$/i.test(f.name || ""));
+export async function rasterIfSvg(file, max = 1600) {
+  if (!isSvg(file)) return file;
+  const svg = new DOMParser().parseFromString(await file.text(), "image/svg+xml").documentElement;
+  if (!svg || svg.nodeName.toLowerCase() !== "svg") return null;
+  const num = v => /^\s*[\d.]+\s*(px)?\s*$/.test(v || "") ? parseFloat(v) : 0;
+  let w = num(svg.getAttribute("width")), h = num(svg.getAttribute("height"));
+  const vb = (svg.getAttribute("viewBox") || "").trim().split(/[\s,]+/).map(Number);
+  if (!(w > 0 && h > 0) && vb.length === 4 && vb[2] > 0 && vb[3] > 0) { w = vb[2]; h = vb[3]; }
+  if (!(w > 0 && h > 0)) w = h = 512;
+  if (!svg.getAttribute("viewBox")) svg.setAttribute("viewBox", `0 0 ${w} ${h}`);
+  const k = max / Math.max(w, h), W = Math.round(w * k), H = Math.round(h * k);
+  svg.setAttribute("width", W); svg.setAttribute("height", H);
+  const url = URL.createObjectURL(new Blob([new XMLSerializer().serializeToString(svg)], { type: "image/svg+xml" }));
+  try {
+    const img = new Image(); img.src = url; await img.decode();
+    const c = document.createElement("canvas"); c.width = W; c.height = H;
+    c.getContext("2d").drawImage(img, 0, 0, W, H);
+    const blob = await new Promise(r => c.toBlob(r, "image/png"));
+    return new File([blob], (file.name || "imagen").replace(/\.svg$/i, "") + ".png", { type: "image/png" });
+  } catch { return null; } finally { URL.revokeObjectURL(url); }
+}
 export async function shrinkToDataUrl(file, max) {
   try {
+    file = await rasterIfSvg(file, Math.max(max, 1024)); if (!file) return null;
     const bmp = await createImageBitmap(file);
     const s = Math.min(1, max / Math.max(bmp.width, bmp.height));
     const c = document.createElement("canvas"); c.width = Math.round(bmp.width * s); c.height = Math.round(bmp.height * s);

@@ -4,7 +4,7 @@ import * as pdfjsLib from "../vendor/pdfjs/pdf.min.mjs";
 import { createBackup, restoreBackup } from "./backup.js";
 import { editPhoto } from "./photo.js";
 import { makeCurl, snapPage } from "./curl.js";
-import { shapesSheet, textSheet, stickersSheet, tapeSheet, lineFile, FONTS, allStickers, shrinkToDataUrl } from "./decorar.js";
+import { shapesSheet, textSheet, stickersSheet, tapeSheet, lineFile, FONTS, allStickers, shrinkToDataUrl, rasterIfSvg } from "./decorar.js";
 import { cutoutSticker } from "./recorte.js";
 import { applyAccent, colorDialog, colorWheel, wheelButton, pickColor, normHex, ACCENT_PRESETS } from "./theme.js";
 import * as store from "./store.js";
@@ -454,7 +454,7 @@ const PAPER_SIZES = [["a4", "A4", [595.28, 841.89]], ["a5", "A5", [419.53, 595.2
 const DECO_KINDS = COVER_STYLES.filter(d => d !== "Liso");
 let PAPER_MODE = "lapiz"; store.getPref("paperMode", "lapiz").then(v => { PAPER_MODE = v; });
 const ORG_KEYS = ["semanal", "mensual", "habitos", "pendientes", "rutina", "alastair", "eisenhower", "dia", "anual"];
-const STUDY_KEYS = ["cornell", "mapa", "esquema", "comparativa", "cajas", "linea", "tarjetas", "feynman", "sketchnote", "busqueda", "ingles", "palabras", "pentagrama"];
+const STUDY_KEYS = ["cornell", "mapa", "esquema", "comparativa", "cajas", "linea", "feynman", "sketchnote", "busqueda", "ingles", "palabras", "pentagrama"];
 const TEMPLATE_KEYS = [...ORG_KEYS, ...STUDY_KEYS];
 const HAND_ONLY = new Set(["ingles", "pentagrama", "anual"]); // solo a lápiz: tipear en ellas no tiene sentido
 const PAPER_NAME = { lisa: "liso", rayada: "rayado", punteada: "punteado", cuadriculada: "cuadriculado",
@@ -462,7 +462,7 @@ const PAPER_NAME = { lisa: "liso", rayada: "rayado", punteada: "punteado", cuadr
   semanal: "semanal", mensual: "mensual", habitos: "de hábitos", pendientes: "de pendientes", rutina: "de rutina", alastair: "Alastair", ninguna: "con mis PDF",
   eisenhower: "Eisenhower", cornell: "Cornell", mapa: "de mapa mental", esquema: "de esquema", comparativa: "de tabla comparativa", cajas: "de cajas",
   linea: "de línea de tiempo", tarjetas: "de tarjetas", feynman: "Feynman", sketchnote: "de sketchnote", busqueda: "de buscador", ingles: "de caligrafía", palabras: "de libro de palabras", pentagrama: "de pentagrama", dia: "de plan del día", anual: "de mi año" };
-for (const k of TEMPLATE_KEYS) PAPER_NAME[k + "-lapiz"] = PAPER_NAME[k];
+for (const k of [...TEMPLATE_KEYS, "tarjetas"]) PAPER_NAME[k + "-lapiz"] = PAPER_NAME[k];
 const PAPERS = ["lisa", "rayada", "punteada", "cuadriculada", "tipeable", "tipeable-punteada", "tipeable-cuadriculada",
   ...TEMPLATE_KEYS.flatMap(k => HAND_ONLY.has(k) ? [k + "-lapiz"] : [k, k + "-lapiz"])];
 const PAPER_LABEL = { lisa: "Lisa", rayada: "Rayada", punteada: "Punteada", cuadriculada: "Cuadrícula",
@@ -470,7 +470,7 @@ const PAPER_LABEL = { lisa: "Lisa", rayada: "Rayada", punteada: "Punteada", cuad
   semanal: "Semanal", mensual: "Mensual", habitos: "Hábitos", pendientes: "Pendientes", rutina: "Rutina", alastair: "Método Alastair", ninguna: "Ninguna",
   eisenhower: "Eisenhower", cornell: "Cornell", mapa: "Mapa mental", esquema: "Esquema", comparativa: "Comparativa", cajas: "Cajas",
   linea: "Línea de tiempo", tarjetas: "Tarjetas", feynman: "Feynman", sketchnote: "Sketchnote", busqueda: "Buscador", ingles: "Caligrafía", palabras: "Libro de palabras", pentagrama: "Pentagrama", dia: "Plan del día", anual: "Mi año" };
-for (const k of TEMPLATE_KEYS) PAPER_LABEL[k + "-lapiz"] = PAPER_LABEL[k] + " · lápiz";
+for (const k of [...TEMPLATE_KEYS, "tarjetas"]) PAPER_LABEL[k + "-lapiz"] = PAPER_LABEL[k] + " · lápiz";
 // Diseños propios de Lin: imágenes en la carpeta portadas/ listadas en portadas/portadas.json
 let linCovers = null;
 async function loadLinCovers() {
@@ -497,7 +497,7 @@ async function coverPicker({ initial = null, initialOwn = null, title, reopen })
   if (st.kind === "lin" && !designs[st.i]) Object.assign(st, { kind: "color" });
   let target = "bg";   // qué cambia de color: "bg" (fondo) o el nombre de un adorno puesto
   let own = initialOwn; // { file: imagen ya editada, orig: imagen original }
-  const ownInput = el("input", { type: "file", accept: "image/png,image/jpeg,image/webp,application/pdf,.pdf", hidden: true });
+  const ownInput = el("input", { type: "file", accept: "image/png,image/jpeg,image/webp,image/svg+xml,.svg,application/pdf,.pdf", hidden: true });
   const preview = el("div", { class: "cover-preview", role: "button", tabindex: "0", "aria-label": "Vista previa de la portada" });
   const editBtn = el("button", { class: "btn ghost small", hidden: true, onclick: () => editCoverImage() }, icon("i-image"), "Editar imagen");
   const swatch = (k, attrs, ...kids) => el("button", { class: "cv", "data-k": k, ...attrs }, ...kids);
@@ -562,7 +562,7 @@ async function coverPicker({ initial = null, initialOwn = null, title, reopen })
   const stickerOf = k => /^s:\d+$/.test(k) ? st.stickers[+k.slice(2)] : null;
   const stickerPick = el("div", { class: "cover-stickers" });
   // la tira empieza con "subir": un sticker tuyo de la galería, que además queda guardado entre tus stickers
-  const upInput = el("input", { type: "file", accept: "image/png,image/webp,image/jpeg,image/gif", multiple: true, hidden: true });
+  const upInput = el("input", { type: "file", accept: "image/png,image/webp,image/jpeg,image/gif,image/svg+xml,.svg", multiple: true, hidden: true });
   let stickerList = [];
   const addSticker = src => { st.stickers.push({ src, x: 0.5, y: 0.74, w: 0.28, rot: 0 }); target = "s:" + (st.stickers.length - 1); paint(); };
   const fillTray = tray => tray.replaceChildren(
@@ -701,7 +701,7 @@ async function coverPicker({ initial = null, initialOwn = null, title, reopen })
     if (target === "bg" && st.decos.length) target = st.decos[st.decos.length - 1].k;
     paint();
   }
-  ownInput.onchange = () => { const f = ownInput.files?.[0]; ownInput.value = ""; if (f) editCoverImage(f); };
+  ownInput.onchange = async () => { const f0 = ownInput.files?.[0]; ownInput.value = ""; const f = await rasterIfSvg(f0, 2000); if (f) editCoverImage(f); else if (f0) toast("No pude abrir esa imagen"); };
   // doble toque o doble clic sobre la vista previa: editar la imagen
   let lastTap = 0;
   // arrastrar el sticker elegido sobre la vista previa
@@ -3864,8 +3864,9 @@ $("#redoBtn").onclick = () => histStep(false);
 
 // Imagen sobre la página
 $("#imageInput").onchange = async e => {
-  const f = e.target.files[0]; e.target.value = "";
-  if (!f) return;
+  const f0 = e.target.files[0]; e.target.value = "";
+  if (!f0) return;
+  const f = await rasterIfSvg(f0, 2000); if (!f) { toast("No pude abrir esa imagen"); return; }
   const out = await editPhoto(f, PHOTO_UI);
   if (out) await addStamp(out);
 };
@@ -3929,8 +3930,8 @@ function placeEditor(ed, x, y, w, h) {
 }
 function pickImageFile() {
   return new Promise(resolve => {
-    const input = el("input", { type: "file", accept: "image/png,image/jpeg,image/webp,image/gif,image/heic,image/*" });
-    input.addEventListener("change", () => resolve(input.files?.[0] || null), { once: true });
+    const input = el("input", { type: "file", accept: "image/png,image/jpeg,image/webp,image/gif,image/heic,image/svg+xml,.svg,image/*" });
+    input.addEventListener("change", async () => { const f = input.files?.[0]; if (!f) return resolve(null); const r = await rasterIfSvg(f, 2000); if (!r) toast("No pude abrir esa imagen"); resolve(r); }, { once: true });
     input.addEventListener("cancel", () => resolve(null), { once: true });
     input.click();
   });
@@ -4793,7 +4794,8 @@ $("#insertPdfInput").onchange = async e => {
   runPageOp("insertPdf", [other], at + 2, res => `${res.count} página${res.count === 1 ? "" : "s"} insertada${res.count === 1 ? "" : "s"}`, at);
 };
 $("#imagePageInput").onchange = async e => {
-  const f = e.target.files[0]; e.target.value = ""; if (!f || !R.viewer) return;
+  const f0 = e.target.files[0]; e.target.value = ""; if (!f0 || !R.viewer) return;
+  const f = await rasterIfSvg(f0, 2480); if (!f) { toast("No pude abrir esa imagen"); return; }
   busy(true, "Preparando la imagen…");
   try {
     const { bytes } = await pageOp("imageToPdf", f);
