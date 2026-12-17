@@ -418,6 +418,39 @@ const TEMPLATES = {
     band(page, F, "La idea más importante", kx, m, kwW, ih);
     field(doc, page, kx + 5, m + 5, kwW - 10, ih - 32, { multi: true, size: 11, name: "idea" });
   },
+  /* Búsqueda (idea de Lin): arriba una barra de búsqueda con el tema y abajo ventanitas,
+     cada una con su barra de título (–, □, ×), un nombre y renglones, escalonadas en dos columnas */
+  async busqueda(page, doc, w, h, m) {
+    const F = await labelFont(doc);
+    const bx = m + 24, bw = w - 2 * m - 48, bh = 34, by = h - m - 34 - bh, r = bh / 2;
+    page.drawSvgPath(`M ${r} 0 H ${bw - r} A ${r} ${r} 0 0 1 ${bw - r} ${bh} H ${r} A ${r} ${r} 0 0 1 ${r} 0 Z`,
+      { x: bx, y: by + bh, color: rgb(1, 1, 1), borderColor: PLUM_C, borderWidth: 1.3 });
+    page.drawCircle({ x: bx + 20, y: by + bh / 2 + 2, size: 6, borderColor: PLUM_C, borderWidth: 1.4 });
+    page.drawLine({ start: { x: bx + 24.5, y: by + bh / 2 - 2.5 }, end: { x: bx + 30, y: by + bh / 2 - 8 }, thickness: 1.6, color: PLUM_C });
+    field(doc, page, bx + 36, by + 5, bw - 52, bh - 10, { size: 15, name: "busqueda" });
+    const gap = 18, cw = (w - 2 * m - gap) / 2, top = by - 22, drop = 60;
+    const wh = (top - m - drop - gap) / 2;
+    const win = (x, yTop, ww, hh) => {
+      const tb = 16, y = yTop - hh;
+      page.drawRectangle({ x, y, width: ww, height: hh, color: rgb(1, 1, 1), borderColor: PLUM_C, borderWidth: 1.1 });
+      page.drawRectangle({ x: x + 0.6, y: yTop - tb, width: ww - 1.2, height: tb - 0.6, color: SOFT });
+      page.drawLine({ start: { x, y: yTop - tb }, end: { x: x + ww, y: yTop - tb }, thickness: 0.9, color: PLUM_C });
+      const c = yTop - tb / 2, k = { thickness: 1, color: PLUM_C };
+      page.drawLine({ start: { x: x + 7, y: c + 2 }, end: { x: x + 10, y: c - 1.5 }, ...k });
+      page.drawLine({ start: { x: x + 10, y: c - 1.5 }, end: { x: x + 13, y: c + 2 }, ...k });
+      const rx = x + ww - 12;
+      page.drawLine({ start: { x: rx - 3.5, y: c - 3.5 }, end: { x: rx + 3.5, y: c + 3.5 }, ...k });
+      page.drawLine({ start: { x: rx - 3.5, y: c + 3.5 }, end: { x: rx + 3.5, y: c - 3.5 }, ...k });
+      page.drawRectangle({ x: rx - 17.5, y: c - 3.5, width: 7, height: 7, borderColor: PLUM_C, borderWidth: 1 });
+      page.drawLine({ start: { x: rx - 31.5, y: c - 2.5 }, end: { x: rx - 24.5, y: c - 2.5 }, ...k });
+      const th = 26, ty = yTop - tb - th;
+      page.drawLine({ start: { x, y: ty }, end: { x: x + ww, y: ty }, thickness: 0.8, color: PLUM_C });
+      lineField(doc, page, x + 8, ty + 4, ww - 16, 13, "ventana");
+      ruledBox(doc, page, x + 8, ww - 16, ty - 18, y + 6, "nota", 18);
+    };
+    win(m, top, cw, wh); win(m, top - wh - gap, cw, wh);
+    win(m + cw + gap, top - drop, cw, wh); win(m + cw + gap, top - drop - wh - gap, cw, wh);
+  },
   async pendientes(page, doc, w, h, m) {
     const F = await labelFont(doc);
     await heading(page, doc, "Pendientes", m, h - 70);
