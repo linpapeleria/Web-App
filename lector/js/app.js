@@ -964,9 +964,22 @@ async function newNotebookSheet() {
   };
   await paintShelves();
   const shelfRow = el("div", { class: "field" }, "Estantería", shelfChips);
+  // contratapa: arranca igual que la portada, sin el nombre ni los stickers, y se cambia aparte
+  const backChk = el("input", { type: "checkbox" });
+  const backBox = el("div", { class: "cover-big", hidden: true });
+  let backPicker = null;
+  backChk.onchange = async () => {
+    backBox.hidden = !backChk.checked;
+    if (!backChk.checked) { backPicker = null; backBox.replaceChildren(); return; }
+    const { cover: fc, own: fo } = picker.state();
+    backPicker = await coverPicker({ initial: { ...(fc.kind === "none" ? {} : fc), back: true, title: false, stickers: [] }, initialOwn: fo, title: () => "", reopen });
+    backBox.replaceChildren(backPicker.node);
+  };
   step1 = [
     el("label", { class: "field" }, "Nombre", name),
     el("div", { class: "cover-big" }, picker.node),
+    el("label", { class: "check-row" }, backChk, el("span", { text: "Agregar contratapa" })),
+    backBox,
     el("div", { class: "row end" }, el("button", { class: "btn small", onclick: () => { step = 2; reopen(); } }, "Siguiente")),
   ];
   body = step2 = [
@@ -1015,7 +1028,22 @@ async function newNotebookSheet() {
           const res = await pageOp("insertPdf", bytes, new Uint8Array(await f.arrayBuffer()), total - 1);
           bytes = res.bytes; total += res.count || 0;
         }
+        // contratapa, como última hoja
+        let back = null;
+        if (backChk.checked && backPicker) {
+          const { cover: bc, own: bo } = backPicker.state();
+          if (bc.kind !== "none") {
+            $("#busyText").textContent = "Poniendo la contratapa…";
+            const bj = await coverJpg({ ...bc, back: true }, bo, "", size);
+            bytes = (await pageOp("setBackCover", bytes, bj, false)).bytes;
+            back = { bc, bo };
+          }
+        }
         const meta = await createDoc(label, bytes);
+        if (back) {
+          meta.backMade = true; meta.backDesign = { ...coverMeta(back.bc), title: false, back: true };
+          if (back.bc.kind === "own" && back.bo?.file) { await store.putFile("back:" + meta.id, back.bo.file); await store.putFile("back-orig:" + meta.id, back.bo.orig || back.bo.file); }
+        }
         Object.assign(meta, { coverMade: !!jpg, coverDesign: jpg ? coverMeta(cover) : null, paper: style.startsWith("mine:") ? "lisa" : style, openView: openView || undefined });
         if (shelfId && (await getShelves()).some(sh => sh.id === shelfId)) meta.shelf = shelfId;
         if (jpg) await saveCoverImage(meta.id, cover, own);
