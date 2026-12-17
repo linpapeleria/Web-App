@@ -119,6 +119,31 @@ function check(doc, page, x, y, s) {
   c.addToPage(page, { x: x + 2.5, y: y + 2.5, width: s - 5, height: s - 5, borderWidth: 0, borderColor: rgb(1, 1, 1), backgroundColor: rgb(1, 1, 1), textColor: PLUM_C });
   return c;
 }
+/* Lugar para una foto (plantillas de álbum): un marco punteado con una camarita, que se ve impreso,
+   y encima un botón invisible llamado "foto_<forma>" que la app convierte en lugar para fotos:
+   se toca, se elige la foto y se abre el editor (recorte, filtro y borde) con esa forma. */
+function photoSlot(doc, page, x, y, w, h, shape = "recta") {
+  const dash = { borderColor: PLUM_C, borderWidth: 1, borderDashArray: [4, 3], borderOpacity: 0.55, color: SOFT, opacity: 0.6 };
+  if (shape === "circulo") page.drawEllipse({ x: x + w / 2, y: y + h / 2, xScale: w / 2, yScale: h / 2, ...dash });
+  else if (shape === "corazon") {
+    const sx = w / 100, sy = h / 92, P = (X, Y) => `${(X * sx).toFixed(2)} ${(Y * sy).toFixed(2)}`;
+    page.drawSvgPath(`M${P(50, 92)} C${P(20, 70)} ${P(0, 52)} ${P(0, 28)} C${P(0, 12)} ${P(12, 0)} ${P(27, 0)} C${P(38, 0)} ${P(46, 6)} ${P(50, 14)} C${P(54, 6)} ${P(62, 0)} ${P(73, 0)} C${P(88, 0)} ${P(100, 12)} ${P(100, 28)} C${P(100, 52)} ${P(80, 70)} ${P(50, 92)} Z`, { x, y: y + h, ...dash });
+  }
+  else if (shape === "redondeada") {
+    const r = Math.min(w, h) * 0.1;
+    page.drawSvgPath(`M ${r} 0 H ${w - r} Q ${w} 0 ${w} ${r} V ${h - r} Q ${w} ${h} ${w - r} ${h} H ${r} Q 0 ${h} 0 ${h - r} V ${r} Q 0 0 ${r} 0 Z`, { x, y: y + h, ...dash });
+  } else page.drawRectangle({ x, y, width: w, height: h, ...dash });
+  // camarita en el centro
+  const c = Math.min(w, h) * 0.16, cx = x + w / 2, cy = y + h / 2;
+  page.drawRectangle({ x: cx - c / 2, y: cy - c * 0.36, width: c, height: c * 0.72, borderColor: PLUM_C, borderWidth: 1.1, borderOpacity: 0.5 });
+  page.drawRectangle({ x: cx - c * 0.18, y: cy + c * 0.36, width: c * 0.36, height: c * 0.12, borderColor: PLUM_C, borderWidth: 1.1, borderOpacity: 0.5 });
+  page.drawCircle({ x: cx, y: cy, size: c * 0.2, borderColor: PLUM_C, borderWidth: 1.1, borderOpacity: 0.5 });
+  const b = doc.getForm().createButton(`foto_${shape}_${tag()}`);
+  b.addToPage("", page, { x, y, width: w, height: h, borderWidth: 0 });
+  // sin dibujo propio: el marco ya está en la hoja y la foto la pone la app encima
+  for (const wd of b.acroField.getWidgets()) { wd.dict.delete(PDFName.of("AP")); wd.dict.delete(PDFName.of("MK")); }
+  return b;
+}
 async function heading(page, doc, text, x, y, size = 22) {
   const F = await labelFont(doc);
   page.drawText(text, { x, y, size, font: F.bold, color: PLUM_C });
@@ -539,6 +564,72 @@ const TEMPLATES = {
         field(doc, page, cx + 1, cy + 1, cw - 2, ch - 2, { size: 8, name: "dia" });
       }
     });
+  },
+  /* ---------- álbum de fotos: lugares para fotos y renglones para contar ---------- */
+  async album1(page, doc, w, h, m) {
+    const ph = (h - 2 * m) * (w > h ? 0.74 : 0.7), top = h - m;
+    photoSlot(doc, page, m, top - ph, w - 2 * m, ph, "redondeada");
+    ruledBox(doc, page, m, w - 2 * m, top - ph - 26, m, "epigrafe", 20);
+  },
+  async album2(page, doc, w, h, m) {
+    const wide = w > h, gap = 18;
+    if (wide) { // apaisado: una al lado de la otra
+      const pw = (w - 2 * m - gap) / 2, ph = (h - 2 * m) * 0.68;
+      for (let i = 0; i < 2; i++) {
+        const x = m + i * (pw + gap);
+        photoSlot(doc, page, x, h - m - ph, pw, ph);
+        ruledBox(doc, page, x, pw, h - m - ph - 24, m, "epigrafe", 20);
+      }
+    } else { // vertical: una arriba de la otra
+      const ch = 2 * 20 + 10, ph = (h - 2 * m - gap - 2 * ch) / 2;
+      for (let i = 0; i < 2; i++) {
+        const yTop = h - m - i * (ph + ch + gap);
+        photoSlot(doc, page, m, yTop - ph, w - 2 * m, ph);
+        ruledBox(doc, page, m, w - 2 * m, yTop - ph - 22, yTop - ph - ch, "epigrafe", 20);
+      }
+    }
+  },
+  async album4(page, doc, w, h, m) {
+    const gap = 16, cw = (w - 2 * m - gap) / 2, rh = (h - 2 * m - gap) / 2, cap = 24;
+    for (let r = 0; r < 2; r++) for (let c = 0; c < 2; c++) {
+      const x = m + c * (cw + gap), yTop = h - m - r * (rh + gap);
+      photoSlot(doc, page, x, yTop - rh + cap, cw, rh - cap);
+      page.drawLine({ start: { x, y: yTop - rh + 4 }, end: { x: x + cw, y: yTop - rh + 4 }, thickness: 0.5, color: LINE });
+      lineField(doc, page, x + 2, yTop - rh + 4, cw - 4, 11, "epigrafe");
+    }
+  },
+  async polaroid(page, doc, w, h, m) {
+    // cuatro polaroids: marco blanco con el borde de abajo más ancho para escribir
+    const cols = w > h ? 4 : 2, rows = w > h ? 1 : 2, gap = 22, fw = Math.min((w - 2 * m - gap) / cols, ((h - 2 * m - gap) / rows) / 1.2), fh = fw * 1.2;
+    const x0 = (w - (cols * fw + gap)) / 2, y0 = h - (h - (rows * fh + gap)) / 2, pad = fw * 0.07;
+    for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
+      const x = x0 + c * (fw + gap), yTop = y0 - r * (fh + gap);
+      page.drawRectangle({ x: x + 2, y: yTop - fh - 2, width: fw, height: fh, color: rgb(0.9, 0.88, 0.91) });
+      page.drawRectangle({ x, y: yTop - fh, width: fw, height: fh, color: rgb(1, 1, 1), borderColor: LINE, borderWidth: 0.8 });
+      const ps = fw - 2 * pad;
+      photoSlot(doc, page, x + pad, yTop - pad - ps, ps, ps);
+      const ly = yTop - fh + (fh - ps - pad) / 2 - 4;
+      page.drawLine({ start: { x: x + pad, y: ly }, end: { x: x + fw - pad, y: ly }, thickness: 0.5, color: LINE });
+      lineField(doc, page, x + pad + 2, ly, ps - 4, 12, "epigrafe");
+    }
+  },
+  async formas(page, doc, w, h, m) {
+    // un corazón grande y dos círculos, con renglones abajo
+    const wide = w > h;
+    const hs = Math.min(w - 2 * m, (h - 2 * m) * (wide ? 0.62 : 0.5)), hx = wide ? m + 10 : (w - hs) / 2, hTop = h - m;
+    photoSlot(doc, page, hx, hTop - hs * 0.92, hs, hs * 0.92, "corazon");
+    const cs = wide ? Math.min((w - hs - 3 * m) / 2 - 10, hs * 0.6) : (w - 2 * m - 30) / 2 * 0.8;
+    if (wide) {
+      const cx0 = hx + hs + 30;
+      photoSlot(doc, page, cx0, hTop - cs, cs, cs, "circulo");
+      photoSlot(doc, page, cx0 + cs + 20, hTop - cs * 0.6 - cs, cs, cs, "circulo");
+      ruledBox(doc, page, cx0, w - m - cx0, hTop - cs * 1.6 - 40, m, "notas", 20);
+    } else {
+      const cy = hTop - hs * 0.92 - 24 - cs;
+      photoSlot(doc, page, m + 10, cy, cs, cs, "circulo");
+      photoSlot(doc, page, w - m - 10 - cs, cy, cs, cs, "circulo");
+      ruledBox(doc, page, m, w - 2 * m, cy - 26, m, "notas", 20);
+    }
   },
   async pendientes(page, doc, w, h, m) {
     const F = await labelFont(doc);
