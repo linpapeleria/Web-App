@@ -84,8 +84,33 @@ export async function readFrameMark(file) {
       const fr = FRAMES[p[8] - 240];
       if (fr) return { id: fr[0], filled: p[9] >= 250 };
     }
+    return guessFrame(bmp);
   } catch (e) { console.warn(e); }
   return null;
+}
+/* Al volver a abrir el cuaderno la imagen llega más chica y la marca se pierde:
+   se reconoce el marco por su forma (proporción, esquinas transparentes y el relleno lila si está vacío). */
+function guessFrame(bmp) {
+  const A = bmp.width / bmp.height;
+  const cands = FRAMES.filter(f => { const L = layout(f, 1100); return Math.abs((L.cw + 2 * L.b) / (L.ch + 2 * L.b) - A) < 0.02; });
+  if (!cands.length) return null;
+  const S = 240, cv = document.createElement("canvas"); cv.width = S; cv.height = Math.round(S / A);
+  const g = cv.getContext("2d"); g.drawImage(bmp, 0, 0, cv.width, cv.height);
+  const d = g.getImageData(0, 0, cv.width, cv.height).data;
+  const L0 = layout(cands[0], 1100), k = cv.width / (L0.cw + 2 * L0.b);
+  const px = (x, y) => { const i = (Math.round(y) * cv.width + Math.round(x)) * 4; return [d[i], d[i + 1], d[i + 2], d[i + 3]]; };
+  // en el marco: fracciones de la caja (sin la sombra)
+  const at = (L, fx, fy) => px((L.b + fx * L.cw) * k, (L.b + fy * L.ch) * k);
+  if (px(L0.b * k * 0.3, L0.b * k * 0.3)[3] > 25) return null; // arriba a la izquierda tiene que haber aire
+  const clear = (L, fx, fy) => at(L, fx, fy)[3] < 90;
+  let f;
+  if (cands.length === 1) f = cands[0];
+  else if (cands.some(c => c[0] === "arco")) f = byId(clear(L0, 0.04, 0.04) ? "arco" : "vertical");
+  else f = byId(clear(L0, 0.5, 0.05) ? "corazon" : clear(L0, 0.08, 0.08) ? "circulo" : clear(L0, 0.012, 0.012) ? "redondeado" : "cuadrado");
+  if (!f) return null;
+  const L = layout(f, 1100), P = L.photo;
+  const lila = (fx, fy) => { const c = px((L.b + P.x + fx * P.w) * k, (L.b + P.y + fy * P.h) * k); return c[3] > 240 && Math.abs(c[0] - 244) < 9 && Math.abs(c[1] - 237) < 9 && Math.abs(c[2] - 247) < 9; };
+  return { id: f[0], filled: !(lila(0.3, 0.72) && lila(0.7, 0.3)) };
 }
 /* datos para el editor de fotos: proporción y forma del lugar de la foto */
 export function frameSlot(id) {
