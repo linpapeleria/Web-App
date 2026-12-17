@@ -80,7 +80,9 @@ export function makeCurl({ front, under, rect, corner = "bottom", host = documen
   function set(p) {
     F = constrain(p);
     const vx = C[0] - F[0], vy = C[1] - F[1], len = Math.hypot(vx, vy);
-    if (len < 0.5) {   // sin doblez
+    // muy cerca de la esquina ya no se dibuja el doblez: así, al terminar de volver una hoja,
+    // no queda un pedacito de la otra hoja asomando en el borde
+    if (len < Math.max(0.5, W * 0.1)) {   // sin doblez
       fr.style.clipPath = "none"; flap.style.display = "none"; cast.style.display = "none"; return;
     }
     const n = [vx / len, vy / len], M = [(C[0] + F[0]) / 2, (C[1] + F[1]) / 2];
@@ -93,7 +95,12 @@ export function makeCurl({ front, under, rect, corner = "bottom", host = documen
     const a = 1 - 2 * n[0] * n[0], b = -2 * n[0] * n[1], d = 1 - 2 * n[1] * n[1];
     flap.style.transform = `matrix(${a},${b},${b},${d},${k * n[0]},${k * n[1]})`;
     back.style.clipPath = poly(folded);
-    if (!spread) flap.style.opacity = Math.max(0, Math.min(1, (F[0] + W) / (W * 0.35))).toFixed(3);
+    // al terminar de pasar (hacia cualquier lado) el doblez se desvanece antes de llegar al borde,
+    // así no queda una franja de la otra hoja pegada al costado
+    const nearEnd = Math.min(1, (len - W * 0.1) / (W * 0.15));
+    if (!spread) flap.style.opacity = (Math.max(0, Math.min(1, (F[0] + W) / (W * 0.6))) * nearEnd).toFixed(3);
+    else flap.style.opacity = nearEnd.toFixed(3);
+    cast.style.opacity = nearEnd.toFixed(3);
     // sombra en el dorso, junto al doblez
     const wf = Math.max(14, Math.min(len * 0.45, 120));
     Object.assign(fshade.style, { width: L + "px", height: wf + "px",

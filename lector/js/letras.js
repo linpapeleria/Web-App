@@ -13,6 +13,15 @@ export const TYPE_FONTS = [
   { key: "Dancing", name: "Dancing", family: "Dancing Script", weight: 700, file: W + "dancing-script-latin-700-normal.woff" },
   { key: "Pacifico", name: "Pacifico", family: "Pacifico", weight: 400, file: W + "pacifico-latin-400-normal.woff" },
   { key: "Amatic", name: "Amatic", family: "Amatic SC", weight: 700, file: W + "amatic-sc-latin-700-normal.woff" },
+  { key: "Nunito", name: "Nunito", family: "Nunito", weight: 600, file: W + "nunito-latin-600-normal.woff" },
+  { key: "Arimo", name: "Arimo (tipo Arial)", family: "Arimo", weight: 400, file: W + "arimo-latin-400-normal.woff" },
+  { key: "Tinos", name: "Tinos (tipo Times)", family: "Tinos", weight: 400, file: W + "tinos-latin-400-normal.woff" },
+  { key: "EB Garamond", name: "EB Garamond", family: "EB Garamond", weight: 500, file: W + "eb-garamond-latin-500-normal.woff" },
+  { key: "Lato", name: "Lato", family: "Lato", weight: 400, file: W + "lato-latin-400-normal.woff" },
+  { key: "Montserrat", name: "Montserrat", family: "Montserrat", weight: 500, file: W + "montserrat-latin-500-normal.woff" },
+  { key: "Poppins", name: "Poppins", family: "Poppins", weight: 500, file: W + "poppins-latin-500-normal.woff" },
+  { key: "Roboto", name: "Roboto", family: "Roboto", weight: 400, file: W + "roboto-latin-400-normal.woff" },
+  { key: "Jost", name: "Jost (tipo Futura)", family: "Jost", weight: 500, file: W + "jost-latin-500-normal.woff" },
 ];
 let mine = [];   // [{ id, name, blob }]
 const famOf = id => "LinU-" + id;

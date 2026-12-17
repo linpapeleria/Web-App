@@ -5,6 +5,7 @@ import { createBackup, restoreBackup } from "./backup.js";
 import { editPhoto } from "./photo.js";
 import { makeCurl, snapPage } from "./curl.js";
 import { shapesSheet, textSheet, stickersSheet, tapeSheet, lineFile, FONTS, allStickers } from "./decorar.js";
+import { cutoutSticker } from "./recorte.js";
 import { applyAccent, colorDialog, colorWheel, wheelButton, pickColor, normHex, ACCENT_PRESETS } from "./theme.js";
 import * as store from "./store.js";
 import { loadMyFonts, addMyFont, removeMyFont, typeFonts, typeFont, typeFontBytes } from "./letras.js";
@@ -138,6 +139,45 @@ async function renderThumb(pdfPage, width, type = "image/jpeg") {
 /* estanterías: grupos de cuadernos con nombre, guardados en las preferencias
    (cada cuaderno guarda en d.shelf el id de su estantería) */
 const getShelves = () => store.getPref("shelves", []).then(x => Array.isArray(x) ? x : []);
+/* etiquetas de colores para los cuadernos */
+const TAG_COLORS = ["#e57373", "#ffb74d", "#f2d35b", "#81c784", "#4db6ac", "#64b5f6", "#9575cd", "#f06292", "#a1887f", "#90a4ae"];
+const getTags = () => store.getPref("tags", []).then(x => Array.isArray(x) ? x : []);
+const setTags = list => store.setPref("tags", list);
+let tagFilter = null; // id de la etiqueta elegida para filtrar, o null
+async function tagsSheet(d) {
+  const draw = async () => {
+    const tags = await getTags(), mine = new Set(d.tags || []);
+    const row = t => el("div", { class: "tag-row" },
+      el("button", { class: "tag-pick" + (mine.has(t.id) ? " on" : ""), "aria-pressed": String(mine.has(t.id)), onclick: async () => {
+        mine.has(t.id) ? mine.delete(t.id) : mine.add(t.id);
+        d.tags = [...mine]; if (!d.tags.length) delete d.tags;
+        await store.putDoc(d); renderLibrary(); draw();
+      } }, el("i", { class: "tag-dot", style: `background:${t.color}` }), el("span", { text: t.name }), mine.has(t.id) ? icon("i-check") : null),
+      el("button", { class: "icon-btn", "aria-label": "Borrar la etiqueta " + t.name, onclick: async () => {
+        if (!await confirmBox(`¿Borrar "${t.name}"?`, "Se quita de todos los cuadernos. No se borra ningún cuaderno.", "Borrar")) return draw();
+        await setTags((await getTags()).filter(x => x.id !== t.id));
+        for (const x of await store.listDocs()) if (x.tags?.includes(t.id)) { x.tags = x.tags.filter(y => y !== t.id); if (!x.tags.length) delete x.tags; await store.putDoc(x); if (x.id === d.id) d.tags = x.tags; }
+        if (tagFilter === t.id) tagFilter = null;
+        renderLibrary(); tagsSheet(d);
+      } }, icon("i-close")));
+    let color = TAG_COLORS[tags.length % TAG_COLORS.length];
+    const name = el("input", { type: "text", placeholder: "Nueva etiqueta", "aria-label": "Nombre de la nueva etiqueta", maxlength: "24" });
+    const dots = el("div", { class: "tag-colors" }, ...TAG_COLORS.map(c => el("button", { class: "tag-color" + (c === color ? " on" : ""), style: `background:${c}`, "aria-label": "Color " + c, onclick: e => {
+      color = c; dots.querySelectorAll(".tag-color").forEach(b => b.classList.toggle("on", b === e.currentTarget)); } })));
+    const add = async () => {
+      const n = name.value.trim(); if (!n) return name.focus();
+      const list = await getTags(), t = { id: store.newId(), name: n, color };
+      list.push(t); await setTags(list);
+      d.tags = [...(d.tags || []), t.id]; await store.putDoc(d); renderLibrary(); draw();
+    };
+    name.addEventListener("keydown", e => { if (e.key === "Enter") add(); });
+    openSheet("Etiquetas", [
+      tags.length ? el("div", { class: "tag-list" }, ...tags.map(row)) : el("p", { class: "muted small-hint", text: "Todavía no hay etiquetas." }),
+      el("div", { class: "tag-new" }, name, dots, el("button", { class: "btn", onclick: add }, "Agregar")),
+    ]);
+  };
+  draw();
+}
 const setShelves = list => store.setPref("shelves", list);
 async function newShelf() {
   const n = await ask("Nueva estantería", { label: "Nombre (por ejemplo: Agendas, Libros, Facultad)", ok: "Crear" });
@@ -146,12 +186,19 @@ async function newShelf() {
   list.push(sh); await setShelves(list);
   return sh;
 }
+let TAGS_NOW = [];
+/* "+ Crear" va primero en la grilla, como en Kilonotes */
+function createCard() {
+  return el("div", { class: "nb nb-create" },
+    el("button", { class: "nb-cover", id: "newNbBtn", "aria-label": "Crear un cuaderno nuevo", onclick: () => newNotebookSheet() }, icon("i-plus"), el("span", { text: "Crear" })));
+}
 function nbCard(d) {
   return el("div", { class: "nb" + (d.lock ? " locked" : "") },
     el("button", { class: "nb-cover", "aria-label": "Abrir " + d.name + (d.lock ? " (con candado)" : ""), onclick: () => openDoc(d.id) },
       d.thumb ? el("img", { src: d.thumb, alt: "" }) : null),
     el("b", {}, d.lock ? el("span", { class: "name-lock", title: "Con candado" }, icon("i-lock")) : null, d.name),
     el("small", { text: `${d.pages === 1 ? "1 página" : `${d.pages || "?"} páginas`} · ${fmtDate(d.updated)}` }),
+    d.tags?.length && TAGS_NOW.length ? el("div", { class: "nb-tags" }, ...TAGS_NOW.filter(t => d.tags.includes(t.id)).map(t => el("i", { class: "tag-dot", style: `background:${t.color}`, title: t.name }))) : null,
     el("button", { class: "nb-menu", "aria-label": "Opciones de " + d.name, onclick: () => docMenu(d) }, icon("i-dots")));
 }
 function shelfMenu(sh, count) {
@@ -193,9 +240,18 @@ async function renderLibrary() {
   const all = await store.listDocs(), shelves = await getShelves();
   const q = fold($("#libSearch")?.value.trim());
   $("#libSearchWrap").hidden = all.length < 2;
-  const docs = q ? all.filter(d => fold(d.name).includes(q)) : all;
-  $("#noResults").hidden = !q || docs.length > 0;
+  TAGS_NOW = await getTags();
+  if (tagFilter && !TAGS_NOW.some(t => t.id === tagFilter)) tagFilter = null;
+  $("#tagFilter").hidden = !TAGS_NOW.length;
+  $("#tagFilter").replaceChildren(...TAGS_NOW.map(t => el("button", { class: "chip tag-chip" + (tagFilter === t.id ? " on" : ""), "aria-pressed": String(tagFilter === t.id),
+    onclick: () => { tagFilter = tagFilter === t.id ? null : t.id; renderLibrary(); } }, el("i", { class: "tag-dot", style: `background:${t.color}` }), t.name)));
+  const docs = all.filter(d => (!q || fold(d.name).includes(q)) && (!tagFilter || d.tags?.includes(tagFilter)));
+  $("#noResults").hidden = !(q || tagFilter) || docs.length > 0;
   if (q) $("#noResults").textContent = `No encontré cuadernos con "${$("#libSearch").value.trim()}".`;
+  else if (tagFilter) $("#noResults").textContent = "Ningún cuaderno tiene esa etiqueta.";
+  $("#deepSearchBtn").hidden = !q;
+  if (q) $("#deepSearchBtn span").textContent = `Buscar "${$("#libSearch").value.trim()}" dentro de las hojas`;
+  if (!q || q !== deepQ) { $("#deepResults").hidden = true; $("#deepResults").replaceChildren(); deepQ = ""; }
   const shelf = $("#shelf"), wrap = $("#shelves");
   shelf.replaceChildren(); wrap.replaceChildren();
   $("#emptyShelf").hidden = all.length > 0 || shelves.length > 0;
@@ -217,6 +273,8 @@ async function renderLibrary() {
   $("#shelfRestTitle").hidden = !shelves.length || !rest.length;
   shelf.classList.toggle("with-plank", shelves.length > 0 && rest.length > 0);
   for (const d of rest) shelf.append(nbCard(d));
+  // la tarjeta para crear va primera, en la primera grilla que se ve (o sola, si no hay cuadernos)
+  if (!q && !tagFilter) { const first = wrap.querySelector(".shelf") || shelf; first.prepend(createCard()); }
   const est = await store.storageEstimate();
   if (sync.connected()) {
     $("#storageInfo").textContent = `Tus cuadernos se guardan en este dispositivo y en tu Google Drive${sync.status.email ? ` (${sync.status.email})` : ""}, en la carpeta "Cuaderno Todo en Uno".`;
@@ -237,6 +295,7 @@ function docMenu(d) {
   openSheet(d.name, [
     menuItem("i-book", "Abrir", () => openDoc(d.id)),
     menuItem("i-up", "Mover a estantería", () => moveToShelf(d), { sub: "Agrupa tus agendas, libros y cuadernos" }),
+    menuItem("i-tag", "Etiquetas", () => tagsSheet(d), { sub: "Marca tus cuadernos con colores" }),
     d.lock ? menuItem("i-lock", "Quitar candado", () => removeLock(d), { sub: "Te pide el PIN" })
       : menuItem("i-lock", "Poner candado", () => setLock(d), { sub: "Pide un PIN para abrirlo en esta app" }),
     menuItem("i-palette", "Portada y hojas", async () => {
@@ -248,7 +307,6 @@ function docMenu(d) {
     menuItem("i-palette", "Color de la interfaz", () => docColorSheet(d), { sub: !d.accent ? "Igual que la app" : d.accent === "auto" ? "Automático" : "Color propio" }),
     menuItem("i-v-fijar", "Abrir siempre en…", () => openViewSheet(d), { sub: d.openView ? OPEN_VIEWS.find(x => x[0] === d.openView)[1] : "La última vista que usaste en este cuaderno" }),
     menuItem("i-type", "Letra al tipear", async () => { await openDoc(d.id); if (R.viewer) typeFontSheet(); }, { sub: typeFont(d.typeFont)?.name || "La del PDF" }),
-    menuItem("i-addpage", "Agregar hojas", async () => { await openDoc(d.id); if (R.viewer) addPagesSheet("end"); }, { sub: "Lisas, rayadas, para tipear, punteadas, cuadriculadas, de otro PDF o una imagen" }),
     menuItem("i-note", "Cambiar nombre", async () => {
       const n = await ask("Cambiar nombre", { label: "Nombre del cuaderno", value: d.name });
       if (n && n.trim()) { d.name = n.trim(); await store.putDoc(d); renderLibrary(); }
@@ -271,6 +329,7 @@ function docMenu(d) {
         ? `Se borrará "${d.name}" de este dispositivo y de tus otros dispositivos. En tu Google Drive queda 30 días en la papelera, por si te arrepientes.`
         : `Se borrará "${d.name}" de este dispositivo, con todo lo que escribiste. No se puede deshacer.`;
       if (await confirmBox("¿Eliminar este cuaderno?", where, "Eliminar", true)) {
+        for (const a of d.audios || []) await store.deleteFile("audio:" + a.id).catch(() => {});
         await store.deleteDoc(d.id); await sync.forget(d); renderLibrary(); toast("Cuaderno eliminado");
       }
     }, { danger: true }),
@@ -319,8 +378,61 @@ async function createDoc(name, bytes) {
 
 $("#importBtn").onclick = () => $("#importInput").click();
 $("#importInput").onchange = e => { const fs = [...e.target.files]; e.target.value = ""; if (fs.length) importFiles(fs); };
-$("#newNbBtn").onclick = () => newNotebookSheet();
+$("#importBtn2").onclick = () => $("#importInput").click();
 { let t = 0; $("#libSearch").addEventListener("input", () => { clearTimeout(t); t = setTimeout(renderLibrary, 150); }); }
+/* buscar dentro de las hojas de todos los cuadernos: el texto del PDF, lo tipeado y las notas */
+let deepQ = "";
+const deepCache = new Map(); // id → { updated, pages: [texto de cada hoja] }
+async function docPagesText(d) {
+  const c = deepCache.get(d.id);
+  if (c && c.updated === d.updated) return c.pages;
+  const blob = await store.getFile(d.id); if (!blob) return [];
+  const task = pdfjsLib.getDocument({ ...DOC_OPTS, data: new Uint8Array(await blob.arrayBuffer()) });
+  const pdf = await task.promise, pages = [];
+  try {
+    for (let i = 1; i <= pdf.numPages; i++) {
+      const p = await pdf.getPage(i);
+      const tc = await p.getTextContent().catch(() => ({ items: [] }));
+      let text = tc.items.map(it => it.str || "").join(" ");
+      const anns = await p.getAnnotations().catch(() => []);
+      for (const a of anns) {
+        if (typeof a.fieldValue === "string" && a.fieldValue) text += " " + a.fieldValue;
+        if (a.contentsObj?.str) text += " " + a.contentsObj.str;
+      }
+      pages.push(text.replace(/\s+/g, " ").trim());
+    }
+  } finally { task.destroy(); }
+  deepCache.set(d.id, { updated: d.updated, pages });
+  return pages;
+}
+$("#deepSearchBtn").onclick = async () => {
+  const raw = $("#libSearch").value.trim(), q = fold(raw); if (!q) return;
+  deepQ = q;
+  const btn = $("#deepSearchBtn"), box = $("#deepResults");
+  box.hidden = false; box.replaceChildren(el("p", { class: "muted small-hint", text: "Buscando…" }));
+  btn.disabled = true;
+  const out = [];
+  try {
+    const docs = (await store.listDocs()).filter(d => !d.lock || unlocked.has(d.id));
+    for (let k = 0; k < docs.length && deepQ === q; k++) {
+      const d = docs[k];
+      box.firstChild.textContent = `Buscando… (${k + 1} de ${docs.length})`;
+      const pages = await docPagesText(d).catch(() => []);
+      pages.forEach((t, i) => {
+        const at = fold(t).indexOf(q); if (at < 0) return;
+        out.push({ d, n: i + 1, snip: (at > 30 ? "…" : "") + t.slice(Math.max(0, at - 30), at + q.length + 50) + "…" });
+      });
+    }
+  } finally { btn.disabled = false; }
+  if (deepQ !== q) return;
+  box.replaceChildren(...(out.length ? out.slice(0, 60).map(r => el("button", { class: "deep-item", onclick: async () => {
+    await openDoc(r.d.id);
+    for (let i = 0; i < 60 && !(R.viewer?.pagesCount >= r.n); i++) await sleep(50);
+    if (R.viewer) R.viewer.currentPageNumber = r.n;
+  } }, el("b", { text: `${r.d.name} · hoja ${r.n}` }), el("span", { text: r.snip }))) :
+    [el("p", { class: "muted small-hint", text: `No encontré "${raw}" dentro de las hojas.` })]),
+    ...(out.length > 60 ? [el("p", { class: "muted small-hint", text: `Hay ${out.length} resultados; muestro los primeros 60.` })] : []));
+};
 
 /* ---------- cuaderno nuevo: nombre, portada y hojas ---------- */
 const COVER_COLORS = [
@@ -337,16 +449,23 @@ const COVER_STYLES = ["Liso", "Rayas", "Lunares", "Estrellas", "Marco"];
 // tamaños de hoja para un cuaderno nuevo (en puntos de PDF)
 const PAPER_SIZES = [["a4", "A4", [595.28, 841.89]], ["a5", "A5", [419.53, 595.28]], ["carta", "Carta", [612, 792]]];
 const DECO_KINDS = COVER_STYLES.filter(d => d !== "Liso");
-const TEMPLATE_KEYS = ["semanal", "mensual", "habitos", "pendientes", "rutina", "alastair"];
+let PAPER_MODE = "lapiz"; store.getPref("paperMode", "lapiz").then(v => { PAPER_MODE = v; });
+const ORG_KEYS = ["semanal", "mensual", "habitos", "pendientes", "rutina", "alastair", "eisenhower"];
+const STUDY_KEYS = ["cornell", "mapa", "esquema", "comparativa", "cajas", "linea", "tarjetas", "feynman", "sketchnote"];
+const TEMPLATE_KEYS = [...ORG_KEYS, ...STUDY_KEYS];
 const PAPER_NAME = { lisa: "liso", rayada: "rayado", punteada: "punteado", cuadriculada: "cuadriculado",
   tipeable: "para tipear", "tipeable-punteada": "punteado para tipear", "tipeable-cuadriculada": "cuadriculado para tipear",
-  semanal: "semanal", mensual: "mensual", habitos: "de hábitos", pendientes: "de pendientes", rutina: "de rutina", alastair: "Alastair", ninguna: "con mis PDF" };
+  semanal: "semanal", mensual: "mensual", habitos: "de hábitos", pendientes: "de pendientes", rutina: "de rutina", alastair: "Alastair", ninguna: "con mis PDF",
+  eisenhower: "Eisenhower", cornell: "Cornell", mapa: "de mapa mental", esquema: "de esquema", comparativa: "de tabla comparativa", cajas: "de cajas",
+  linea: "de línea de tiempo", tarjetas: "de tarjetas", feynman: "Feynman", sketchnote: "de sketchnote" };
 for (const k of TEMPLATE_KEYS) PAPER_NAME[k + "-lapiz"] = PAPER_NAME[k];
 const PAPERS = ["lisa", "rayada", "punteada", "cuadriculada", "tipeable", "tipeable-punteada", "tipeable-cuadriculada",
   ...TEMPLATE_KEYS.flatMap(k => [k, k + "-lapiz"])];
 const PAPER_LABEL = { lisa: "Lisa", rayada: "Rayada", punteada: "Punteada", cuadriculada: "Cuadrícula",
   tipeable: "Rayas para tipear", "tipeable-punteada": "Puntos para tipear", "tipeable-cuadriculada": "Cuadros para tipear",
-  semanal: "Semanal", mensual: "Mensual", habitos: "Hábitos", pendientes: "Pendientes", rutina: "Rutina", alastair: "Método Alastair", ninguna: "Ninguna" };
+  semanal: "Semanal", mensual: "Mensual", habitos: "Hábitos", pendientes: "Pendientes", rutina: "Rutina", alastair: "Método Alastair", ninguna: "Ninguna",
+  eisenhower: "Eisenhower", cornell: "Cornell", mapa: "Mapa mental", esquema: "Esquema", comparativa: "Comparativa", cajas: "Cajas",
+  linea: "Línea de tiempo", tarjetas: "Tarjetas", feynman: "Feynman", sketchnote: "Sketchnote" };
 for (const k of TEMPLATE_KEYS) PAPER_LABEL[k + "-lapiz"] = PAPER_LABEL[k] + " · lápiz";
 // Diseños propios de Lin: imágenes en la carpeta portadas/ listadas en portadas/portadas.json
 let linCovers = null;
@@ -460,12 +579,12 @@ async function coverPicker({ initial = null, initialOwn = null, title, reopen })
     for (const b of others.children) b.setAttribute("aria-pressed", String(b.dataset.k === key));
     const onImg = st.kind === "own" || st.kind === "lin";
     if (target === "box" && onImg) target = "bg";
-    const hasStar = !onImg || st.title !== false; // la estrella va debajo del nombre
+    const hasStar = !st.back && (!onImg || st.title !== false); // la estrella va debajo del nombre (la contratapa no lleva)
     if (target === "star" && (!hasStar || st.noStar)) target = "bg";
     if (target === "title" && !hasStar) target = "bg";
     if (target !== "bg" && target !== "box" && target !== "star" && target !== "title" && !decoOf(target) && !stickerOf(target)) target = "bg";
-    titleRow.hidden = !onImg; titleChk.checked = st.title !== false;
-    const tlist = [["bg", onImg ? "Recuadro del nombre" : "Fondo"], ...(onImg ? [] : [["box", "Recuadro del nombre"]]),
+    titleRow.hidden = !onImg || !!st.back; titleChk.checked = st.title !== false;
+    const tlist = [["bg", onImg && !st.back ? "Recuadro del nombre" : "Fondo"], ...(onImg || st.back ? [] : [["box", "Recuadro del nombre"]]),
       ...(hasStar ? [["title", "Título"], ["star", st.noStar ? "+ Estrella" : "Estrella"]] : []), ...st.decos.map(d => [d.k, d.k]),
       ...st.stickers.map((s, i) => ["s:" + i, "Sticker " + (i + 1)])];
     const withX = k => (k === "box" && st.box) || (k === "star" && !st.noStar) || !!stickerOf(k);
@@ -486,7 +605,7 @@ async function coverPicker({ initial = null, initialOwn = null, title, reopen })
       const shown = t === "box" ? (onImg ? st.title !== false : (!!st.box || st.decos.length > 0)) : !!t;
       fadeRow.hidden = !shown;
       if (shown && document.activeElement !== fadeInput) fadeInput.value = String(t === "box" ? (st.boxFade || 0) : t === "star" ? (st.starFade || 0) : (decoOf(t)?.fade || 0)); }
-    fontRow.hidden = st.kind === "none" || (onImg && st.title === false);
+    fontRow.hidden = st.kind === "none" || (onImg && st.title === false) || !!st.back;
     const sel = target === "bg" ? (st.color?.bg || "") : target === "star" ? (st.starColor || "") : target === "title" ? (st.titleColor || "") : target === "box" ? (st.box || "") : (decoOf(target)?.color || "");
     for (const b of colors.children) b.setAttribute("aria-pressed", String(b.dataset.k === "c:" + sel.toLowerCase() || (b.dataset.k === "c:wheel" && !!sel && !colors.querySelector(`[data-k="c:${sel.toLowerCase()}"]`))));
     for (const b of decos.children) { const on = !!decoOf(b.dataset.k.slice(2)); b.setAttribute("aria-pressed", String(on)); b.classList.toggle("is-target", on && "d:" + target === b.dataset.k); }
@@ -557,7 +676,7 @@ async function coverPicker({ initial = null, initialOwn = null, title, reopen })
     if (now - lastTap < 350 && (st.kind === "own" || st.kind === "lin")) { lastTap = 0; editCoverImage(); } else lastTap = now;
   });
   preview.addEventListener("keydown", e => { if (e.key === "Enter" && (st.kind === "own" || st.kind === "lin")) editCoverImage(); });
-  const node = el("div", { class: "field" }, "Portada",
+  const node = el("div", { class: "field" }, st.back ? "Contratapa" : "Portada",
     el("div", { class: "cover-row" }, el("div", { class: "cover-left" }, preview, editBtn),
       el("div", { class: "cover-opts" }, others, el("div", { class: "cover-sub" }, "Color de", targets), colors, fadeRow, decos,
         el("div", { class: "cover-sub" }, "Stickers", stickerPick), stickerCtl)),
@@ -604,13 +723,14 @@ function decoList(c) {
 }
 
 async function newNotebookSheet() {
-  let style = "rayada";
+  let style = PAPER_MODE === "tipear" ? "tipeable" : "rayada";
   const name = el("input", { type: "text", maxlength: "60", placeholder: "Por ejemplo: Diario de ideas", autocomplete: "off" });
   const count = el("input", { type: "number", value: "60", min: "1", max: "500", inputmode: "numeric" });
   const countLabel = el("label", { class: "field" }, "¿Cuántas hojas?", count);
   const title = () => name.value.trim() || "Cuaderno " + PAPER_NAME[style];
-  let body;
-  const reopen = () => openSheet("Cuaderno nuevo", body);
+  let body, step1, step2, step = 1;
+  // en dos pasos, como en Kilonotes: primero el nombre y la portada, después las hojas
+  const reopen = () => step === 1 ? openSheet("Cuaderno nuevo", step1) : openSheet("Las hojas", step2);
   const picker = await coverPicker({ title, reopen });
   let t; name.oninput = () => { clearTimeout(t); t = setTimeout(picker.paint, 150); };
   const papers = paperChips(() => style, s => { style = s; picker.paint(); syncPdfOpts(); }, { withNone: true });
@@ -635,16 +755,19 @@ async function newNotebookSheet() {
       onclick: () => { shelfId = id; paintShelves(); } }, text);
     shelfChips.replaceChildren(chip("", "Sin estantería"), ...list.map(sh => chip(sh.id, sh.name)),
       el("button", { class: "chip", type: "button", "data-k": "new", onclick: async () => {
-        const sh = await newShelf(); reopen();
+        const sh = await newShelf(); step = 2; reopen();
         if (sh) shelfId = sh.id;
         await paintShelves();
       } }, "+ Nueva"));
   };
   await paintShelves();
   const shelfRow = el("div", { class: "field" }, "Estantería", shelfChips);
-  body = [
+  step1 = [
     el("label", { class: "field" }, "Nombre", name),
-    picker.node,
+    el("div", { class: "cover-big" }, picker.node),
+    el("div", { class: "row end" }, el("button", { class: "btn small", onclick: () => { step = 2; reopen(); } }, "Siguiente")),
+  ];
+  body = step2 = [
     el("div", { class: "field" }, "Hojas", papers),
     pdf.node,
     countLabel,
@@ -652,7 +775,7 @@ async function newNotebookSheet() {
     fillHint,
     viewRow,
     shelfRow,
-    el("div", { class: "row end" }, el("button", { class: "btn small", onclick: oneTap(async () => {
+    el("div", { class: "row end" }, el("button", { class: "btn ghost small", onclick: () => { step = 1; reopen(); } }, "Atrás"), el("button", { class: "btn small", onclick: oneTap(async () => {
       const label = title();
       const raw = parseInt(count.value);
       const want = Math.max(1, Math.min(500, Number.isFinite(raw) ? raw : 60));
@@ -756,19 +879,112 @@ function openViewSheet(meta, { firstTime = false } = {}) {
       }) }, "Guardar")),
   ]);
 }
-function paperChips(get, set, { withNone = false } = {}) {
-  const list = withNone ? ["ninguna", ...PAPERS] : PAPERS;
-  const papers = el("div", { class: "papers" }, ...list.map(s =>
-    el("button", { class: paperClass(s), "data-k": s, hidden: s === "ninguna", "aria-pressed": String(s === get()), onclick: e => {
-      set(s); papers.querySelectorAll(".paper").forEach(p => p.setAttribute("aria-pressed", String(p === e.currentTarget)));
-    } }, el("span", { text: PAPER_LABEL[s] }))));
-  // "Ninguna" solo tiene sentido si hay PDF subidos para armar las hojas
-  papers.showNone = on => {
-    const b = papers.querySelector('[data-k="ninguna"]'); if (!b) return;
-    b.hidden = !on;
-    if (!on && get() === "ninguna") papers.querySelector('[data-k="rayada"]')?.click();
+/* Elegir hoja: un interruptor "Para tipear / A lápiz" y debajo solo las hojas de ese modo,
+   en tres grupos (básicas, organización y estudio). */
+const TYPE_TWIN = { lisa: "tipeable", rayada: "tipeable", punteada: "tipeable-punteada", cuadriculada: "tipeable-cuadriculada" };
+const isTypingPaper = s => s.startsWith("tipeable") || TEMPLATE_KEYS.includes(s);
+function paperTwin(s, mode) {
+  if (s === "ninguna") return s;
+  if (mode === "tipear") return isTypingPaper(s) ? s : s.endsWith("-lapiz") ? s.replace(/-lapiz$/, "") : TYPE_TWIN[s] || "tipeable";
+  if (!isTypingPaper(s)) return s;
+  if (TEMPLATE_KEYS.includes(s)) return s + "-lapiz";
+  return { tipeable: "rayada", "tipeable-punteada": "punteada", "tipeable-cuadriculada": "cuadriculada" }[s] || "rayada";
+}
+const svgThumb = body => `url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 60 80' fill='none' stroke='%23C9BCD3' stroke-width='1'>${body}</svg>`).replace(/%2523/g, "%23")}")`;
+const L = (x1, y1, x2, y2) => `<path d='M${x1} ${y1}H${x2}'/>`.replace(`H${x2}`, y1 === y2 ? `H${x2}` : `L${x2} ${y2}`);
+const rowsSvg = (x, w, y0, y1, g = 5) => { let o = ""; for (let y = y0; y <= y1; y += g) o += `<path d='M${x} ${y}h${w}'/>`; return o; };
+const TPL_THUMBS = {
+  eisenhower: `<rect x='6' y='10' width='23' height='31' fill='%23F7E1E3'/><rect x='31' y='10' width='23' height='31' fill='%23EDF2EA'/><rect x='6' y='43' width='23' height='31' fill='%23FBEFDD'/><rect x='31' y='43' width='23' height='31' fill='%23ECEEF6'/>`,
+  cornell: `<path d='M22 12v48' stroke='%239A72B5'/>${rowsSvg(6, 14, 16, 58)}${rowsSvg(25, 29, 16, 58)}<rect x='6' y='62' width='48' height='12' fill='%23F1E9F5'/>`,
+  mapa: `<path d='M30 42L13 18M30 42L13 42M30 42L13 66M30 42L47 18M30 42L47 42M30 42L47 66' stroke='%23B79CCB'/><ellipse cx='30' cy='42' rx='10' ry='6' fill='%23F1E9F5' stroke='%239A72B5'/>${["8 14","8 38","8 62","42 14","42 38","42 62"].map(p => `<rect x='${p.split(" ")[0]}' y='${p.split(" ")[1]}' width='11' height='8' fill='white'/>`).join("")}`,
+  esquema: `${rowsSvg(6, 48, 14, 74)}<path d='M12 12v62M18 12v62' stroke='%23B8AEBF' stroke-dasharray='1.5 2'/>`,
+  comparativa: `<rect x='6' y='10' width='48' height='7' fill='%23F1E9F5'/>${rowsSvg(6, 48, 17, 74, 7)}<path d='M17 10v63M29 10v63M41 10v63'/>`,
+  cajas: `${[[6,10],[31,10],[6,32],[31,32],[6,54],[31,54]].map(([x,y]) => `<rect x='${x}' y='${y}' width='23' height='20'/><rect x='${x}' y='${y}' width='23' height='5' fill='%23F1E9F5'/>`).join("")}`,
+  linea: `<path d='M18 12v62' stroke='%239A72B5' stroke-width='1.6'/>${[16,28,40,52,64].map(y => `<circle cx='18' cy='${y}' r='2' fill='white' stroke='%239A72B5'/><path d='M23 ${y}h30M6 ${y}h8'/>`).join("")}`,
+  tarjetas: `${[10,24,38,52,66].map(y => `<rect x='6' y='${y}' width='48' height='11'/><path d='M30 ${y}v11' stroke='%239A72B5' stroke-dasharray='1.5 1.5'/>`).join("")}`,
+  feynman: `<rect x='6' y='10' width='48' height='8' fill='%23F1E9F5'/><rect x='6' y='21' width='48' height='22'/><rect x='6' y='46' width='48' height='12'/><rect x='6' y='61' width='48' height='14'/>`,
+  sketchnote: `<rect x='10' y='8' width='40' height='9' fill='%23F1E9F5' stroke='%239A72B5'/><path d='M14 30c6-8 14 4 20-3M16 48c4 4 10 4 14 0' stroke='%23B79CCB'/><circle cx='24' cy='40' r='5' stroke='%23B79CCB'/>${rowsSvg(42, 12, 24, 52, 5)}<rect x='41' y='58' width='13' height='16' fill='%23F1E9F5'/>`,
+};
+function paperChips(get, set, { withNone = false, multi = null } = {}) {
+  // multi: { list(), toggle(s), convert(mode) } para elegir varias hojas en orden (Agregar hojas)
+  let mode = isTypingPaper(get()) && get() !== "ninguna" ? "tipear" : "lapiz";
+  const wrap = el("div", { class: "paper-pick" });
+  const label = s => s === "tipeable" ? "Rayas" : s === "tipeable-punteada" ? "Puntos" : s === "tipeable-cuadriculada" ? "Cuadros" : PAPER_LABEL[s.replace(/-lapiz$/, "")];
+  const btn = s => {
+    const pos = multi ? multi.list().indexOf(s) : -1;
+    const base = s.replace(/-lapiz$/, ""), b = el("button", { class: paperClass(s), "data-k": s, "aria-pressed": String(multi ? pos >= 0 : s === get()),
+      onclick: () => { if (multi) multi.toggle(s); else set(s); paint(); } },
+      el("span", { text: label(s) }), pos >= 0 ? el("b", { class: "paper-order", text: String(pos + 1) }) : null);
+    if (TPL_THUMBS[base]) b.style.backgroundImage = svgThumb(TPL_THUMBS[base]);
+    return b;
   };
-  return papers;
+  const sw = el("div", { class: "seg paper-mode", role: "group", "aria-label": "Tipo de hoja" },
+    ...[["tipear", "Para tipear"], ["lapiz", "A lápiz"]].map(([k, t]) => el("button", { "data-k": k, text: t, onclick: () => {
+      if (mode === k) return; mode = k; PAPER_MODE = k; store.setPref("paperMode", k);
+      // con varias elegidas se pueden mezclar: cambiar de modo no toca las que ya marcaste
+      if (!multi) set(paperTwin(get(), k));
+      paint();
+    } })));
+  let showNone = false;
+  function paint() {
+    sw.querySelectorAll("button").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.k === mode)));
+    const basic = mode === "tipear" ? ["tipeable", "tipeable-punteada", "tipeable-cuadriculada"] : ["lisa", "rayada", "punteada", "cuadriculada"];
+    const suf = mode === "tipear" ? "" : "-lapiz";
+    const grid = list => el("div", { class: "papers" }, ...list.map(btn));
+    wrap.replaceChildren(sw,
+      el("small", { class: "paper-group", text: "Hojas" }), grid([...(withNone && showNone ? ["ninguna"] : []), ...basic]),
+      el("small", { class: "paper-group", text: "Organización" }), grid(ORG_KEYS.map(k => k + suf)),
+      el("small", { class: "paper-group", text: "Estudio" }), grid(STUDY_KEYS.map(k => k + suf)));
+  }
+  paint();
+  wrap.repaint = paint;
+  // "Ninguna" solo tiene sentido si hay PDF subidos para armar las hojas
+  wrap.showNone = on => {
+    showNone = !!on;
+    if (!on && get() === "ninguna") set(mode === "tipear" ? "tipeable" : "rayada");
+    paint();
+  };
+  return wrap;
+}
+
+/* Contratapa: el mismo editor de la portada, sin el nombre; va como última hoja */
+async function backCoverSheet() {
+  if (!R.viewer || !R.meta) return;
+  const m = R.meta;
+  let body;
+  const reopen = () => openSheet("Contratapa", body);
+  const initial = m.backDesign ? { ...m.backDesign, ...(m.backDesign.kind === "lin" ? { design: (await loadLinCovers())[m.backDesign.i] } : {}) }
+    : m.coverDesign ? { ...m.coverDesign, title: false, stickers: [], ...(m.coverDesign.kind === "lin" ? { design: (await loadLinCovers())[m.coverDesign.i] } : {}) } : null;
+  let own = null;
+  if (initial?.kind === "own") {
+    const f = await store.getFile("back:" + m.id).catch(() => null) || (!m.backDesign ? await store.getFile("cover-orig:" + m.id).catch(() => null) : null);
+    if (f) own = { file: f, orig: (await store.getFile("back-orig:" + m.id).catch(() => null)) || f };
+  }
+  const picker = await coverPicker({ initial: { ...(initial || {}), back: true, title: false }, initialOwn: own, title: () => "", reopen });
+  body = [
+    el("p", { class: "muted small-hint", text: m.backMade ? "Cambia la contratapa del cuaderno. Va siempre como última hoja." : "Arranca igual que tu portada, sin el nombre. Va como última hoja." }),
+    picker.node,
+    el("div", { class: "row end" },
+      m.backMade ? el("button", { class: "btn ghost small", onclick: oneTap(async () => {
+        if (!await confirmBox("¿Quitar la contratapa?", "Se borra la última hoja.", "Quitar", true)) return reopen();
+        await runPageOp("deletePage", [], Math.max(1, R.viewer.pagesCount - 1), "Contratapa quitada", R.viewer.pagesCount - 1);
+        delete m.backMade; delete m.backDesign; await store.putDoc(m);
+      }) }, "Quitar contratapa") : null,
+      el("button", { class: "btn small", onclick: oneTap(async () => {
+        const { cover, own: o } = picker.state();
+        if (cover.kind === "none") { closeSheet(); return; }
+        closeSheet();
+        let size = null;
+        try { const vp = (await R.pdf.getPage(R.pdf.numPages)).getViewport({ scale: 1 }); size = [vp.width, vp.height]; } catch {}
+        const jpg = await coverJpg({ ...cover, back: true }, o, "", size);
+        const replace = !!m.backMade, total = R.viewer.pagesCount;
+        await runPageOp("setBackCover", [jpg, replace], total + (replace ? 0 : 1), replace ? "Contratapa cambiada" : "Contratapa lista");
+        m.backMade = true; m.backDesign = { ...coverMeta(cover), title: false, back: true };
+        if (cover.kind === "own" && o?.file) { await store.putFile("back:" + m.id, o.file); await store.putFile("back-orig:" + m.id, o.orig || o.file); }
+        await store.putDoc(m);
+      }) }, m.backMade ? "Guardar" : "Poner contratapa")),
+  ];
+  reopen();
 }
 
 /* "Portada y hojas" de un cuaderno que ya existe: cambiar o quitar la portada y la cantidad de hojas */
@@ -935,6 +1151,7 @@ async function drawCoverTop(g, W, H, cover, text) {
   for (const d of list) drawDeco(g, W, H, d.k, d.color || (onColor ? cover.color.ink : "#FFFFFF"), d.color ? 0.9 : onColor ? 0.16 : 0.85, d.fade);
   const font = cover.font;
   const sk = { starColor: cover.starColor, starFade: cover.starFade, noStar: cover.noStar, titleColor: cover.titleColor };
+  if (cover.back) { await drawCoverStickers(g, W, H, cover.stickers); return; } // contratapa: sin nombre
   if (onColor) {
     // con un color elegido para el recuadro se dibuja siempre; si no, solo cuando hay adornos (para que se lea)
     const fade = cover.boxFade || 0;
@@ -1061,6 +1278,9 @@ $("#libMenuBtn").onclick = () => openSheet("Opciones", [
       toast(R.girarRevista ? "Revista o libro se pone horizontal sola" : "Revista o libro ya no gira sola");
     }, { on: R.girarRevista, sub: R.girarRevista ? "Prendida: en esa vista la pantalla se acuesta sola" : "Apagada" })),
   syncMenu(),
+  group("Herramientas",
+    menuItem("i-file", "Mis marcas de agua", () => marksSheet(), { sub: "Escribe tu marca o sube tu logo" }),
+    menuItem("i-file", "Marca de agua a un PDF", () => watermarkTool(), { sub: "Eliges un PDF, le pones tu marca y lo descargas. No se suma a tu biblioteca" })),
   group("Copia de seguridad",
     menuItem("i-down", "Hacer una copia", () => makeBackup(), { sub: "Todos tus cuadernos en un archivo, para guardarlo en Drive" }),
     menuItem("i-up", "Recuperar una copia", () => { closeSheet(); $("#backupInput").click(); }, { sub: "Suma los cuadernos de un archivo de copia" })),
@@ -1281,9 +1501,11 @@ const R = {
     pen: { color: "#2F2A36", size: 2 },
     marker: { color: "#FFF176", size: 14 },
     text: { color: "#2F2A36", size: 14 },
+    graffiti: { color: "#D9768F", size: 16, style: "corazon" },
   },
 };
 
+const PAPER_BGS = [["", "Blanco"], ["#FBF4E6", "Crema"], ["#FFF8DC", "Amarillo"], ["#FBE9EE", "Rosa"], ["#F1EAF7", "Lila"], ["#E8F2FA", "Celeste"], ["#EAF4E6", "Verde"]];
 const PEN_COLORS = ["#2F2A36", "#6B4D84", "#9A72B5", "#D9768F", "#C0504D", "#E39A57", "#6E9E6A", "#4F8DBF"];
 const MARK_COLORS = ["#FFF176", "#E3D0F0", "#F8C8D4", "#CDEBC5", "#C6E2F5", "#F7D9B5"];
 
@@ -1320,8 +1542,18 @@ async function removeLock(d) {
   delete d.lock; await store.putDoc(d); renderLibrary(); toast("Candado quitado");
 }
 
+/* Seguro: si la app se trabó o se cerró mientras abría un cuaderno, la próxima vez se abre en vista continua. */
+const OPENING_KEY = "cuaderno-abriendo";
+const openingNow = () => { try { return JSON.parse(localStorage.getItem(OPENING_KEY) || "null"); } catch { return null; } };
+const markOpening = id => { try { id ? localStorage.setItem(OPENING_KEY, JSON.stringify({ id, t: Date.now() })) : localStorage.removeItem(OPENING_KEY); } catch {} };
 async function openDoc(id) {
   const pre = await store.getDoc(id);
+  const hung = openingNow()?.id === id;
+  if (hung && pre) {
+    pre.lastView = "continua"; if (pre.openView && pre.openView !== "continua") pre.openView = "continua";
+    await store.putDoc(pre);
+    await store.setPref("view", { ...(await store.getPref("view", {})), scroll: 0, spread: 0 });
+  }
   if (pre?.lock && !unlocked.has(id)) {
     if (!await checkPin(pre)) return;
     unlocked.add(id);
@@ -1362,7 +1594,11 @@ async function openDoc(id) {
       } catch (e) { console.warn(e); bytes = new Uint8Array(await blob.arrayBuffer()); }
       meta.checksFixed = CHECKS_FIX; await store.putDoc(meta);
     }
+    markOpening(id);
     await loadPdf(bytes, meta.lastPage || 1);
+    // se borra cuando la app sigue respondiendo un rato después de abrir
+    { const t0 = Date.now(); const ok = () => { if (R.meta?.id !== id) return; if (Date.now() - t0 < 4000) requestAnimationFrame(ok); else markOpening(null); }; requestAnimationFrame(ok); }
+    if (hung) setTimeout(() => toast("La última vez se trabó al abrirse, así que lo abrí en vista continua", 5000), 800);
     if (meta.accent === "auto" && !meta.autoAccent) { await refreshAutoAccent(meta); applyDocAccent(meta); saveMetaSoon(); }
     if (!meta.secciones) { meta.secciones = await outlineTitles(R.pdf); saveMetaSoon(); }
     if (R.pendingSeccion) await jumpToSection(R.pendingSeccion);
@@ -1410,7 +1646,7 @@ async function loadPdf(bytes, page = 1) {
     markDirty();
   });
   bus.on("annotationlayerrendered", ({ source }) => { addPhotoSlots(source).catch(e => console.warn(e)); });
-  bus.on("pagerendered", ({ source }) => { addPhotoSlots(source).catch(e => console.warn(e)); });
+  bus.on("pagerendered", ({ source }) => { addPhotoSlots(source).catch(e => console.warn(e)); renderAudioChips(source.div, source.id); renderCards(source.div, source.id); });
   bus.on("pagesinit", () => {
     applyView();
     viewer.currentPageNumber = Math.min(R.jumpPage || page, viewer.pagesCount);
@@ -1494,7 +1730,7 @@ document.addEventListener("visibilitychange", () => { if (document.visibilitySta
 window.addEventListener("pagehide", () => saveNow());
 
 async function closeReader() {
-  stopReading(); unlocked.clear();
+  stopReading(); unlocked.clear(); markOpening(null);
   applyOrientation(null);
   await saveNow();
   // portada actualizada
@@ -2247,7 +2483,11 @@ async function buildSidebar() {
     pumpThumbs();
   }, { root: box, rootMargin: "300px" });
   for (let i = 1; i <= pdf.numPages; i++) {
-    const b = el("button", { class: "thumb", "data-page": i, onclick: () => { if (!box.classList.contains("reordering")) goTo(i); } }, el("div", { class: "ph" }), el("span", { class: "n", text: String(i) }));
+    const b = el("button", { class: "thumb", "data-page": i, onclick: e => {
+      if (box.classList.contains("reordering")) return;
+      if (e.target.closest(".th-menu")) { e.stopPropagation(); pageMenu(+b.querySelector(".n").textContent); return; }
+      goTo(i);
+    } }, el("div", { class: "ph" }), el("span", { class: "n", text: String(i) }), el("span", { class: "th-menu", role: "button", "aria-label": "Opciones de la hoja " + i }, icon("i-dots")));
     box.append(b); thumbObserver.observe(b);
   }
   // ordenar desde acá: mantener apretada una hoja y arrastrarla; Guardar o Deshacer
@@ -2319,37 +2559,57 @@ function renderMarks() {
   const box = $("#tab-marks"); if (!R.meta) return;
   const marks = (R.meta.bookmarks || []).slice().sort((a, b) => a.page - b.page);
   box.replaceChildren(...(marks.length ? marks.map(m => el("div", { class: "mark" },
-    el("button", { class: "ol-item", onclick: () => goTo(m.page) }, m.label || `Página ${m.page}`, " ", el("small", { text: `p. ${m.page}` })),
-    el("button", { class: "icon-btn", "aria-label": "Quitar marcador", onclick: () => toggleBookmark(m.page) }, icon("i-close"))))
-    : [el("p", { class: "side-empty", text: "Toca la estrella de arriba para guardar la página donde estás." })]));
+    el("button", { class: "ol-item", onclick: () => goTo(m.page) }, el("i", { class: "tag-dot", style: `background:${m.color || "var(--acc)"}` }), " ", m.label || `Página ${m.page}`, " ", el("small", { text: `p. ${m.page}` })),
+    el("button", { class: "icon-btn", "aria-label": "Quitar pestaña", onclick: async () => { R.meta.bookmarks = R.meta.bookmarks.filter(x => x !== m); await store.putDoc(R.meta); updateBookmarkBtn(); renderMarks(); } }, icon("i-close"))))
+    : [el("p", { class: "side-empty", text: "Toca la estrella de arriba para ponerle una pestaña a la página donde estás." })]));
 }
 function updateBookmarkBtn() {
   const n = R.viewer?.currentPageNumber;
   const on = !!R.meta?.bookmarks?.some(m => m.page === n);
   $("#bookmarkBtn").classList.toggle("on", on);
-  $("#bookmarkBtn").setAttribute("aria-label", on ? "Quitar marcador" : "Marcar esta página");
+  $("#bookmarkBtn").setAttribute("aria-label", on ? "Editar la pestaña de esta página" : "Poner una pestaña en esta página");
+  renderTabStrip();
+}
+/* pestañas de colores al costado: son los marcadores, con color */
+function renderTabStrip() {
+  const box = $("#tabStrip"); if (!box) return;
+  const marks = (R.meta?.bookmarks || []).slice().sort((a, b) => a.page - b.page), n = R.viewer?.currentPageNumber;
+  box.hidden = !marks.length || R.meta?.hideTabs;
+  box.replaceChildren(...marks.map((m, i) => el("button", { class: "side-tab" + (m.page === n ? " on" : ""),
+    style: `background:${m.color || TAG_COLORS[i % TAG_COLORS.length]}`, "aria-label": `Ir a ${m.label || "la página " + m.page}`, title: m.label || `Página ${m.page}`,
+    onclick: () => goTo(m.page) }, el("span", { text: m.label || String(m.page) }))));
 }
 async function toggleBookmark(page) {
   const m = R.meta; m.bookmarks ||= [];
-  const i = m.bookmarks.findIndex(b => b.page === page);
-  if (i >= 0) { m.bookmarks.splice(i, 1); toast("Marcador quitado"); }
-  else {
-    const label = await ask("Nuevo marcador", { label: "Nombre (opcional)", value: `Página ${page}`, ok: "Guardar" });
-    if (label === null) return;
-    m.bookmarks.push({ page, label: label.trim() || `Página ${page}` }); toast("Página marcada ★");
-  }
-  await store.putDoc(m); updateBookmarkBtn(); renderMarks();
+  const cur = m.bookmarks.find(b => b.page === page);
+  let color = cur?.color || TAG_COLORS[m.bookmarks.length % TAG_COLORS.length];
+  const name = el("input", { type: "text", value: cur?.label || `Página ${page}`, maxlength: "30", "aria-label": "Nombre de la pestaña" });
+  const dots = el("div", { class: "tag-colors" }, ...TAG_COLORS.map(c => el("button", { class: "tag-color" + (c === color ? " on" : ""), style: `background:${c}`, "aria-label": "Color " + c, onclick: e => {
+    color = c; dots.querySelectorAll(".tag-color").forEach(b => b.classList.toggle("on", b === e.currentTarget)); } })));
+  const done = async msg => { await store.putDoc(m); updateBookmarkBtn(); renderMarks(); closeSheet(); toast(msg); };
+  const save = () => {
+    const label = name.value.trim() || `Página ${page}`;
+    if (cur) Object.assign(cur, { label, color }); else m.bookmarks.push({ page, label, color });
+    done(cur ? "Pestaña cambiada" : "Pestaña puesta");
+  };
+  name.addEventListener("keydown", e => { if (e.key === "Enter") save(); });
+  openSheet(cur ? "Pestaña de esta página" : "Nueva pestaña", [
+    el("div", { class: "tag-new" }, name, dots, el("button", { class: "btn", onclick: save }, "Guardar"),
+      cur ? el("button", { class: "btn ghost", onclick: () => { m.bookmarks.splice(m.bookmarks.indexOf(cur), 1); done("Pestaña quitada"); } }, "Quitar pestaña") : null),
+  ]);
+  setTimeout(() => name.select(), 50);
 }
 $("#bookmarkBtn").onclick = () => R.viewer && toggleBookmark(R.viewer.currentPageNumber);
 
 /* ---------- herramientas ---------- */
-const TOOL_MODE = { type: ED.NONE, pen: ED.INK, marker: ED.HIGHLIGHT, text: ED.FREETEXT, image: ED.STAMP, sign: ED.STAMP, eraser: ED.INK };
-document.querySelectorAll(".tool").forEach(b => b.onclick = () => {
+const TOOL_MODE = { type: ED.NONE, graffiti: ED.NONE, pen: ED.INK, marker: ED.HIGHLIGHT, text: ED.FREETEXT, image: ED.STAMP, sign: ED.STAMP, eraser: ED.INK };
+document.querySelectorAll(".tool[data-tool]").forEach(b => b.onclick = async () => {
   const t = b.dataset.tool;
+  if (MS.on) await stopMultiSelect();
   if (t === "image") { $("#imageInput").click(); return; }
   if (t === "sign") { signatureDialog(); return; }
   if (t === R.tool && (t === "pen" || t === "marker" || t === "text")) { $("#toolOpts").hidden = !$("#toolOpts").hidden; return; }
-  if (t === R.tool && t === "type" && R.viewer) { typeFontSheet(); return; }
+  if (t === R.tool && t === "type" && R.viewer) { const b = $("#toolOpts"); if (b.hidden) showToolOpts(true); else b.hidden = true; return; }
   setTool(t);
 });
 
@@ -2365,8 +2625,8 @@ function dispatchParam(type, value) { R.bus?.dispatch("switchannotationeditorpar
 
 async function setTool(t) {
   R.tool = t;
-  document.querySelectorAll(".tool").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.tool === t)));
-  container.classList.toggle("drawing", t === "pen" || t === "eraser");
+  document.querySelectorAll(".tool[data-tool]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.tool === t)));
+  container.classList.toggle("drawing", t === "pen" || t === "eraser" || t === "graffiti");
   container.classList.toggle("erasing", t === "eraser");
   container.classList.toggle("slots-on", t === "type");
   $("#delSelBtn").hidden = true;
@@ -2381,22 +2641,73 @@ function applyToolParams() {
   if (t === "marker") { dispatchParam(EP.HIGHLIGHT_COLOR, p.color); dispatchParam(EP.HIGHLIGHT_THICKNESS, p.size); }
   if (t === "text") { dispatchParam(EP.FREETEXT_COLOR, p.color); dispatchParam(EP.FREETEXT_SIZE, p.size); }
 }
-function showToolOpts() {
+/* Panel de colores (como el de Kilonotes): los de la herramienta, los usados hace poco y paletas con nombre */
+const PALETTES = [
+  ["Pastel", ["#F8C8D4", "#F7D9B5", "#FFF1A8", "#CDEBC5", "#C6E2F5", "#E3D0F0"]],
+  ["Morandi", ["#B5A397", "#A3A79A", "#8E9AA6", "#C4A49B", "#9C8BA3", "#D2C4B5"]],
+  ["Cálidos", ["#C0504D", "#E06C5A", "#E39A57", "#E3C157", "#A86B4C", "#D9768F"]],
+  ["Fríos", ["#4F8DBF", "#3E9C9A", "#6E9E6A", "#5B6FB5", "#7FB3D5", "#2F4858"]],
+  ["Lin", ["#2F2A36", "#6B4D84", "#9A72B5", "#E3D0F0", "#FAF6F2", "#D9768F"]],
+];
+function colorPanel(t) {
+  const p = R.toolPrefs[t]; if (!p) return;
+  const list = t === "marker" ? MARK_COLORS : PEN_COLORS;
+  const pick = c => { p.color = c; R.recentColors = [c, ...(R.recentColors || []).filter(x => x.toLowerCase() !== c.toLowerCase())].slice(0, 8);
+    store.setPref("recentColors", R.recentColors); applyToolParams(); store.setPref("tools", R.toolPrefs); closeSheet(); showToolOpts(); };
+  const row = (title, cols) => cols.length ? el("div", { class: "pal-row" }, el("h3", { text: title }), el("div", { class: "swatches pal" },
+    ...cols.map(c => el("button", { class: "sw", style: `background:${c}`, "aria-label": "Color " + c, "aria-pressed": String(c.toLowerCase() === p.color.toLowerCase()), onclick: () => pick(c) })))) : null;
+  openSheet(t === "marker" ? "Color del resaltador" : t === "text" ? "Color de la nota" : t === "graffiti" ? "Color del grafiti" : "Color del lápiz", [
+    row("Los de siempre", list),
+    row("Usados hace poco", R.recentColors || []),
+    ...(t === "marker" ? [] : PALETTES.map(([n, cols]) => row(n, cols))),
+    el("div", { class: "row" },
+      el("button", { class: "btn ghost small", onclick: async () => {
+        const c = await pickColor(PHOTO_UI, { title: "Otro color", current: p.color, presets: list.map(x => [x, x]) });
+        if (c) pick(c); } }, icon("i-palette"), "Otro color"),
+      el("button", { class: "btn ghost small", onclick: () => { closeSheet(); $("#toolOpts").hidden = true; R.picking = t; container.classList.add("picking"); toast("Toca la hoja donde está el color que quieres", 3000); } }, icon("i-drop"), "Tomar de la hoja")),
+  ]);
+}
+function showToolOpts(force = false) {
   const t = R.tool, box = $("#toolOpts"), p = R.toolPrefs[t];
+  $("#typeOpts").hidden = t !== "type"; $("#sizePresets").hidden = true; $("#graffitiStyles").hidden = true;
+  if (t === "type") {
+    // Tipear: la letra y las casillas (solo al tocar Tipear otra vez)
+    if (!force) { box.hidden = true; return; }
+    box.hidden = false;
+    $("#optHint").textContent = ""; $("#optsName").textContent = "Tipear";
+    $("#swatches").hidden = true; $("#sizeRange").parentElement.hidden = true; $("#fancyTextBtn").hidden = true; $("#whiteoutBtn").hidden = true;
+    $("#typeFontBtn span").textContent = "Letra: " + (typeFont(R.meta?.typeFont)?.name || "la del PDF");
+    return;
+  }
   const hints = {
     pen: "Dibuja con el dedo o el lápiz. Con dos dedos haces zoom.",
     marker: "Pasa por encima del texto o dibuja libre para resaltar.",
     text: "Toca la página donde quieras escribir una nota.",
-    eraser: "Toca un trazo, nota, imagen o resaltado para borrarlo.",
+    graffiti: "Dibuja una línea y se llena de corazones, estrellas o tus stickers.",
+    eraser: "Toca un trazo, nota, imagen o resaltado para borrarlo. Con Partes, pasa el dedo y borra solo ese pedazo.",
   };
   if (!p && t !== "eraser") { box.hidden = true; return; }
   box.hidden = false;
-  $("#optHint").textContent = hints[t] || "";
-  $("#fancyTextBtn").hidden = t !== "text";
+  $("#optsName").textContent = { pen: "Lápiz", marker: "Resaltar", text: "Nota", eraser: "Borrar", graffiti: "Grafiti" }[t] || "";
+  $("#optHint").textContent = "";
+  if (hints[t] && !R.hintsSeen?.[t]) { R.hintsSeen = { ...(R.hintsSeen || {}), [t]: 1 }; store.setPref("hintsSeen", R.hintsSeen); toast(hints[t], 3200); }
+  $("#fancyTextBtn").hidden = t !== "text"; $("#sizePresets").hidden = true; $("#graffitiStyles").hidden = true;
+  $("#whiteoutBtn").hidden = t !== "eraser";
+  if (t === "eraser") {
+    const gs = $("#graffitiStyles"); gs.hidden = false;
+    const save = () => { store.setPref("erase", R.erase); showToolOpts(); };
+    gs.replaceChildren(
+      el("button", { class: "chip", text: "Entero", "aria-pressed": String(!R.erase.part), onclick: () => { R.erase.part = false; save(); } }),
+      el("button", { class: "chip", text: "Partes", "aria-pressed": String(R.erase.part), onclick: () => { R.erase.part = true; save(); toast("Pasa el dedo por el trazo y se borra solo esa parte", 3000); } }),
+      ...(R.erase.part ? ERASE_SIZES.map(([l, v]) => el("button", { class: "chip erase-size", "aria-label": l, title: l, "aria-pressed": String(R.erase.size === v),
+        onclick: () => { R.erase.size = v; save(); } }, el("i", { style: `width:${6 + v * 0.8}px;height:${6 + v * 0.8}px` }))) : []));
+  }
   const sw = $("#swatches"); sw.replaceChildren(); sw.hidden = !p;
   $("#sizeRange").parentElement.hidden = !p;
   if (!p) return;
   const list = t === "marker" ? MARK_COLORS : PEN_COLORS;
+  // en la barra: un botón con el color de ahora que abre todos los colores
+  sw.append(el("button", { class: "sw sw-now", style: `background:${p.color}`, "aria-label": "Color: " + p.color, onclick: () => colorPanel(t) }));
   for (const c of list) {
     sw.append(el("button", { class: "sw", style: `background:${c}`, "aria-label": "Color " + c, "aria-pressed": String(c.toLowerCase() === p.color.toLowerCase()),
       onclick: () => { p.color = c; applyToolParams(); showToolOpts(); store.setPref("tools", R.toolPrefs); } }));
@@ -2410,11 +2721,430 @@ function showToolOpts() {
   } }));
   sw.append(el("button", { class: "sw sw-drop", "aria-label": "Cuentagotas: tomar un color de la hoja", title: "Cuentagotas",
     onclick: () => { box.hidden = true; R.picking = t; container.classList.add("picking"); toast("Toca la hoja donde está el color que quieres", 3000); } }, icon("i-drop")));
+  const gs = $("#graffitiStyles"); gs.hidden = t !== "graffiti" && t !== "pen";
+  if (t === "pen") gs.replaceChildren(el("button", { class: "chip", text: "Línea recta", "aria-pressed": String(!!p.straight),
+    onclick: () => { p.straight = !p.straight; store.setPref("tools", R.toolPrefs); showToolOpts(); if (p.straight) toast("Arrastra de un punto a otro y queda una línea recta", 3000); } }));
+  if (t === "graffiti") gs.replaceChildren(...GRAFFITI.map(([k, l]) => el("button", { class: "chip", text: l, "aria-label": k, "aria-pressed": String(p.style === k),
+    onclick: async () => {
+      if (k === "sticker") { const url = await pickStickerFor(); if (!url) return; p.sticker = url; }
+      p.style = k; store.setPref("tools", R.toolPrefs); showToolOpts(); } })));
+  const sp = $("#sizePresets"); sp.hidden = t !== "text";
+  if (t === "text") sp.replaceChildren(...[["Título", 30], ["Subtítulo", 20], ["Texto", 13]].map(([l, v]) => el("button", { class: "chip", text: l, "aria-pressed": String(+p.size === v),
+    onclick: () => { p.size = v; applyToolParams(); store.setPref("tools", R.toolPrefs); showToolOpts(); } })));
   const r = $("#sizeRange");
-  const ranges = { pen: [1, 12], marker: [6, 30], text: [8, 40] };
+  const ranges = { pen: [1, 12], marker: [6, 30], text: [8, 40], graffiti: [8, 40] };
   [r.min, r.max] = ranges[t]; r.value = p.size;
   $("#sizeLabel").textContent = t === "text" ? "Tamaño" : "Grosor";
 }
+{ // la hoja no queda debajo de la barra de herramientas
+  let last = -1;
+  const fit = () => {
+    const d = document.querySelector(".dock-wrap"); if (!d || $("#reader").hidden) return;
+    const h = $("#reader").classList.contains("lectura") ? 0 : Math.max(0, Math.round(innerHeight - d.getBoundingClientRect().top + 6));
+    if (h === last) return; last = h;
+    $("#reader").style.setProperty("--dock-h", h + "px");
+    if (R.viewer) requestAnimationFrame(() => { const s = R.viewer.currentScaleValue; if (typeof s === "string" && /page|auto/.test(s)) R.viewer.currentScaleValue = s; });
+  };
+  new ResizeObserver(fit).observe(document.querySelector(".dock-wrap"));
+  addEventListener("resize", fit);
+  new MutationObserver(fit).observe($("#reader"), { attributes: true, attributeFilter: ["class", "hidden"] });
+}
+/* ---------- notas de voz ----------
+   Se graban con el micrófono y quedan como un botoncito sobre la hoja (fuera del PDF): se tocan
+   para escuchar, se arrastran para moverlas y con ⋯ se renombran o borran. El audio se guarda
+   en este dispositivo, junto al cuaderno. */
+async function recordSheet() {
+  if (!R.viewer) return;
+  if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) { toast("Este navegador no deja grabar audio"); return; }
+  const page = R.viewer.currentPageNumber;
+  let rec = null, chunks = [], t0 = 0, timer = 0, stream = null, blob = null;
+  const time = el("div", { class: "rec-time", text: "0:00" });
+  const btn = el("button", { class: "rec-btn", "aria-label": "Grabar" }, el("span"));
+  const save = el("div", { class: "rec-save", hidden: true });
+  const fmt = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+  const stopAll = () => { clearInterval(timer); stream?.getTracks().forEach(t => t.stop()); stream = null; };
+  btn.onclick = async () => {
+    if (rec?.state === "recording") { rec.stop(); return; }
+    try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); }
+    catch { toast("No me dejaron usar el micrófono. Revisa el permiso de la app.", 4000); return; }
+    chunks = []; rec = new MediaRecorder(stream);
+    rec.ondataavailable = e => e.data.size && chunks.push(e.data);
+    rec.onstop = () => {
+      stopAll(); btn.classList.remove("on");
+      blob = new Blob(chunks, { type: rec.mimeType || "audio/webm" });
+      const dur = (Date.now() - t0) / 1000, n = (R.meta.audios || []).length + 1;
+      const name = el("input", { type: "text", value: `Audio ${n}`, maxlength: "40", "aria-label": "Nombre del audio" });
+      const player = el("audio", { controls: true, src: URL.createObjectURL(blob) });
+      save.replaceChildren(player, el("label", { class: "field" }, "Nombre", name),
+        el("div", { class: "row end" },
+          el("button", { class: "btn ghost small", onclick: () => { save.hidden = true; blob = null; time.textContent = "0:00"; } }, "Grabar de nuevo"),
+          el("button", { class: "btn small", onclick: async () => {
+            const a = { id: store.newId(), page, name: name.value.trim() || `Audio ${n}`, dur: Math.round(dur), x: 0.72, y: 0.04 + ((R.meta.audios || []).filter(x => x.page === page).length % 8) * 0.06 };
+            await store.putFile("audio:" + a.id, blob);
+            (R.meta.audios ||= []).push(a); await store.putDoc(R.meta);
+            closeSheet(); refreshAudioChips(); toast("Audio guardado en la hoja " + page);
+          } }, "Guardar en la hoja")));
+      save.hidden = false;
+    };
+    rec.start(); t0 = Date.now(); btn.classList.add("on"); save.hidden = true;
+    timer = setInterval(() => { time.textContent = fmt((Date.now() - t0) / 1000); }, 250);
+  };
+  openSheet("Nota de voz", [
+    el("p", { class: "muted small-hint", text: `Se guarda en la hoja ${page}. Toca el círculo para empezar y otra vez para terminar.` }),
+    el("div", { class: "rec-box" }, btn, time), save,
+  ], () => { if (rec?.state === "recording") { rec.onstop = null; rec.stop(); } stopAll(); });
+}
+let audioNow = null; // { id, el: HTMLAudioElement, chip }
+function refreshAudioChips() { document.querySelectorAll("#viewer .page").forEach(p => renderAudioChips(p, +p.dataset.pageNumber)); }
+function renderAudioChips(div, n) {
+  if (!div || !R.meta) return;
+  div.querySelector(".audio-layer")?.remove();
+  const list = (R.meta.audios || []).filter(a => a.page === n);
+  if (!list.length) return;
+  const layer = el("div", { class: "audio-layer" });
+  for (const a of list) {
+    const chip = el("div", { class: "audio-chip" + (audioNow?.id === a.id ? " playing" : ""), style: `left:${a.x * 100}%;top:${a.y * 100}%` },
+      el("button", { class: "ac-play", "aria-label": "Escuchar " + a.name }, icon(audioNow?.id === a.id ? "i-pause" : "i-play")),
+      el("span", { class: "ac-name", text: a.name }),
+      el("button", { class: "ac-more", "aria-label": "Opciones de " + a.name, onclick: e => { e.stopPropagation(); audioMenu(a); } }, icon("i-dots")));
+    chip.querySelector(".ac-play").onclick = () => playAudio(a);
+    // arrastrar para moverlo (el toque corto escucha)
+    chip.addEventListener("pointerdown", e => {
+      if (e.target.closest(".ac-more")) return;
+      e.stopPropagation();
+      const b = div.getBoundingClientRect();
+      const d = { sx: e.clientX, sy: e.clientY, x: a.x, y: a.y, w: b.width, h: b.height, moved: false };
+      const move = ev => {
+        const dx = ev.clientX - d.sx, dy = ev.clientY - d.sy;
+        if (!d.moved && Math.hypot(dx, dy) < 8) return;
+        d.moved = true; ev.preventDefault();
+        a.x = Math.min(0.85, Math.max(0.12, d.x + dx / d.w)); a.y = Math.min(0.97, Math.max(0, d.y + dy / d.h));
+        chip.style.left = a.x * 100 + "%"; chip.style.top = a.y * 100 + "%";
+      };
+      const up = () => {
+        removeEventListener("pointermove", move); removeEventListener("pointerup", up); removeEventListener("pointercancel", up);
+        if (d.moved) { store.putDoc(R.meta); const p = chip.querySelector(".ac-play"); p.dataset.skip = "1"; setTimeout(() => delete p.dataset.skip, 60); }
+      };
+      addEventListener("pointermove", move, { passive: false }); addEventListener("pointerup", up); addEventListener("pointercancel", up);
+    });
+    chip.querySelector(".ac-play").addEventListener("click", e => { if (e.currentTarget.dataset.skip) e.stopImmediatePropagation(); }, true);
+    layer.append(chip);
+  }
+  div.append(layer);
+}
+async function playAudio(a) {
+  if (audioNow?.id === a.id) { audioNow.el.pause(); audioNow = null; refreshAudioChips(); return; }
+  audioNow?.el.pause();
+  const blob = await store.getFile("audio:" + a.id);
+  if (!blob) { toast("No encontré ese audio en este dispositivo"); return; }
+  const au = new Audio(URL.createObjectURL(blob));
+  audioNow = { id: a.id, el: au };
+  au.onended = () => { if (audioNow?.id === a.id) { audioNow = null; refreshAudioChips(); } };
+  au.play().catch(() => toast("No se pudo reproducir"));
+  refreshAudioChips();
+}
+function audioMenu(a) {
+  openSheet(a.name, [
+    menuItem("i-play", audioNow?.id === a.id ? "Pausar" : "Escuchar", () => playAudio(a), { sub: a.dur ? `Dura ${Math.floor(a.dur / 60)}:${String(a.dur % 60).padStart(2, "0")}` : null }),
+    menuItem("i-note", "Cambiar nombre", async () => {
+      const n = await ask("Cambiar nombre", { label: "Nombre del audio", value: a.name });
+      if (n && n.trim()) { a.name = n.trim(); await store.putDoc(R.meta); refreshAudioChips(); }
+    }),
+    menuItem("i-download", "Descargar", async () => {
+      const blob = await store.getFile("audio:" + a.id); if (!blob) return;
+      downloadBlob(blob, safeName(a.name).replace(/\.pdf$/i, "") + (blob.type.includes("mp4") ? ".m4a" : blob.type.includes("ogg") ? ".ogg" : ".webm"));
+    }),
+    menuItem("i-trash", "Borrar", async () => {
+      if (!await confirmBox(`¿Borrar "${a.name}"?`, "Se borra la grabación.", "Borrar", true)) return;
+      if (audioNow?.id === a.id) { audioNow.el.pause(); audioNow = null; }
+      R.meta.audios = R.meta.audios.filter(x => x !== a); await store.putDoc(R.meta);
+      await store.deleteFile("audio:" + a.id); refreshAudioChips();
+    }, { danger: true }),
+  ]);
+}
+
+/* ---------- tarjetas de estudio: pregunta de un lado, respuesta del otro ----------
+   Van sobre la hoja (se tocan para darlas vuelta y se arrastran) y se repasan todas juntas desde ⋯. */
+function refreshCards() { document.querySelectorAll("#viewer .page").forEach(p => renderCards(p, +p.dataset.pageNumber)); }
+function renderCards(div, n) {
+  if (!div || !R.meta) return;
+  div.querySelector(".fc-layer")?.remove();
+  const list = (R.meta.cards || []).filter(c => c.page === n);
+  if (!list.length) return;
+  const layer = el("div", { class: "fc-layer" });
+  for (const c of list) {
+    const card = el("div", { class: "fcard", style: `left:${c.x * 100}%;top:${c.y * 100}%;--fc:${c.color}` },
+      el("div", { class: "fc-inner" },
+        el("div", { class: "fc-face fc-front" }, el("small", { text: "Pregunta" }), el("p", { text: c.front })),
+        el("div", { class: "fc-face fc-back" }, el("small", { text: "Respuesta" }), el("p", { text: c.back }))),
+      el("button", { class: "fc-more", "aria-label": "Opciones de la tarjeta", onclick: e => { e.stopPropagation(); cardMenu(c); } }, icon("i-dots")));
+    card.addEventListener("pointerdown", e => {
+      if (e.target.closest(".fc-more")) return;
+      e.stopPropagation();
+      const b = div.getBoundingClientRect();
+      const d = { sx: e.clientX, sy: e.clientY, x: c.x, y: c.y, w: b.width, h: b.height, moved: false };
+      const move = ev => {
+        const dx = ev.clientX - d.sx, dy = ev.clientY - d.sy;
+        if (!d.moved && Math.hypot(dx, dy) < 8) return;
+        d.moved = true; ev.preventDefault();
+        c.x = Math.min(0.8, Math.max(0.2, d.x + dx / d.w)); c.y = Math.min(0.9, Math.max(0, d.y + dy / d.h));
+        card.style.left = c.x * 100 + "%"; card.style.top = c.y * 100 + "%";
+      };
+      const up = () => {
+        removeEventListener("pointermove", move); removeEventListener("pointerup", up); removeEventListener("pointercancel", up);
+        if (d.moved) store.putDoc(R.meta); else card.classList.toggle("flipped");
+      };
+      addEventListener("pointermove", move, { passive: false }); addEventListener("pointerup", up); addEventListener("pointercancel", up);
+    });
+    layer.append(card);
+  }
+  div.append(layer);
+}
+function cardEditor(c = null) {
+  if (!R.viewer) return;
+  const front = el("textarea", { rows: "3", maxlength: "300", placeholder: "Ej: ¿Qué es la Bauhaus?" }); front.value = c?.front || "";
+  const back = el("textarea", { rows: "4", maxlength: "600", placeholder: "La respuesta" }); back.value = c?.back || "";
+  let color = c?.color || TAG_COLORS[5];
+  const dots = el("div", { class: "tag-colors" }, ...TAG_COLORS.map(k => el("button", { class: "tag-color" + (k === color ? " on" : ""), style: `background:${k}`, "aria-label": "Color " + k, onclick: e => {
+    color = k; dots.querySelectorAll(".tag-color").forEach(b => b.classList.toggle("on", b === e.currentTarget)); } })));
+  openSheet(c ? "Editar tarjeta" : "Tarjeta de estudio", [
+    el("label", { class: "field" }, "Frente: la pregunta", front),
+    el("label", { class: "field" }, "Dorso: la respuesta", back),
+    dots,
+    el("div", { class: "row end" }, el("button", { class: "btn small", onclick: oneTap(async () => {
+      if (!front.value.trim() || !back.value.trim()) { toast("Escribe la pregunta y la respuesta"); return; }
+      R.meta.cards ||= [];
+      if (c) Object.assign(c, { front: front.value.trim(), back: back.value.trim(), color });
+      else {
+        const n = R.viewer.currentPageNumber, same = R.meta.cards.filter(x => x.page === n).length;
+        R.meta.cards.push({ id: "c" + Date.now().toString(36), page: n, front: front.value.trim(), back: back.value.trim(), color, x: 0.5, y: Math.min(0.78, 0.06 + same * 0.2) });
+      }
+      await store.putDoc(R.meta); closeSheet(); refreshCards();
+      toast(c ? "Tarjeta cambiada" : "Tarjeta lista. Tócala para darla vuelta");
+    }) }, c ? "Guardar" : "Agregar")),
+  ]);
+  setTimeout(() => front.focus(), 200);
+}
+function cardMenu(c) {
+  openSheet("Tarjeta", [
+    menuItem("i-note", "Editar", () => cardEditor(c)),
+    menuItem("i-card", "Repasar las de este cuaderno", () => reviewCards()),
+    menuItem("i-trash", "Borrar", async () => {
+      if (!await confirmBox("¿Borrar la tarjeta?", c.front, "Borrar", true)) return;
+      R.meta.cards = R.meta.cards.filter(x => x !== c); await store.putDoc(R.meta); refreshCards();
+    }, { danger: true }),
+  ]);
+}
+/* Repaso: una por una, mezcladas; las que no sabías vuelven al final */
+function reviewCards(only = null) {
+  const all = only || (R.meta?.cards || []);
+  if (!all.length) { toast("Este cuaderno no tiene tarjetas"); return; }
+  const deck = [...all].sort(() => Math.random() - 0.5), total = deck.length, missed = [];
+  let i = 0, knew = 0;
+  const ov = el("div", { class: "fc-review", role: "dialog", "aria-label": "Repasar tarjetas" });
+  const count = el("div", { class: "fcr-count" });
+  const big = el("div", { class: "fcard big" });
+  const actions = el("div", { class: "fcr-actions" });
+  const close = () => ov.remove();
+  const show = () => {
+    if (i >= deck.length) return end();
+    const c = deck[i];
+    count.textContent = `${i + 1} de ${deck.length}`;
+    big.className = "fcard big"; big.style.setProperty("--fc", c.color);
+    big.replaceChildren(el("div", { class: "fc-inner" },
+      el("div", { class: "fc-face fc-front" }, el("small", { text: "Pregunta" }), el("p", { text: c.front })),
+      el("div", { class: "fc-face fc-back" }, el("small", { text: "Respuesta" }), el("p", { text: c.back }))));
+    actions.replaceChildren(el("button", { class: "btn", onclick: () => big.classList.add("flipped") }, "Ver respuesta"));
+    big.onclick = () => { big.classList.toggle("flipped"); if (big.classList.contains("flipped")) answerBtns(); };
+  };
+  const answerBtns = () => actions.replaceChildren(
+    el("button", { class: "btn ghost", onclick: () => { missed.push(deck[i]); i++; show(); } }, "Otra vez"),
+    el("button", { class: "btn", onclick: () => { knew++; i++; show(); } }, "La sabía"));
+  actions.addEventListener("click", e => { if (e.target.textContent === "Ver respuesta") answerBtns(); });
+  const end = () => {
+    big.className = "fcard big done"; big.onclick = null;
+    big.replaceChildren(el("div", { class: "fcr-end" }, el("p", { class: "fcr-score", text: `${knew} de ${total}` }), el("p", { text: missed.length ? "Te quedaron algunas para repasar." : "¡Las sabías todas!" })));
+    count.textContent = "Terminaste";
+    actions.replaceChildren(
+      missed.length ? el("button", { class: "btn", onclick: () => { close(); reviewCards(missed); } }, "Repasar las que faltaron") : null,
+      el("button", { class: "btn ghost", onclick: close }, "Cerrar"));
+  };
+  ov.append(el("div", { class: "fcr-top" }, count, el("button", { class: "icon-btn", "aria-label": "Cerrar", onclick: close }, icon("i-close"))), big, actions);
+  document.body.append(ov);
+  show();
+}
+
+/* ---------- pluma de grafiti: a lo largo del trazo se ponen corazones, estrellas, puntos, flores o un sticker.
+   Cada trazo queda como una sola imagen en la hoja (se mueve, se deshace y sale en el PDF). */
+const GRAFFITI = [["corazon", "♥"], ["estrella", "★"], ["punto", "●"], ["flor", "✿"], ["sticker", "Sticker"]];
+function drawGraffitiMark(g, kind, x, y, s, color, img, rot) {
+  g.save(); g.translate(x, y); g.rotate(rot); g.fillStyle = color;
+  if (kind === "sticker" && img) { const k = s / Math.max(img.width, img.height); g.drawImage(img, -img.width * k / 2, -img.height * k / 2, img.width * k, img.height * k); }
+  else if (kind === "corazon") { const r = s / 2; g.beginPath(); g.moveTo(0, r * 0.8); g.bezierCurveTo(-r * 1.3, -r * 0.1, -r * 0.6, -r * 1.05, 0, -r * 0.35); g.bezierCurveTo(r * 0.6, -r * 1.05, r * 1.3, -r * 0.1, 0, r * 0.8); g.fill(); }
+  else if (kind === "estrella") { const R1 = s / 2, R2 = R1 * 0.45; g.beginPath(); for (let i = 0; i < 10; i++) { const a = -Math.PI / 2 + i * Math.PI / 5, rr = i % 2 ? R2 : R1; g.lineTo(Math.cos(a) * rr, Math.sin(a) * rr); } g.closePath(); g.fill(); }
+  else if (kind === "flor") { const r = s * 0.22; for (let i = 0; i < 5; i++) { const a = i * 2 * Math.PI / 5; g.beginPath(); g.arc(Math.cos(a) * r, Math.sin(a) * r, r * 1.05, 0, 7); g.fill(); } g.fillStyle = "#FFF1A8"; g.beginPath(); g.arc(0, 0, r * 0.8, 0, 7); g.fill(); }
+  else { g.beginPath(); g.arc(0, 0, s * 0.32, 0, 7); g.fill(); }
+  g.restore();
+}
+async function pickStickerFor() {
+  const urls = await allStickers(store);
+  return new Promise(res => {
+    let done = false; const fin = v => { if (!done) { done = true; res(v); } };
+    openSheet("Sticker para el grafiti", [
+      el("div", { class: "stickers" }, ...urls.map(u => el("button", { class: "stk", onclick: () => { fin(u); closeSheet(); } }, el("img", { src: u, alt: "", loading: "lazy" })))),
+    ], () => fin(null));
+  });
+}
+const loadImg = src => new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = src; });
+{
+  let st = null;
+  container.addEventListener("pointerdown", async e => {
+    if (R.tool !== "graffiti" || !R.viewer || (e.pointerType === "mouse" && e.button !== 0)) return;
+    if (st) { st.cancel(); return; } // segundo dedo: zoom, no grafiti
+    const pg = e.target.closest?.(".page"); if (!pg) return;
+    e.preventDefault(); e.stopPropagation();
+    const p = R.toolPrefs.graffiti, b = pg.getBoundingClientRect(), dpr = Math.min(3, devicePixelRatio || 1);
+    const cv = el("canvas", { class: "graffiti-live" }); cv.width = Math.round(b.width * dpr); cv.height = Math.round(b.height * dpr);
+    pg.append(cv);
+    const g = cv.getContext("2d"); g.scale(dpr, dpr);
+    const s = p.size / 595 * b.width, gap = s * 1.15;
+    let img = null; if (p.style === "sticker" && p.sticker) img = await loadImg(p.sticker).catch(() => null);
+    const marks = []; let last = null, acc = 0;
+    const put = (x, y) => { const rot = p.style === "punto" || p.style === "corazon" ? 0 : (Math.random() - 0.5) * 0.6; marks.push([x, y, rot]); drawGraffitiMark(g, p.style, x, y, s, p.color, img, rot); };
+    const at = ev => [ev.clientX - b.left, ev.clientY - b.top];
+    const first = at(e); put(...first); last = first;
+    const move = ev => {
+      if (ev.pointerId !== e.pointerId) return;
+      ev.preventDefault();
+      const [x, y] = at(ev); let dx = x - last[0], dy = y - last[1], d = Math.hypot(dx, dy);
+      while (acc + d >= gap) { const k = (gap - acc) / d; const nx = last[0] + dx * k, ny = last[1] + dy * k; put(nx, ny); last = [nx, ny]; dx = x - nx; dy = y - ny; d = Math.hypot(dx, dy); acc = 0; }
+      acc += d; last = [x, y];
+    };
+    const stop = () => { removeEventListener("pointermove", move); removeEventListener("pointerup", up); removeEventListener("pointercancel", up); cv.remove(); st = null; };
+    const up = async ev => {
+      if (ev.pointerId !== e.pointerId) return;
+      stop();
+      // recorte justo alrededor del trazo, en buena resolución
+      const pad = s * 0.7;
+      const xs = marks.map(m => m[0]), ys = marks.map(m => m[1]);
+      const L = Math.max(0, Math.min(...xs) - pad), T = Math.max(0, Math.min(...ys) - pad), Rr = Math.min(b.width, Math.max(...xs) + pad), B = Math.min(b.height, Math.max(...ys) + pad);
+      const k = Math.max(2, dpr), out = document.createElement("canvas"); out.width = Math.ceil((Rr - L) * k); out.height = Math.ceil((B - T) * k);
+      const og = out.getContext("2d"); og.scale(k, k); og.translate(-L, -T);
+      for (const [x, y, rot] of marks) drawGraffitiMark(og, p.style, x, y, s, p.color, img, rot);
+      const file = new File([await new Promise(r => out.toBlob(r, "image/png"))], "grafiti.png", { type: "image/png" });
+      await addStampAt(file, +pg.dataset.pageNumber - 1, L / b.width, T / b.height, (Rr - L) / b.width, (B - T) / b.height);
+      R.ui?.unselectAll?.();
+      await setMode(ED.NONE);
+      markDirty();
+    };
+    st = { cancel: () => stop() };
+    addEventListener("pointermove", move, { passive: false }); addEventListener("pointerup", up); addEventListener("pointercancel", up);
+  }, true);
+}
+
+/* ---------- línea recta con el lápiz (como en Kilonotes): se arrastra de un punto a otro ----------
+   La línea queda como una imagen fina del color y grosor del lápiz. */
+{
+  let st = null;
+  container.addEventListener("pointerdown", e => {
+    const p = R.toolPrefs.pen;
+    if (R.tool !== "pen" || !p?.straight || !R.viewer || (e.pointerType === "mouse" && e.button !== 0)) return;
+    if (st) { st.stop(); return; }
+    const pg = e.target.closest?.(".page"); if (!pg) return;
+    e.preventDefault(); e.stopPropagation();
+    const b = pg.getBoundingClientRect(), n = +pg.dataset.pageNumber;
+    const ptsW = R.viewer.getPageView(n - 1)?.pdfPage?.view?.[2] || 595;
+    const lw = Math.max(1, p.size * b.width / ptsW), dpr = Math.min(3, devicePixelRatio || 1);
+    const cv = el("canvas", { class: "graffiti-live" }); cv.width = Math.round(b.width * dpr); cv.height = Math.round(b.height * dpr); pg.append(cv);
+    const g = cv.getContext("2d"); g.scale(dpr, dpr);
+    const a = [e.clientX - b.left, e.clientY - b.top]; let z = a;
+    const draw = (gg, x0, y0, x1, y1) => { gg.strokeStyle = p.color; gg.lineWidth = lw; gg.lineCap = "round"; gg.beginPath(); gg.moveTo(x0, y0); gg.lineTo(x1, y1); gg.stroke(); };
+    const move = ev => {
+      if (ev.pointerId !== e.pointerId) return; ev.preventDefault();
+      z = [ev.clientX - b.left, ev.clientY - b.top];
+      // cerca de horizontal o vertical, se endereza
+      const dx = z[0] - a[0], dy = z[1] - a[1];
+      if (Math.abs(dy) < Math.abs(dx) * 0.06) z = [z[0], a[1]]; else if (Math.abs(dx) < Math.abs(dy) * 0.06) z = [a[0], z[1]];
+      g.clearRect(0, 0, b.width, b.height); draw(g, a[0], a[1], z[0], z[1]);
+    };
+    const stop = () => { removeEventListener("pointermove", move); removeEventListener("pointerup", up); removeEventListener("pointercancel", up); cv.remove(); st = null; };
+    const up = async ev => {
+      if (ev.pointerId !== e.pointerId) return;
+      stop();
+      if (Math.hypot(z[0] - a[0], z[1] - a[1]) < 4) return;
+      const pad = Math.max(lw, 8), L = Math.max(0, Math.min(a[0], z[0]) - pad), T = Math.max(0, Math.min(a[1], z[1]) - pad);
+      const Rr = Math.min(b.width, Math.max(a[0], z[0]) + pad), B = Math.min(b.height, Math.max(a[1], z[1]) + pad);
+      const k = Math.max(3, dpr), out = document.createElement("canvas"); out.width = Math.max(1, Math.ceil((Rr - L) * k)); out.height = Math.max(1, Math.ceil((B - T) * k));
+      const og = out.getContext("2d"); og.scale(k, k); og.translate(-L, -T); draw(og, a[0], a[1], z[0], z[1]);
+      const file = new File([await new Promise(r => out.toBlob(r, "image/png"))], "linea.png", { type: "image/png" });
+      await addStampAt(file, n - 1, L / b.width, T / b.height, (Rr - L) / b.width, (B - T) / b.height);
+      R.ui?.unselectAll?.();
+      if (R.tool === "pen") { await setMode(ED.INK); applyToolParams(); }
+      markDirty();
+    };
+    st = { stop };
+    addEventListener("pointermove", move, { passive: false }); addEventListener("pointerup", up); addEventListener("pointercancel", up);
+  }, true);
+}
+
+/* corrector: se marca un rectángulo en la hoja y se tapa con el color del fondo de esa zona
+   (va como una imagen más: se mueve, se deshace y sale en el PDF exportado) */
+$("#whiteoutBtn").onclick = () => {
+  $("#toolOpts").hidden = true;
+  const cr = container.getBoundingClientRect();
+  const ov = el("div", { class: "msel-overlay wo-overlay", style: `left:${cr.left}px;top:${cr.top}px;width:${cr.width}px;height:${cr.height}px` });
+  const band = el("div", { class: "wo-band", hidden: true }); ov.append(band);
+  const pill = el("div", { class: "zoom-pill msel-pill" }, el("span", { class: "wo-hint", text: "Marca con el dedo lo que quieres tapar" }),
+    el("button", { class: "zp-fit", text: "Listo", onclick: () => end() }));
+  document.body.append(ov, pill);
+  let a = null;
+  const end = () => { ov.remove(); pill.remove(); };
+  ov.addEventListener("pointerdown", e => { a = { x: e.clientX, y: e.clientY }; ov.setPointerCapture(e.pointerId); band.hidden = false; });
+  ov.addEventListener("pointermove", e => {
+    if (!a) return;
+    const l = Math.min(a.x, e.clientX), t = Math.min(a.y, e.clientY);
+    Object.assign(band.style, { left: l - cr.left + "px", top: t - cr.top + "px", width: Math.abs(e.clientX - a.x) + "px", height: Math.abs(e.clientY - a.y) + "px" });
+  });
+  ov.addEventListener("pointerup", async e => {
+    if (!a) return;
+    const r = { left: Math.min(a.x, e.clientX), top: Math.min(a.y, e.clientY), right: Math.max(a.x, e.clientX), bottom: Math.max(a.y, e.clientY) };
+    a = null; band.hidden = true;
+    if (r.right - r.left < 6 || r.bottom - r.top < 4) return;
+    const cx = (r.left + r.right) / 2, cy = (r.top + r.bottom) / 2;
+    const pg = [...document.querySelectorAll("#viewer .page")].find(p => { const b = p.getBoundingClientRect(); return cx >= b.left && cx <= b.right && cy >= b.top && cy <= b.bottom; });
+    if (!pg) { toast("Marca dentro de la hoja"); return; }
+    const b = pg.getBoundingClientRect();
+    const L = Math.max(r.left, b.left), T = Math.max(r.top, b.top), Rr = Math.min(r.right, b.right), B = Math.min(r.bottom, b.bottom);
+    const color = sampleEdgeColor(pg, { left: L, top: T, right: Rr, bottom: B });
+    const c = document.createElement("canvas"); c.width = c.height = 8;
+    const g = c.getContext("2d"); g.fillStyle = color; g.fillRect(0, 0, 8, 8);
+    const file = new File([await new Promise(res => c.toBlob(res, "image/png"))], "corrector.png", { type: "image/png" });
+    ov.style.pointerEvents = "none";
+    await addStampAt(file, +pg.dataset.pageNumber - 1, (L - b.left) / b.width, (T - b.top) / b.height, (Rr - L) / b.width, (B - T) / b.height);
+    R.ui?.unselectAll?.();
+    ov.style.pointerEvents = "";
+    markDirty();
+  });
+};
+/* el color más repetido en el borde del rectángulo (el fondo que rodea lo que se tapa) */
+function sampleEdgeColor(pg, r) {
+  const cv = pg.querySelector(".canvasWrapper canvas"); if (!cv) return "#ffffff";
+  const cb = cv.getBoundingClientRect(), kx = cv.width / cb.width, ky = cv.height / cb.height;
+  const g = cv.getContext("2d", { willReadFrequently: true }), count = new Map();
+  const pick = (x, y) => {
+    const px = Math.round((x - cb.left) * kx), py = Math.round((y - cb.top) * ky);
+    if (px < 0 || py < 0 || px >= cv.width || py >= cv.height) return;
+    const d = g.getImageData(px, py, 1, 1).data, key = [d[0], d[1], d[2]].map(v => Math.min(255, Math.round(v / 6) * 6)).join(",");
+    count.set(key, (count.get(key) || 0) + 1);
+  };
+  try {
+    for (let x = r.left; x <= r.right; x += 3) { pick(x, r.top + 1); pick(x, r.bottom - 1); }
+    for (let y = r.top; y <= r.bottom; y += 3) { pick(r.left + 1, y); pick(r.right - 1, y); }
+  } catch { return "#ffffff"; }
+  const best = [...count.entries()].sort((p, q) => q[1] - p[1])[0];
+  return best ? "rgb(" + best[0] + ")" : "#ffffff";
+}
+$("#typeFontBtn").onclick = () => { $("#toolOpts").hidden = true; typeFontSheet(); };
 // en Nota: texto con las letras lindas (va como imagen, con el color de la nota)
 $("#fancyTextBtn").onclick = () => { $("#toolOpts").hidden = true; textSheet(DECO_CTX, { color: R.toolPrefs.text?.color }); };
 $("#sizeRange").oninput = e => {
@@ -2422,7 +3152,9 @@ $("#sizeRange").oninput = e => {
   p.size = +e.target.value; applyToolParams(); store.setPref("tools", R.toolPrefs);
 };
 // cerrar opciones al tocar la página
-container.addEventListener("pointerdown", () => { if (R.tool !== "eraser") $("#toolOpts").hidden = true; }, true);
+/* como en Kilonotes: al elegir una herramienta, la barra de abajo pasa a mostrar sus opciones; la ✕ vuelve a las herramientas */
+$("#optsBack").onclick = () => { $("#toolOpts").hidden = true; };
+new MutationObserver(() => $(".dock-wrap").classList.toggle("opts", !$("#toolOpts").hidden)).observe($("#toolOpts"), { attributes: true, attributeFilter: ["hidden"] });
 // cuentagotas: el próximo toque en la hoja toma el color de ese punto
 window.addEventListener("pointerdown", e => {
   const t = R.picking; if (!t || !container.contains(e.target)) return;
@@ -2444,13 +3176,111 @@ window.addEventListener("pointerdown", e => {
 }, true);
 
 // Borrador: toca un elemento agregado para eliminarlo (no dibuja)
+// o, en "Partes", pasa el dedo y borra solo ese pedazo de los trazos del lápiz
+const ERASE_SIZES = [["Chico", 4], ["Mediano", 9], ["Grande", 18]];
+R.erase = { part: false, size: 9 };
+store.getPref("erase", null).then(v => { if (v) R.erase = { ...R.erase, ...v }; });
+function erasePieces(pageIndex, path, rad) {
+  const d2seg = (px, py, ax, ay, bx, by) => {
+    const dx = bx - ax, dy = by - ay, L = dx * dx + dy * dy;
+    let t = L ? ((px - ax) * dx + (py - ay) * dy) / L : 0; t = Math.max(0, Math.min(1, t));
+    const qx = ax + t * dx - px, qy = ay + t * dy - py; return qx * qx + qy * qy;
+  };
+  const near = (x, y, r) => {
+    const r2 = r * r;
+    if (path.length === 1) return (x - path[0][0]) ** 2 + (y - path[0][1]) ** 2 <= r2;
+    for (let i = 1; i < path.length; i++) if (d2seg(x, y, path[i - 1][0], path[i - 1][1], path[i][0], path[i][1]) <= r2) return true;
+    return false;
+  };
+  const out = [];
+  for (const ed of [...R.ui.getEditors(pageIndex)]) {
+    if (ed.constructor?._type !== "ink" || ed.isEmpty?.()) continue;
+    let data; try { data = ed.serialize(true); } catch { continue; }
+    const pts = data?.paths?.points; if (!pts?.length) continue;
+    const r = rad + (data.thickness || 1) / 2, step = Math.max(0.8, rad / 3);
+    let changed = false; const runs = [];
+    for (const arr of pts) {
+      let run = [];
+      const flush = () => { if (run.length >= 4) runs.push(run); run = []; };
+      const add = (x, y) => { if (near(x, y, r)) { changed = true; flush(); } else run.push(x, y); };
+      for (let i = 0; i + 1 < arr.length; i += 2) {
+        const x = arr[i], y = arr[i + 1];
+        if (i >= 2) { // completa los tramos largos para no saltear el borrador
+          const px = arr[i - 2], py = arr[i - 1], n = Math.floor(Math.hypot(x - px, y - py) / step);
+          for (let k = 1; k < n; k++) add(px + (x - px) * k / n, py + (y - py) * k / n);
+        }
+        add(x, y);
+      }
+      flush();
+    }
+    if (!changed) continue;
+    out.push({ ed, data: runs.length ? { ...data, id: undefined, isCopy: false, annotationElementId: undefined, paths: { lines: null, points: runs.map(a => Float32Array.from(a)) } } : null });
+  }
+  return out;
+}
+async function applyErase(pageIndex, path, rad) {
+  const layer = R.ui.getLayer?.(pageIndex); if (!layer) return false;
+  const pieces = erasePieces(pageIndex, path, rad); if (!pieces.length) return false;
+  const olds = pieces.map(p => p.ed), news = [];
+  for (const p of pieces) if (p.data) { try { const n = await layer.deserialize(p.data); if (n) news.push(n); } catch (err) { console.warn(err); } }
+  // pdf.js anota cada trazo nuevo como un paso más: todo junto cuenta como un solo "deshacer"
+  H.busy = true;
+  try {
+    R.ui.addCommands({
+      cmd: () => { for (const o of olds) o.remove(); for (const n of news) layer.addOrRebuild(n); },
+      undo: () => { for (const n of news) n.remove(); for (const o of olds) layer.addOrRebuild(o); },
+      mustExec: true,
+    });
+  } finally { H.busy = false; }
+  pushHist({ k: "ed", n: 1 + news.length });
+  const calm = () => { R.ui.unselectAll?.(); if (document.activeElement?.closest?.(".annotationEditorLayer")) document.activeElement.blur(); };
+  calm(); requestAnimationFrame(calm);
+  markDirty(); return true;
+}
 container.addEventListener("pointerdown", e => {
-  if (R.tool !== "eraser" || !R.ui) return;
+  if (R.tool !== "eraser" || !R.ui || !R.erase.part) return;
+  const pageDiv = e.target.closest?.(".page[data-page-number]"); if (!pageDiv) return;
   e.stopPropagation(); e.preventDefault();
-  const target = document.elementsFromPoint(e.clientX, e.clientY).find(n => n.closest?.(".annotationEditorLayer .editor, .annotationEditorLayer [id^='pdfjs_internal_editor_']"));
+  const pageIndex = +pageDiv.dataset.pageNumber - 1, pv = R.viewer.getPageView(pageIndex);
+  const vp = pv?.viewport; if (!vp) return;
+  const box = pageDiv.getBoundingClientRect(), k = box.width / vp.width;
+  const rad = R.erase.size, radPx = rad * vp.scale * k;
+  const cv = el("canvas", { class: "erase-trail" }); cv.width = box.width; cv.height = box.height;
+  pageDiv.append(cv); const g = cv.getContext("2d");
+  g.strokeStyle = g.fillStyle = "rgba(120,120,140,.35)"; g.lineCap = g.lineJoin = "round"; g.lineWidth = radPx * 2;
+  const path = [], screen = [];
+  const at = ev => { const x = ev.clientX - box.left, y = ev.clientY - box.top; screen.push([x, y]); path.push(vp.convertToPdfPoint(x / k, y / k));
+    g.beginPath(); if (screen.length === 1) { g.arc(x, y, radPx, 0, 7); g.fill(); } else { const [a, b] = screen[screen.length - 2]; g.moveTo(a, b); g.lineTo(x, y); g.stroke(); } };
+  at(e);
+  try { pageDiv.setPointerCapture?.(e.pointerId); } catch {}
+  const move = ev => { if (ev.pointerId !== e.pointerId) return; ev.stopPropagation(); at(ev); };
+  const eat = ev => { ev.stopPropagation(); ev.preventDefault(); };
+  const up = async ev => {
+    if (ev.pointerId !== e.pointerId) return;
+    ev.stopPropagation(); // que el trazo de abajo no quede seleccionado
+    addEventListener("click", eat, { capture: true, once: true }); setTimeout(() => removeEventListener("click", eat, true), 400);
+    removeEventListener("pointermove", move, true); removeEventListener("pointerup", up, true); removeEventListener("pointercancel", up, true);
+    const ok = await applyErase(pageIndex, path, rad);
+    cv.remove();
+    if (ok) return;
+    // un toque sobre una nota, imagen o resaltado lo borra entero, como siempre
+    const [x0, y0] = screen[0], [x1, y1] = screen[screen.length - 1];
+    if (Math.hypot(x1 - x0, y1 - y0) < 10 && eraseWholeAt(e.clientX, e.clientY)) return;
+    toast("Ahí no había trazos de lápiz", 1800);
+  };
+  addEventListener("pointermove", move, true); addEventListener("pointerup", up, true); addEventListener("pointercancel", up, true);
+}, true);
+function eraseWholeAt(x, y) {
+  const target = document.elementsFromPoint(x, y).find(n => n.closest?.(".annotationEditorLayer .editor, .annotationEditorLayer [id^='pdfjs_internal_editor_']"));
   const node = target?.closest(".annotationEditorLayer [id^='pdfjs_internal_editor_']");
   const ed = node && R.ui.getEditor(node.id);
   if (ed) { R.ui.setSelected(ed); R.ui.delete(); toast("Borrado · puedes deshacerlo"); markDirty(); }
+  return !!ed;
+}
+container.addEventListener("pointerdown", e => {
+  if (R.tool !== "eraser" || !R.ui || R.erase.part) return;
+  e.stopPropagation(); e.preventDefault();
+  eraseWholeAt(e.clientX, e.clientY);
 }, true);
 $("#delSelBtn").onclick = () => { R.ui?.delete(); $("#delSelBtn").hidden = true; markDirty(); };
 $("#undoBtn").onclick = () => histStep(true);
@@ -2559,16 +3389,19 @@ async function fillSlot(pageIndex, slot, g, btn) {
 $("#selectBtn").onclick = () => { if (!R.viewer) return; MS.on ? stopMultiSelect() : startMultiSelect(); };
 $("#insertBtn").onclick = () => { if (R.viewer) { if (MS.on) stopMultiSelect(); addMenu(); } };
 const DECO_CTX = { openSheet, closeSheet, el, toast, colorWheel, store, icon: n => icon(n),
-  addImage: f => f && addStamp(f, "Muévelo o agrándalo. Toca Tipear para terminar. Después: mantenlo apretado para moverlo.") };
+  addImage: (f, o) => f && addStamp(f, "Muévelo o agrándalo. Toca Tipear para terminar. Después: mantenlo apretado para moverlo.", o?.width) };
 function addMenu() {
   openSheet("Insertar", [
-    menuItem("i-addpage", "Hojas", () => addPagesSheet(), { sub: "Lisas, rayadas, plantillas, de otro PDF o una imagen" }),
+    menuItem("i-addpage", "Agregar hojas", () => addPagesSheet(), { sub: "Lisas, rayadas, plantillas, de otro PDF o una imagen" }),
     menuItem("i-sticker", "Sticker", () => stickersSheet(DECO_CTX), { sub: "Los de Lin y los tuyos, tal cual, sin editar" }),
+    menuItem("i-scissors", "Recortar sticker", async () => cutoutSticker(DECO_CTX, await pickImageFile()), { sub: "De una foto: rodeas lo que quieres o quitas el fondo" }),
+    menuItem("i-mic", "Audio", () => recordSheet(), { sub: "Graba una nota de voz en esta hoja" }),
+    menuItem("i-card", "Tarjeta de estudio", () => cardEditor(), { sub: "Pregunta de un lado, respuesta del otro" }),
     menuItem("i-palette", "Forma", () => shapesSheet(DECO_CTX), { sub: "Líneas, flechas, rectángulos, círculos, corazones" }),
     menuItem("i-sticker", "Cinta", () => tapeSheet(DECO_CTX), { sub: "Washi tape con rayas, lunares, cuadrillé o tu diseño" }),
   ]);
 }
-async function addStamp(file, msg) {
+async function addStamp(file, msg, width = 0.5) {
   if (!R.viewer) return;
   await setTool("image");
   const layer = R.ui?.currentLayer || R.ui?.getLayer?.(R.viewer.currentPageNumber - 1);
@@ -2576,8 +3409,8 @@ async function addStamp(file, msg) {
   const before = new Set([...R.ui.getEditors(layer.pageIndex)].map(e => e.id));
   layer.addNewEditor({ bitmapFile: file });
   const ed = await waitNewEditor(layer.pageIndex, before);
-  if (ed && !ed.parentRotation && ed.width > 0.5) { // que entre a la mitad del ancho, centrada
-    const k = 0.5 / ed.width, w = ed.width * k, h = ed.height * k;
+  if (ed && !ed.parentRotation && (ed.width > width || width !== 0.5)) { // que entre a la mitad del ancho (o el ancho pedido), centrada
+    const k = width / ed.width, w = ed.width * k, h = ed.height * k;
     placeEditor(ed, ed.x + (ed.width - w) / 2, ed.y + (ed.height - h) / 2, w, h);
   }
   markDirty();
@@ -2655,7 +3488,9 @@ async function startMultiSelect() {
   await setTool("type");
   await setMode(ED.STAMP); // en modo edición PDF.js trae como editables todos los agregados de la hoja
   MS.on = true; MS.items = [];
+  document.querySelectorAll(".tool[data-tool]").forEach(b => b.setAttribute("aria-pressed", "false"));
   $("#selectBtn").setAttribute("aria-pressed", "true");
+  document.body.classList.add("msel-on");
   const cr = container.getBoundingClientRect();
   MS.overlay = el("div", { class: "msel-overlay", style: `left:${cr.left}px;top:${cr.top}px;width:${cr.width}px;height:${cr.height}px` });
   MS.pill = el("div", { class: "zoom-pill msel-pill", role: "group", "aria-label": "Selección" },
@@ -2767,6 +3602,7 @@ function msDelete() {
 async function stopMultiSelect() {
   if (!MS.on) return;
   $("#selectBtn").setAttribute("aria-pressed", "false");
+  document.body.classList.remove("msel-on");
   MS.on = false; MS.items = []; msMark();
   MS.overlay?.remove(); MS.pill?.remove(); MS.overlay = MS.pill = null;
   R.ui?.unselectAll?.();
@@ -3026,101 +3862,207 @@ function viewSheet() {
 $("#viewBtn").onclick = () => viewSheet();
 
 /* ---------- menú "más" ---------- */
+/* ⋯ del cuaderno, corto como en Kilonotes: accesos rápidos arriba y cada tema abre su propia lista */
 $("#moreBtn").onclick = () => {
-  const v = R.view, n = R.viewer?.currentPageNumber || 1;
+  const n = R.viewer?.currentPageNumber || 1, marked = !!R.meta?.bookmarks?.some(b => b.page === n);
+  const quick = (ic, label, fn, on = false) => el("button", { class: "quick" + (on ? " on" : ""), onclick: () => { closeSheet(); fn(); } }, icon(ic), el("span", { text: label }));
   openSheet("Opciones", [
-    group("Vista",
-      matchMedia("(max-width:520px)").matches ? menuItem("i-rotate", "Orientación y tamaño", () => viewSheet()) : null,
-      menuItem("i-v-continua", "Continua (deslizar hacia abajo)", () => setView({ scroll: 0, spread: 0 }), { on: v.scroll === 0 && v.spread === 0 }),
-      menuItem("i-v-pagina", "Página por página", () => setView({ scroll: 3, spread: 0, scale: "page-fit" }), { on: v.scroll === 3 && v.spread === 0, sub: "Desliza a los costados para pasar de hoja" }),
-      menuItem("i-v-revista", "Revista o libro", async () => { await setView({ scroll: 3, spread: 2, scale: "page-fit" }); checkBleed(); }, { on: v.scroll === 3 && v.spread === 2, sub: "A doble página, con portada y contraportada solas: la hoja pasa como en una revista" }),
-      menuItem("i-v-doble", "Doble página", () => setView({ scroll: 0, spread: 1, scale: "page-fit" }), { on: v.scroll === 0 && v.spread === 1 }),
-      menuItem("i-v-girar", "Pantalla", () => orientSheet(), { sub: ORIENTS.find(x => x[0] === (R.meta?.orient || ""))[1] + (R.girarRevista ? " · horizontal en Revista" : "") }),
-      menuItem("i-v-fijar", "Abrir siempre en…", () => openViewSheet(R.meta), { sub: R.meta?.openView ? OPEN_VIEWS.find(x => x[0] === R.meta.openView)[1] : "La última vista que usaste en este cuaderno" }),
-      menuItem("i-v-recorte", "Recortar márgenes", () => toggleCrop(), { on: !!v.crop, sub: "Esconde el blanco de los costados y agranda la hoja, en cualquier vista (el PDF no cambia)" }),
-      el("div", { class: "row", style: "padding:6px 10px;flex-wrap:wrap" },
-        el("button", { class: "btn ghost small", onclick: () => { closeSheet(); zoomBy(1 / 1.2); } }, "− Zoom"),
-        el("button", { class: "btn ghost small", onclick: () => { closeSheet(); zoomBy(1.2); } }, "+ Zoom"),
-        el("button", { class: "btn ghost small", onclick: () => { closeSheet(); setView({ scale: "page-width" }); } }, "Al ancho"),
-        el("button", { class: "btn ghost small", onclick: () => { closeSheet(); setView({ scale: "page-fit" }); } }, "Hoja entera")),
-      menuItem("i-star", v.night ? "Páginas normales" : "Páginas en modo noche", () => setView({ night: !v.night })),
-      menuItem("i-palette", v.warm ? "Papel blanco" : "Papel cálido", () => setView({ warm: !v.warm }), { sub: v.warm ? "Vuelve al blanco de siempre" : "Un tono crema que cansa menos la vista" }),
-      menuItem("i-sound", R.sound ? "Sin sonido al pasar hoja" : "Sonido al pasar hoja", () => toggleSound(), { sub: "En Página por página y Revista o libro" }),
-      menuItem("i-type", "Leer en voz alta", () => readAloud(), { sub: "Lee el texto de esta hoja" }),
-      menuItem("i-search", "Traducir", () => translatePage(), { sub: "Lo que marcaste, o el texto de esta hoja, en el traductor de Google" }),
-      menuItem("i-type", v.showFields ? "Ocultar las casillas para tipear" : "Mostrar las casillas para tipear", () => setView({ showFields: !v.showFields }),
-        { sub: v.showFields ? "La agenda se ve más limpia" : "Marca en lila dónde puedes escribir" }),
-      menuItem("i-type", "Letra al tipear", () => typeFontSheet(), { sub: typeFont(R.meta?.typeFont)?.name || "La del PDF" })),
-    group("Insertar",
-      menuItem("i-palette", "Portada y hojas", () => coverAndPagesSheet(), { sub: "Cambiar la portada y cuántas hojas tiene" }),
-      menuItem("i-book", "Unir con otro cuaderno", () => joinSheet(), { sub: "Sus hojas se suman al final de este" })),
-    group("Hojas",
-      menuItem("i-side", "Ordenar hojas", () => sortSheet(), { sub: "Mantén apretada una hoja y arrástrala a su lugar" }),
-      menuItem("i-file", "Separar en un cuaderno nuevo", () => splitSheet(), { sub: "Copia las hojas que elijas a un cuaderno aparte" }),
-      R.meta?.bleedTrimmed
-        ? menuItem("i-side", "Volver a mostrar el sangrado", () => runPageOp("restoreBleed", [], R.viewer.currentPageNumber, () => { R.meta.bleedTrimmed = false; store.putDoc(R.meta); return "Volvió el sangrado"; }), { sub: "Los bordes de más para la imprenta" })
-        : menuItem("i-side", "Recortar el sangrado", () => bleedSheet(), { sub: "Si en doble página el centro no encaja" })),
-    group(`Página ${n}`,
-      menuItem("i-file", "Duplicar en blanco", () => runPageOp("duplicateBlank", [], n + 1, "Copia en blanco lista"), { sub: "Una copia vacía para seguir escribiendo" }),
-      menuItem("i-file", "Duplicar con contenido", () => runPageOp("duplicateFull", [], n + 1, "Copia lista, con todo lo que tenía"), { sub: "Una copia igual, con lo escrito, dibujos e imágenes" }),
-      menuItem("i-redo", "Girar", () => runPageOp("rotatePage", [90], n, "Página girada")),
-      menuItem("i-up", "Mover a otra posición", async () => {
-        const to = parseInt(await ask("Mover página", { label: `Nueva posición (1 a ${R.viewer.pagesCount})`, type: "number", value: n, ok: "Mover" }));
-        if (to >= 1 && to <= R.viewer.pagesCount && to !== n) runPageOp("movePage", [to - 1], to, "Página movida");
-      }),
-      menuItem("i-image", "Guardar como imagen", () => pageAsImage(n), { sub: "Para compartirla en redes o por WhatsApp" }),
-      menuItem("i-trash", "Borrar esta página", async () => {
-        if (await confirmBox("¿Borrar la página " + n + "?", "Se quita del cuaderno con lo que tenga escrito.", "Borrar", true)) runPageOp("deletePage", [], Math.max(1, n - 1), "Página borrada");
-      }, { danger: true })),
-    group("Guardar y compartir",
-      menuItem("i-down", "Descargar PDF", () => exportPdf("download"), { sub: "Con todo lo que escribiste" }),
-      navigator.canShare ? menuItem("i-up", "Compartir", () => exportPdf("share")) : null,
-      menuItem("i-file", "Imprimir", () => printDialog()),
-      menuItem("i-note", "Cambiar nombre", async () => {
-        const nm = await ask("Cambiar nombre", { label: "Nombre del cuaderno", value: R.meta.name });
-        if (nm && nm.trim()) { R.meta.name = nm.trim(); $("#docTitle").textContent = R.meta.name; await store.putDoc(R.meta); }
-      })),
-    group("Apariencia",
-      menuItem("i-palette", "Color de la interfaz", () => docColorSheet(R.meta), { sub: !R.meta.accent ? "Igual que la app" : R.meta.accent === "auto" ? "Automático" : "Color propio" })),
+    el("div", { class: "quick-row" },
+      quick("i-search", "Buscar", () => $("#searchBtn").click()),
+      quick("i-star", marked ? "Pestaña" : "Pestaña", () => $("#bookmarkBtn").click(), marked),
+      quick("i-rotate", "Vista", () => viewMenu()),
+      quick("i-file", "Esta hoja", () => pageMenu(n))),
+    menuItem("i-export", "Exportar", () => exportSheet(), { sub: "PDF, compartir, imprimir o como imagen" }),
+    menuItem("i-side", "Hojas", () => sheetsMenu(), { sub: "Ordenar, separar, unir, portada y sangrado" }),
+    menuItem("i-palette", "Apariencia", () => looksMenu(), { sub: "Color, modo noche, papel y casillas para tipear" }),
+    menuItem("i-type", "Leer en voz alta", () => readAloud(), { sub: "Lee el texto de esta hoja" }),
+    (R.meta.cards || []).length ? menuItem("i-card", "Repasar tarjetas", () => reviewCards(), { sub: `${R.meta.cards.length} tarjeta${R.meta.cards.length === 1 ? "" : "s"} en este cuaderno` }) : null,
+    menuItem("i-search", "Traducir", () => translatePage(), { sub: "Lo que marcaste, o el texto de esta hoja" }),
+    menuItem("i-note", "Cambiar nombre", async () => {
+      const nm = await ask("Cambiar nombre", { label: "Nombre del cuaderno", value: R.meta.name });
+      if (nm && nm.trim()) { R.meta.name = nm.trim(); $("#docTitle").textContent = R.meta.name; await store.putDoc(R.meta); }
+    }),
   ]);
 };
+function viewMenu() {
+  const v = R.view;
+  openSheet("Vista", [
+    menuItem("i-rotate", "Orientación y tamaño", () => viewSheet()),
+    menuItem("i-v-continua", "Continua (deslizar hacia abajo)", () => setView({ scroll: 0, spread: 0 }), { on: v.scroll === 0 && v.spread === 0 }),
+    menuItem("i-v-pagina", "Página por página", () => setView({ scroll: 3, spread: 0, scale: "page-fit" }), { on: v.scroll === 3 && v.spread === 0, sub: "Desliza a los costados para pasar de hoja" }),
+    menuItem("i-v-revista", "Revista o libro", async () => { await setView({ scroll: 3, spread: 2, scale: "page-fit" }); checkBleed(); }, { on: v.scroll === 3 && v.spread === 2, sub: "A doble página, la hoja pasa como en una revista" }),
+    menuItem("i-v-doble", "Doble página", () => setView({ scroll: 0, spread: 1, scale: "page-fit" }), { on: v.scroll === 0 && v.spread === 1 }),
+    menuItem("i-v-girar", "Pantalla", () => orientSheet(), { sub: ORIENTS.find(x => x[0] === (R.meta?.orient || ""))[1] + (R.girarRevista ? " · horizontal en Revista" : "") }),
+    menuItem("i-v-fijar", "Abrir siempre en…", () => openViewSheet(R.meta), { sub: R.meta?.openView ? OPEN_VIEWS.find(x => x[0] === R.meta.openView)[1] : "La última vista que usaste en este cuaderno" }),
+    menuItem("i-v-recorte", "Recortar márgenes", () => toggleCrop(), { on: !!v.crop, sub: "Agranda la hoja escondiendo el blanco de los costados" }),
+    el("div", { class: "row", style: "padding:6px 10px;flex-wrap:wrap" },
+      el("button", { class: "btn ghost small", onclick: () => { closeSheet(); zoomBy(1 / 1.2); } }, "− Zoom"),
+      el("button", { class: "btn ghost small", onclick: () => { closeSheet(); zoomBy(1.2); } }, "+ Zoom"),
+      el("button", { class: "btn ghost small", onclick: () => { closeSheet(); setView({ scale: "page-width" }); } }, "Al ancho"),
+      el("button", { class: "btn ghost small", onclick: () => { closeSheet(); setView({ scale: "page-fit" }); } }, "Hoja entera")),
+    menuItem("i-sound", R.sound ? "Sin sonido al pasar hoja" : "Sonido al pasar hoja", () => toggleSound(), { sub: "En Página por página y Revista o libro" }),
+  ]);
+}
+function looksMenu() {
+  const v = R.view;
+  openSheet("Apariencia", [
+    menuItem("i-palette", "Color de la interfaz", () => docColorSheet(R.meta), { sub: !R.meta.accent ? "Igual que la app" : R.meta.accent === "auto" ? "Automático" : "Color propio" }),
+    menuItem("i-star", v.night ? "Páginas normales" : "Páginas en modo noche", () => setView({ night: !v.night })),
+    menuItem("i-palette", v.warm ? "Papel blanco" : "Papel cálido", () => setView({ warm: !v.warm }), { sub: v.warm ? "Vuelve al blanco de siempre" : "Un tono crema que cansa menos la vista" }),
+    menuItem("i-type", v.showFields ? "Ocultar las casillas para tipear" : "Mostrar las casillas para tipear", () => setView({ showFields: !v.showFields }),
+      { sub: v.showFields ? "La agenda se ve más limpia" : "Marca en lila dónde puedes escribir" }),
+  ]);
+}
+function sheetsMenu() {
+  openSheet("Hojas", [
+    menuItem("i-palette", "Portada y hojas", () => coverAndPagesSheet(), { sub: "Cambiar la portada y cuántas hojas tiene" }),
+    menuItem("i-book", "Contratapa", () => backCoverSheet(), { sub: R.meta?.backMade ? "Cambiarla o quitarla" : "Una tapa de atrás, como la portada pero sin el nombre" }),
+    menuItem("i-side", "Ordenar hojas", () => sortSheet(), { sub: "Mantén apretada una hoja y arrástrala a su lugar" }),
+    menuItem("i-book", "Unir con otro cuaderno", () => joinSheet(), { sub: "Sus hojas se suman al final de este" }),
+    menuItem("i-file", "Separar en un cuaderno nuevo", () => splitSheet(), { sub: "Copia las hojas que elijas a un cuaderno aparte" }),
+    R.meta?.bleedTrimmed
+      ? menuItem("i-side", "Volver a mostrar el sangrado", () => runPageOp("restoreBleed", [], R.viewer.currentPageNumber, () => { R.meta.bleedTrimmed = false; store.putDoc(R.meta); return "Volvió el sangrado"; }), { sub: "Los bordes de más para la imprenta" })
+      : menuItem("i-side", "Recortar el sangrado", () => bleedSheet(), { sub: "Si en doble página el centro no encaja" }),
+  ]);
+}
+/* lo que se puede hacer con una hoja (desde ⋯ o desde la grilla de hojas) */
+function pageMenu(n) {
+  if (!R.viewer) return;
+  openSheet(`Hoja ${n}`, [
+    menuItem("i-addpage", "Añadir hoja después", () => { goTo(n); addPagesSheet("after"); }),
+    menuItem("i-file", "Copiar la hoja", () => copyTimes(n, "duplicateFull"), { sub: "Una copia igual, con lo escrito" }),
+    menuItem("i-file", "Copiar en blanco", () => copyTimes(n, "duplicateBlank"), { sub: "La misma hoja, vacía" }),
+    menuItem("i-eraser", "Limpiar la hoja", async () => {
+      if (!await confirmBox(`¿Limpiar la hoja ${n}?`, "Se borra lo que escribiste, dibujaste o pegaste. La hoja queda.", "Limpiar", true)) return;
+      await runPageOp("duplicateBlank", [], n + 1, "Limpiando…", n - 1);
+      await runPageOp("deletePage", [], n, "Hoja limpia", n - 1);
+    }, { sub: "Queda la hoja, sin lo que le agregaste" }),
+    menuItem("i-redo", "Girar", () => runPageOp("rotatePage", [90], n, "Hoja girada")),
+    menuItem("i-up", "Mover a otra posición", async () => {
+      const to = parseInt(await ask("Mover hoja", { label: `Nueva posición (1 a ${R.viewer.pagesCount})`, type: "number", value: n, ok: "Mover" }));
+      if (to >= 1 && to <= R.viewer.pagesCount && to !== n) runPageOp("movePage", [to - 1], to, "Hoja movida");
+    }),
+    menuItem("i-image", "Guardar como imagen", () => pageAsImage(n), { sub: "Para compartirla en redes o por WhatsApp" }),
+    menuItem("i-trash", "Borrar la hoja", async () => {
+      if (await confirmBox("¿Borrar la hoja " + n + "?", "Se quita del cuaderno con lo que tenga escrito.", "Borrar", true)) runPageOp("deletePage", [], Math.max(1, n - 1), "Hoja borrada");
+    }, { danger: true }),
+  ]);
+}
+/* Copiar una hoja varias veces seguidas */
+async function copyTimes(n, op) {
+  const v = await ask(op === "duplicateFull" ? "Copiar la hoja" : "Copiar en blanco", { label: "Cantidad de copias", type: "number", value: "1", min: "1", max: "200", ok: "Copiar" });
+  const k = Math.max(1, Math.min(200, parseInt(v) || 0));
+  if (!v || !k) return;
+  runPageOp(op, [k], n + 1, k === 1 ? "Copia lista" : `${k} copias listas`, n - 1);
+}
+/* Exportar: nombre, rango de hojas y cómo */
+async function exportSheet(keep = {}) {
+  if (!R.viewer) return;
+  const total = R.viewer.pagesCount, cur = R.viewer.currentPageNumber;
+  let range = keep.range || "todo";
+  const name = el("input", { type: "text", value: keep.name ?? R.meta.name, maxlength: "80" });
+  const from = el("input", { type: "number", value: keep.from || "1", min: "1", max: String(total), inputmode: "numeric" });
+  const to = el("input", { type: "number", value: keep.to || String(total), min: "1", max: String(total), inputmode: "numeric" });
+  const fromTo = el("div", { class: "row", hidden: range !== "rango" }, el("label", { class: "field" }, "Desde", from), el("label", { class: "field" }, "Hasta", to));
+  const chips = el("div", { class: "chips" }, ...[["todo", "Todo"], ["esta", `Esta hoja (${cur})`], ["rango", "Elegir hojas"]].map(([k, t]) =>
+    el("button", { class: "chip", "data-k": k, "aria-pressed": String(k === range), text: t, onclick: () => {
+      range = k; fromTo.hidden = k !== "rango"; chips.querySelectorAll(".chip").forEach(c => c.setAttribute("aria-pressed", String(c.dataset.k === k))); } })));
+  const pages = () => range === "todo" ? [1, total] : range === "esta" ? [cur, cur]
+    : [Math.max(1, Math.min(total, parseInt(from.value) || 1)), Math.max(1, Math.min(total, parseInt(to.value) || total))].sort((a, b) => a - b);
+  // marca de agua: se guarda como preferencia para la próxima vez
+  const marks = await getMarks(), savedWm = (await store.getPref("watermark", null)) || {};
+  const wm = { on: !!savedWm.on, id: marks.some(m => m.id === savedWm.id) ? savedWm.id : marks[0]?.id };
+  if (keep.wm) Object.assign(wm, keep.wm);
+  if (!marks.some(m => m.id === wm.id)) wm.id = marks[0]?.id;
+  R.wm = wm;
+  const wmOn = el("input", { type: "checkbox" }); wmOn.checked = wm.on;
+  const back = made => exportSheet({ name: name.value, range, from: from.value, to: to.value, wm: { on: true, id: made?.id || wm.id } });
+  const wmBox = el("div", { class: "wm-box", hidden: !wm.on }, await markChooser(wm.id, v => { wm.id = v; }, back));
+  wmOn.onchange = () => { wm.on = wmOn.checked; wmBox.hidden = !wm.on; };
+  const remember = () => store.setPref("watermark", { ...wm });
+  const go = how => { remember(); closeSheet(); exportPdf(how, { name: name.value.trim() || R.meta.name, pages: pages() }); };
+  openSheet("Exportar", [
+    el("label", { class: "field" }, "Nombre del archivo", name),
+    el("div", { class: "field" }, "Hojas", chips), fromTo,
+    el("label", { class: "check-row" }, wmOn, el("span", { text: "Agregar marca de agua" })), wmBox,
+    menuItem("i-download", "Descargar PDF", () => go("download"), { keep: true }),
+    navigator.canShare ? menuItem("i-export", "Compartir", () => go("share"), { keep: true }) : null,
+    menuItem("i-file", "Imprimir", () => { closeSheet(); printDialog(); }, { keep: true }),
+    menuItem("i-book", "Cuadernillo para imprimir", () => { const [a, b] = pages(); remember(); closeSheet(); exportForPrint("cuadernillo", a, b, name.value.trim() || R.meta.name); }, { keep: true, sub: "Dos hojas por carilla: imprimes doble faz, doblas al medio y abrochas" }),
+    menuItem("i-v-recorte", "Para imprenta", () => { const [a, b] = pages(); remember(); closeSheet(); exportForPrint("imprenta", a, b, name.value.trim() || R.meta.name); }, { keep: true, sub: "Con 3 mm de sangrado y marcas de corte" }),
+    menuItem("i-image", "Esta hoja como imagen", () => { closeSheet(); pageAsImage(cur); }, { keep: true }),
+  ]);
+}
 
 /* ---------- agregar hojas ---------- */
 let insertAfter = null; // índice (0 = después de la página 1, -1 = al principio) para PDF e imagen
 function insertIndex(where) {
   const n = R.viewer.currentPageNumber, total = R.viewer.pagesCount;
-  return where === "before" ? n - 2 : where === "end" ? total - 1 : n - 1;
+  // "al final" va antes de la contratapa, si tiene
+  return where === "before" ? n - 2 : where === "end" ? total - 1 - (R.meta?.backMade && total > 1 ? 1 : 0) : n - 1;
 }
 function addPagesSheet(where = "after") {
   if (!R.viewer) return;
   const n = R.viewer.currentPageNumber;
-  let style = "rayada";
-  const papers = el("div", { class: "papers" }, ...PAPERS.map(s =>
-    el("button", { class: paperClass(s), "aria-pressed": String(s === style), onclick: e => {
-      style = s; papers.querySelectorAll(".paper").forEach(p => p.setAttribute("aria-pressed", String(p === e.currentTarget)));
-    } }, el("span", { text: PAPER_LABEL[s] }))));
-  const count = el("input", { type: "number", value: "1", min: "1", max: "200", inputmode: "numeric" });
-  const places = [["after", `Después de la página ${n}`], ["before", `Antes de la página ${n}`], ["end", "Al final"]];
+  // se pueden elegir varias: se agregan en el orden en que se tocaron, cada una con su cantidad
+  let picks = [{ s: PAPER_MODE === "tipear" ? "tipeable" : "rayada", n: 1 }];
+  const list = el("div", { class: "pick-list" });
+  const drawList = () => list.replaceChildren(...picks.map((p, i) => {
+    const inp = el("input", { type: "number", value: String(p.n), min: "1", max: "200", inputmode: "numeric", "aria-label": "Cuántas de " + PAPER_LABEL[p.s.replace(/-lapiz$/, "")] });
+    inp.oninput = () => { p.n = Math.max(1, Math.min(200, parseInt(inp.value) || 1)); };
+    return el("div", { class: "pick-row" }, el("b", { class: "paper-order", text: String(i + 1) }),
+      el("span", { text: PAPER_LABEL[p.s] || p.s }), inp, el("small", { text: "hojas" }),
+      el("button", { class: "icon-btn", "aria-label": "Quitar", onclick: () => { picks.splice(i, 1); papers.repaint(); drawList(); } }, icon("i-close")));
+  }));
+  const papers = paperChips(() => picks[0]?.s || "rayada", () => {}, { multi: {
+    list: () => picks.map(p => p.s),
+    toggle: s => { const i = picks.findIndex(p => p.s === s); if (i >= 0) picks.splice(i, 1); else picks.push({ s, n: 1 }); drawList(); },
+    convert: f => { picks = picks.map(p => ({ ...p, s: f(p.s) })).filter((p, i, a) => a.findIndex(q => q.s === p.s) === i); drawList(); },
+  } });
+  drawList();
+  const places = [["after", `Después de la página ${n}`], ["before", `Antes de la página ${n}`], ["end", "Al final"], ["replace", `En lugar de la página ${n}`]];
+  // color del papel, como en Kilonotes
+  let bg = R.paperBg || "";
+  const bgs = el("div", { class: "tag-colors paper-bgs" }, ...PAPER_BGS.map(([c, name]) => el("button", { class: "tag-color" + (c === bg ? " on" : ""), style: `background:${c || "#fff"}`, "aria-label": "Papel " + name, title: name,
+    onclick: e => { bg = c; R.paperBg = c; bgs.querySelectorAll(".tag-color").forEach(b => b.classList.toggle("on", b === e.currentTarget)); } })));
   const chips = el("div", { class: "chips" }, ...places.map(([k, t]) => el("button", { class: "chip", "data-k": k, "aria-pressed": String(k === where), text: t,
     onclick: () => { where = k; chips.querySelectorAll(".chip").forEach(c => c.setAttribute("aria-pressed", String(c.dataset.k === k))); } })));
-  const other = (ic, label, sub, fn) => menuItem(ic, label, () => { insertAfter = insertIndex(where); fn(); }, { sub });
+  const other = (ic, label, sub, fn) => menuItem(ic, label, () => { insertAfter = insertIndex(where === "replace" ? "after" : where); fn(); }, { sub });
   openSheet("Agregar hojas", [
     el("div", { class: "field" }, "¿Dónde?", chips),
-    el("div", { class: "field" }, "Hoja", papers),
-    el("label", { class: "field" }, "¿Cuántas?", count),
+    el("div", { class: "field" }, "Color del papel", bgs),
+    el("div", { class: "field" }, "Hojas (toca varias para agregarlas en ese orden)", papers),
+    el("div", { class: "field" }, "¿Cuántas de cada una?", list),
     el("div", { class: "row end" }, el("button", { class: "btn small", onclick: () => {
-      const k = Math.max(1, Math.min(200, parseInt(count.value) || 1));
-      const at = insertIndex(where);
+      if (!picks.length) { toast("Elige al menos un tipo de hoja"); return; }
+      const at = where === "replace" ? n - 1 : insertIndex(where);
       closeSheet();
-      runPageOp("insertBlank", [style, k], at + 2, k === 1 ? `Hoja agregada en la página ${at + 2}` : `${k} hojas agregadas desde la página ${at + 2}`, at);
+      addPagesInOrder(picks, at, bg, where === "replace" ? n - 1 : null);
     } }, "Agregar")),
     group("También puedes agregar",
       other("i-file", "Páginas de otro PDF", "Por ejemplo hojas extra de tu agenda", () => $("#insertPdfInput").click()),
       other("i-image", "Una imagen como hoja", "Una foto, un dibujo o una lámina", () => $("#imagePageInput").click()),
-      menuItem("i-book", `Copia en blanco de la página ${n}`, () => runPageOp("duplicateBlank", [], n + 1, "Copia en blanco lista"), { sub: "Para seguir escribiendo en la misma plantilla" })),
+      menuItem("i-book", `Copia en blanco de la página ${n}`, () => copyTimes(n, "duplicateBlank"), { sub: "Para seguir escribiendo en la misma plantilla" })),
   ]);
 }
 $("#addPagesBtn").onclick = () => addPagesSheet();
+async function addPagesInOrder(picks, at, bg = "", replace = null) {
+  if (replace != null && !await confirmBox(`¿Reemplazar la página ${replace + 1}?`, "Se borra con lo que tenga escrito y en su lugar van las hojas nuevas.", "Reemplazar", true)) return;
+  busy(true, "Agregando hojas…");
+  try {
+    R.dirty = true;
+    let bytes = await currentBytes(), idx = at, total = 0;
+    for (const p of picks) { const res = await pageOp("insertBlank", bytes, idx, p.s, p.n, bg || null); bytes = res.bytes; idx += res.count; total += res.count; }
+    if (replace != null) bytes = (await pageOp("deletePage", bytes, replace)).bytes;
+    await store.putFile(R.meta.id, bytes);
+    R.meta.updated = Date.now(); await store.putDoc(R.meta);
+    const first = replace != null ? replace + 1 : at + 2;
+    await loadPdf(new Uint8Array(await (await store.getFile(R.meta.id)).arrayBuffer()), first);
+    toast(replace != null ? (total === 1 ? `Página ${first} reemplazada` : `Página ${first} reemplazada por ${total} hojas`)
+      : total === 1 ? `Hoja agregada en la página ${at + 2}` : `${total} hojas agregadas desde la página ${at + 2}`);
+  } catch (e) { console.error(e); toast("No se pudo: " + e.message, 4000); }
+  finally { busy(false); }
+}
 
 async function currentBytes() {
   await saveNow();
@@ -3142,6 +4084,8 @@ async function runPageOp(op, extra, gotoPage, okMsg, at = null) {
       : op === "trimBleed" ? [bytes, extra[0]]
       : op === "restoreBleed" ? [bytes]
       : op === "setFieldFont" ? [bytes, extra[0], extra[1]]
+      : op === "setBackCover" ? [bytes, extra[0], extra[1]]
+      : op === "duplicateFull" || op === "duplicateBlank" ? [bytes, index, extra[0] || 1]
       : [bytes, index];
     const res = await pageOp(op, ...args);
     await store.putFile(R.meta.id, res.bytes);
@@ -3346,18 +4290,272 @@ async function sortSheet() {
   }
 }
 
-async function exportPdf(how) {
+async function exportPdf(how, { name: nm = null, pages = null } = {}) {
   busy(true, "Preparando tu PDF…");
   try {
     R.dirty = true;
-    const bytes = await currentBytes();
-    const name = safeName(R.meta.name);
+    let bytes = await currentBytes();
+    const total = R.viewer?.pagesCount || 0;
+    if (pages && !(pages[0] === 1 && pages[1] === total)) bytes = (await pageOp("extractPages", bytes, pages[0] - 1, pages[1] - 1)).bytes;
+    bytes = await withWatermark(bytes);
+    const name = safeName(nm || R.meta.name);
     const file = new File([bytes], name, { type: "application/pdf" });
     busy(false);
     if (how === "share" && navigator.canShare?.({ files: [file] })) {
       await navigator.share({ files: [file], title: R.meta.name }).catch(() => {});
     } else downloadBlob(file, name);
   } catch (e) { busy(false); toast("No se pudo exportar: " + e.message, 4000); }
+}
+
+/* controles de la marca de agua (en Exportar y en la herramienta de la biblioteca) */
+/* ---------- marcas de agua propias: se crean, se editan y se eligen al exportar ---------- */
+const WM_COLORS = ["#2F2A36", "#6B4D84", "#9A72B5", "#E06C5A", "#E3C157", "#6E9E6A", "#4F8DBF", "#a1887f", "#90a4ae", "#FFFFFF"];
+const MARK_PLACES = [["centro", "Centro"], ["arriba", "Arriba"], ["abajo", "Abajo"], ["esquina", "Esquina"], ["mosaico", "Repetida"]];
+const newMark = (o = {}) => ({ id: "m" + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), name: "", kind: "texto", text: "", font: FONTS[0].name,
+  color: "#6B4D84", img: null, angle: -35, size: 0.6, place: "centro", opacity: 0.18, ...o });
+async function getMarks() {
+  let marks = await store.getPref("wmMarks", null);
+  if (!marks) { // pasa la marca que se usaba antes a la lista nueva
+    const old = await store.getPref("watermark", null);
+    marks = [];
+    if (old && (old.text?.trim() || old.img)) {
+      const m = newMark({ kind: old.kind === "imagen" ? "logo" : "texto", text: old.text || "", img: old.img ? await toPngBytes(old.img, old.imgType) : null,
+        angle: old.kind === "imagen" || old.place !== "centro" ? 0 : -35, size: old.place === "centro" ? (old.kind === "imagen" ? 0.5 : 0.7) : 0.25,
+        place: old.place === "abajo" ? "abajo" : "centro", opacity: old.opacity ?? 0.18 });
+      marks.push(m);
+      await store.setPref("watermark", { on: !!old.on, id: m.id });
+    }
+    await store.setPref("wmMarks", marks);
+  }
+  return marks;
+}
+const saveMarks = marks => store.setPref("wmMarks", marks);
+const markName = m => m.name?.trim() || (m.kind === "logo" ? "Logo" : m.text.trim() || "Sin texto");
+const markReady = m => m && (m.kind === "logo" ? !!m.img : !!m.text.trim());
+async function toPngBytes(bytes, type) {
+  if (type !== "jpg") return bytes;
+  const bmp = await createImageBitmap(new Blob([bytes])), c = document.createElement("canvas");
+  c.width = bmp.width; c.height = bmp.height; c.getContext("2d").drawImage(bmp, 0, 0);
+  return new Uint8Array(await (await new Promise(r => c.toBlob(r, "image/png"))).arrayBuffer());
+}
+/** La marca dibujada (texto con su letra y color, o el logo), ya girada y recortada. */
+const markImgCache = new Map();
+async function markCanvas(m) {
+  const key = JSON.stringify([m.kind, m.text, m.font, m.color, m.angle, m.img?.length, m.img?.[100], m.img?.[m.img.length - 9]]);
+  if (markImgCache.has(key)) return markImgCache.get(key);
+  let src;
+  if (m.kind === "logo") {
+    if (!m.img) return null;
+    const bmp = await createImageBitmap(new Blob([m.img]));
+    const k = Math.min(1, 1400 / Math.max(bmp.width, bmp.height));
+    src = document.createElement("canvas"); src.width = Math.round(bmp.width * k); src.height = Math.round(bmp.height * k);
+    src.getContext("2d").drawImage(bmp, 0, 0, src.width, src.height);
+  } else {
+    const t = m.text.trim(); if (!t) return null;
+    const f = FONTS.find(x => x.name === m.font) || FONTS[0], css = f.css.replace("{s}", 200);
+    await document.fonts.load(css, t).catch(() => {});
+    src = document.createElement("canvas"); let g = src.getContext("2d"); g.font = css;
+    const met = g.measureText(t), asc = met.actualBoundingBoxAscent || 160, desc = met.actualBoundingBoxDescent || 50;
+    src.width = Math.ceil(met.width + 40); src.height = Math.ceil(asc + desc + 40);
+    g = src.getContext("2d"); g.font = css; g.fillStyle = m.color; g.textBaseline = "alphabetic"; g.fillText(t, 20, 20 + asc);
+  }
+  const a = (m.angle || 0) * Math.PI / 180, cw = src.width, ch = src.height;
+  const W = Math.ceil(Math.abs(cw * Math.cos(a)) + Math.abs(ch * Math.sin(a))), H = Math.ceil(Math.abs(cw * Math.sin(a)) + Math.abs(ch * Math.cos(a)));
+  const out = document.createElement("canvas"); out.width = W; out.height = H;
+  const g = out.getContext("2d"); g.translate(W / 2, H / 2); g.rotate(a); g.drawImage(src, -cw / 2, -ch / 2);
+  markImgCache.set(key, out);
+  return out;
+}
+/** Dónde va la marca en una hoja de w×h (con y hacia abajo); para el dibujo de muestra y para el PDF. */
+function markRects(m, w, h, mw, mh) {
+  const iw = w * m.size, ih = iw * mh / mw, pad = w * 0.04;
+  if (m.place === "mosaico") {
+    const out = [], sx = iw * 1.5, sy = Math.max(ih * 1.8, iw * 0.6);
+    for (let y = -ih / 2, r = 0; y < h; y += sy, r++)
+      for (let x = (r % 2 ? sx / 2 : 0) - iw / 2; x < w; x += sx) out.push([x, y, iw, ih]);
+    return out;
+  }
+  const x = m.place === "esquina" ? w - iw - pad : (w - iw) / 2;
+  const y = m.place === "arriba" ? pad : m.place === "centro" ? (h - ih) / 2 : h - ih - pad;
+  return [[x, y, iw, ih]];
+}
+async function drawMarkPreview(cv, m) {
+  const g = cv.getContext("2d"), w = cv.width, h = cv.height;
+  g.clearRect(0, 0, w, h); g.fillStyle = "#fff"; g.fillRect(0, 0, w, h);
+  g.fillStyle = "#e6e2ea"; for (let y = h * 0.12; y < h * 0.92; y += h * 0.045) g.fillRect(w * 0.1, y, w * 0.8, Math.max(1, h * 0.004));
+  const img = await markCanvas(m); if (!img) return;
+  g.globalAlpha = m.opacity;
+  for (const [x, y, iw, ih] of markRects(m, w, h, img.width, img.height)) g.drawImage(img, x, y, iw, ih);
+  g.globalAlpha = 1;
+}
+/** Crear o editar una marca. Al guardar vuelve a `back`. */
+async function markEditor(mark, back) {
+  const marks = await getMarks();
+  const isNew = !marks.some(x => x.id === mark.id);
+  const m = { ...mark };
+  const cv = el("canvas", { class: "mark-preview", width: "420", height: "594" });
+  const paint = () => { drawMarkPreview(cv, m); textBox.hidden = m.kind !== "texto"; logoBox.hidden = m.kind !== "logo"; };
+  const seg = (k, opts) => el("div", { class: "seg" }, ...opts.map(([v, t]) => el("button", { "data-k": v, text: t, "aria-pressed": String(m[k] === v), onclick: e => {
+    m[k] = v; e.currentTarget.parentElement.querySelectorAll("button").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.k === v))); paint(); } })));
+  const chipsOf = (k, opts) => el("div", { class: "chips" }, ...opts.map(([v, t]) => el("button", { class: "chip", "data-k": v, text: t, "aria-pressed": String(m[k] === v), onclick: e => {
+    m[k] = v; e.currentTarget.parentElement.querySelectorAll(".chip").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.k === v))); paint(); } })));
+  const text = el("input", { type: "text", value: m.text, placeholder: "Tu nombre o tu marca", maxlength: "60" });
+  text.oninput = () => { m.text = text.value; paint(); };
+  const fonts = el("div", { class: "chips font-chips" }, ...FONTS.map(f => el("button", { class: "chip", "data-k": f.name, "aria-pressed": String(f.name === m.font),
+    style: `font:${f.css.replace("{s}", 17)}`, text: f.name, onclick: e => { m.font = f.name; fonts.querySelectorAll(".chip").forEach(c => c.setAttribute("aria-pressed", String(c === e.currentTarget))); paint(); } })));
+  const dots = el("div", { class: "tag-colors" }, ...WM_COLORS.map(c => el("button", { class: "tag-color" + (c === m.color ? " on" : ""), style: `background:${c}`, "aria-label": "Color " + c, onclick: e => {
+    m.color = c; dots.querySelectorAll(".tag-color").forEach(b => b.classList.toggle("on", b === e.currentTarget)); paint(); } })));
+  const textBox = el("div", { class: "wm-box" }, text, fonts, dots);
+  const logoBtn = el("button", { class: "btn ghost small", text: m.img ? "Cambiar logo" : "Subir logo (mejor PNG con fondo transparente)" });
+  logoBtn.onclick = async () => {
+    const f = await pickImageFile(); if (!f) return;
+    const bmp = await createImageBitmap(f), c = document.createElement("canvas"); c.width = bmp.width; c.height = bmp.height;
+    c.getContext("2d").drawImage(bmp, 0, 0);
+    m.img = new Uint8Array(await (await new Promise(r => c.toBlob(r, "image/png"))).arrayBuffer());
+    logoBtn.textContent = "Cambiar logo"; paint();
+  };
+  const logoBox = el("div", { class: "wm-box" }, logoBtn);
+  const slider = (label, k, min, max, step) => { const r = el("input", { type: "range", min, max, step, value: String(m[k]), "aria-label": label });
+    r.oninput = () => { m[k] = +r.value; paint(); }; return el("label", { class: "size-row" }, label, r); };
+  const name = el("input", { type: "text", value: m.name || "", placeholder: "Nombre (opcional)", maxlength: "40" });
+  paint();
+  openSheet(isNew ? "Nueva marca de agua" : "Editar marca de agua", [
+    el("div", { class: "mark-stage" }, cv),
+    seg("kind", [["texto", "Texto"], ["logo", "Logo"]]),
+    textBox, logoBox,
+    el("div", { class: "field" }, "Posición", chipsOf("place", MARK_PLACES)),
+    slider("Tamaño", "size", "0.1", "0.95", "0.01"),
+    slider("Giro", "angle", "-90", "90", "1"),
+    slider("Intensidad", "opacity", "0.05", "0.8", "0.01"),
+    el("label", { class: "field" }, "Nombre", name),
+    el("div", { class: "row end" },
+      isNew ? null : el("button", { class: "btn ghost small danger", onclick: oneTap(async () => {
+        if (!await confirmBox(`¿Borrar "${markName(m)}"?`, "", "Borrar", true)) return markEditor(m, back);
+        const list = (await getMarks()).filter(x => x.id !== m.id); await saveMarks(list); toast("Marca borrada"); back?.();
+      }) }, "Borrar"),
+      el("button", { class: "btn small", onclick: oneTap(async () => {
+        if (!markReady(m)) { toast(m.kind === "logo" ? "Sube el logo" : "Escribe el texto"); return; }
+        m.name = name.value.trim();
+        const list = await getMarks(), k = list.findIndex(x => x.id === m.id);
+        if (k >= 0) list[k] = m; else list.push(m);
+        await saveMarks(list); toast("Marca guardada"); back?.(m);
+      }) }, "Guardar")),
+  ], null);
+}
+/** Las marcas guardadas como tarjetas para elegir una; `pick` = la elegida. */
+async function markChooser(pickedId, onPick, reopen) {
+  const marks = await getMarks();
+  const box = el("div", { class: "mark-list" });
+  for (const m of marks) {
+    const cv = el("canvas", { width: "120", height: "170" }); drawMarkPreview(cv, m);
+    box.append(el("div", { class: "mark-card" + (m.id === pickedId ? " on" : "") },
+      el("button", { class: "mark-pick", "aria-label": "Usar " + markName(m), onclick: e => {
+        box.querySelectorAll(".mark-card").forEach(c => c.classList.toggle("on", c === e.currentTarget.parentElement)); onPick(m.id); } }, cv, el("span", { text: markName(m) })),
+      el("button", { class: "mark-edit", text: "Editar", onclick: () => markEditor(m, reopen) })));
+  }
+  box.append(el("button", { class: "mark-card mark-new", onclick: () => markEditor(newMark(), reopen) }, icon("i-plus"), el("span", { text: "Nueva marca" })));
+  return box;
+}
+/* Mis marcas de agua (desde la biblioteca) */
+async function marksSheet() {
+  const list = await markChooser(null, () => {}, () => marksSheet());
+  list.querySelectorAll(".mark-pick").forEach(b => { const ed = b.parentElement.querySelector(".mark-edit"); b.onclick = () => ed.click(); });
+  openSheet("Mis marcas de agua", [
+    el("p", { class: "muted", text: "Escribe tu marca o sube tu logo. Después la eliges al exportar." }),
+    list,
+    menuItem("i-file", "Ponerle una marca a un PDF", () => watermarkTool(), { sub: "Se descarga con la marca, sin sumarse a tu biblioteca" }),
+  ]);
+}
+async function withWatermark(bytes, wm = R.wm) {
+  if (!wm?.on) return bytes;
+  const m = (await getMarks()).find(x => x.id === wm.id);
+  if (!markReady(m)) return bytes;
+  const cv = await markCanvas(m);
+  const png = new Uint8Array(await (await new Promise(r => cv.toBlob(r, "image/png"))).arrayBuffer());
+  return (await pageOp("addWatermark", bytes, { img: png, imgType: "png", opacity: m.opacity, place: m.place, scale: m.size })).bytes;
+}
+/* herramienta de la biblioteca: marca de agua a cualquier PDF, sin guardarlo en la app */
+async function watermarkTool(file = null) {
+  const f = file || await new Promise(res => {
+    const i = el("input", { type: "file", accept: "application/pdf,.pdf" });
+    i.addEventListener("change", () => res(i.files?.[0] || null), { once: true });
+    i.addEventListener("cancel", () => res(null), { once: true });
+    i.click();
+  });
+  if (!f) return;
+  const saved = (await store.getPref("watermark", null)) || {};
+  const marks = await getMarks();
+  let id = marks.some(m => m.id === saved.id) ? saved.id : marks[0]?.id;
+  const list = await markChooser(id, v => { id = v; }, () => watermarkTool(f));
+  openSheet("Marca de agua", [
+    el("p", { class: "muted small-hint", text: f.name }),
+    list,
+    el("div", { class: "row end" }, el("button", { class: "btn small", onclick: oneTap(async () => {
+      if (!id) { toast("Crea una marca primero"); return; }
+      closeSheet(); busy(true, "Poniendo la marca de agua…");
+      try {
+        await store.setPref("watermark", { on: !!saved.on, id });
+        const out = await withWatermark(new Uint8Array(await f.arrayBuffer()), { on: true, id });
+        const name = f.name.replace(/\.pdf$/i, "") + " - con marca.pdf";
+        busy(false); downloadBlob(new File([out], name, { type: "application/pdf" }), name); toast("Listo, descargado");
+      } catch (e) { busy(false); toast("No se pudo: " + e.message, 4000); }
+    }) }, "Descargar con marca")),
+  ]);
+}
+/* Exportar para imprimir: cada hoja se dibuja con todo lo escrito (a 220 ppp) y se arma el PDF:
+   cuadernillo (dos por carilla, en orden de doblado) o imprenta (sangrado y marcas de corte). */
+async function exportForPrint(mode, a, b, nm) {
+  const DPI = 220, s = DPI / 72, BLEED = 8.5; // 3 mm
+  busy(true, "Preparando para imprimir…");
+  let task;
+  try {
+    R.dirty = true;
+    const bytes = await withWatermark(await currentBytes());
+    const boxes = (await pageOp("pageBoxes", bytes.slice())).info;
+    task = pdfjsLib.getDocument({ ...DOC_OPTS, data: bytes });
+    const pd = await task.promise, images = [];
+    let size = null;
+    for (let i = a; i <= b; i++) {
+      $("#busyText").textContent = `Preparando la hoja ${i} de ${b}…`;
+      const p = await pd.getPage(i), vp = p.getViewport({ scale: s });
+      const c = document.createElement("canvas"); c.width = Math.round(vp.width); c.height = Math.round(vp.height);
+      const g = c.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height);
+      await p.render({ canvasContext: g, canvas: c, viewport: vp, annotationMode: AnnotationMode.ENABLE_STORAGE, intent: "print" }).promise;
+      const box = boxes[i - 1], [cx, cy, cw, ch] = box.crop;
+      let out = c, w = cw, h = ch, bl = 0;
+      if (mode === "imprenta") {
+        if (box.trim) { // el PDF trae sangrado: se corta en el TrimBox y se dejan hasta 3 mm alrededor
+          const [tx, ty, tw, th] = box.trim;
+          bl = Math.max(0, Math.min(BLEED, tx - cx, ty - cy, cx + cw - tx - tw, cy + ch - ty - th));
+          w = tw; h = th;
+          out = document.createElement("canvas"); out.width = Math.round((tw + 2 * bl) * s); out.height = Math.round((th + 2 * bl) * s);
+          out.getContext("2d").drawImage(c, -(tx - bl - cx) * s, -(cy + ch - (ty + th + bl)) * s);
+        } else { // sin sangrado: la hoja se agranda apenas para cubrir los 3 mm
+          bl = BLEED;
+          out = document.createElement("canvas"); out.width = Math.round((cw + 2 * bl) * s); out.height = Math.round((ch + 2 * bl) * s);
+          const k = Math.max(out.width / c.width, out.height / c.height), og = out.getContext("2d");
+          og.drawImage(c, (out.width - c.width * k) / 2, (out.height - c.height * k) / 2, c.width * k, c.height * k);
+        }
+      } else if (size && (Math.abs(size[0] - w) > 2 || Math.abs(size[1] - h) > 2)) {
+        // cuadernillo: todas las hojas del tamaño de la primera
+        out = document.createElement("canvas"); out.width = Math.round(size[0] * s); out.height = Math.round(size[1] * s);
+        const og = out.getContext("2d"); og.fillStyle = "#fff"; og.fillRect(0, 0, out.width, out.height);
+        const k = Math.min(out.width / c.width, out.height / c.height);
+        og.drawImage(c, (out.width - c.width * k) / 2, (out.height - c.height * k) / 2, c.width * k, c.height * k);
+        [w, h] = size;
+      }
+      if (!size) size = [w, h];
+      const blob = await new Promise(r => out.toBlob(r, "image/jpeg", 0.92));
+      images.push({ jpg: new Uint8Array(await blob.arrayBuffer()), w, h, b: bl });
+    }
+    $("#busyText").textContent = "Armando el PDF…";
+    const res = await pageOp(mode === "cuadernillo" ? "imposeBooklet" : "imposePrinter", images);
+    const fname = safeName(nm + (mode === "cuadernillo" ? " - cuadernillo" : " - imprenta"));
+    busy(false);
+    downloadBlob(new File([res.bytes], fname, { type: "application/pdf" }), fname);
+    toast(mode === "cuadernillo" ? `Listo: ${res.count} hoja${res.count === 1 ? "" : "s"} para imprimir doble faz (girando por el lado corto)` : "Listo, con sangrado y marcas de corte", 5000);
+  } catch (e) { busy(false); console.error(e); toast("No se pudo: " + e.message, 4000); }
+  finally { task?.destroy(); }
 }
 
 /* ---------- pantalla vertical u horizontal ----------
@@ -3529,6 +4727,8 @@ async function doPrint(a, b) {
   const theme = await store.getPref("theme", null);
   if (theme) document.documentElement.dataset.theme = theme;
   applyAccent(await store.getPref("accent", null));
+  R.recentColors = await store.getPref("recentColors", []);
+  R.hintsSeen = await store.getPref("hintsSeen", {});
   R.girarRevista = !!(await store.getPref("girarRevista", false));
   R.libVertical = !!(await store.getPref("libVertical", false));
   await loadMyFonts().catch(e => console.warn(e));
@@ -3637,7 +4837,7 @@ function histStep(isUndo) {
   const e = from.pop(); if (!e) return;
   H.busy = true;
   try {
-    if (e.k === "ed") isUndo ? R.ui?.undo() : R.ui?.redo();
+    if (e.k === "ed") for (let i = 0; i < (e.n || 1); i++) isUndo ? R.ui?.undo() : R.ui?.redo();
     else setField(e, isUndo ? e.before : e.after);
   } finally { H.busy = false; }
   to.push(e); updHist(); markDirty();

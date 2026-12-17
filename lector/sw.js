@@ -1,14 +1,14 @@
 // Funciona sin internet: guarda la app en el dispositivo la primera vez que se abre.
-const VERSION = "cuaderno-v58";
+const VERSION = "cuaderno-v92";
 const CORE = [
-  "./", "index.html", "css/app.css", "js/app.js", "js/store.js", "js/backup.js", "js/photo.js", "js/curl.js", "js/decorar.js", "js/theme.js", "js/secciones.js", "js/sync.js", "js/sync-config.js", "js/pages.js", "js/pages-worker.js", "js/letras.js", "vendor/fontkit.esm.js",
+  "./", "index.html", "css/app.css", "js/app.js", "js/store.js", "js/backup.js", "js/photo.js", "js/curl.js", "js/decorar.js", "js/theme.js", "js/secciones.js", "js/sync.js", "js/sync-config.js", "js/pages.js", "js/pages-worker.js", "js/letras.js", "js/recorte.js", "vendor/fontkit.esm.js",
   "manifest.webmanifest", "icons/estrella_lin.svg", "icons/logo_cuaderno.svg", "icons/icon-192.png", "icons/icon-512.png", "icons/pdf-file-256.png", "icons/pdf-file-48.png",
   "vendor/pdfjs/pdf.min.mjs", "vendor/pdfjs/pdf.worker.min.mjs", "vendor/pdfjs/pdf_viewer.mjs", "vendor/pdfjs/pdf_viewer.css",
   "vendor/pdf-lib.esm.min.js",
   "vendor/fonts/fraunces-latin-500-normal.woff2", "vendor/fonts/fraunces-latin-600-normal.woff2", "vendor/fonts/fraunces-latin-700-normal.woff2",
   "vendor/fonts/dm-sans-latin-400-normal.woff2", "vendor/fonts/dm-sans-latin-500-normal.woff2", "vendor/fonts/dm-sans-latin-700-normal.woff2",
   "vendor/fonts/caveat-latin-500-normal.woff2", "vendor/fonts/caveat-latin-700-normal.woff2",
-  "vendor/fonts/pacifico-latin-400-normal.woff2", "vendor/fonts/patrick-hand-latin-400-normal.woff2", "vendor/fonts/amatic-sc-latin-700-normal.woff2", "vendor/fonts/playfair-display-latin-700-normal.woff2", "vendor/fonts/dancing-script-latin-700-normal.woff2", "stickers/stickers.json", "sonidos/pasar-hoja.mp3", "stickers/estrella.png", "stickers/corazon.png", "stickers/hecho.png", "stickers/importante.png", "stickers/nota.png", "stickers/cinta.png", "stickers/flor.png", "stickers/flecha.png", "stickers/bien.png", "stickers/ojo.png",
+  "vendor/fonts/pacifico-latin-400-normal.woff2", "vendor/fonts/patrick-hand-latin-400-normal.woff2", "vendor/fonts/amatic-sc-latin-700-normal.woff2", "vendor/fonts/playfair-display-latin-700-normal.woff2", "vendor/fonts/dancing-script-latin-700-normal.woff2", "vendor/fonts/nunito-latin-600-normal.woff2", "vendor/fonts/arimo-latin-400-normal.woff2", "vendor/fonts/tinos-latin-400-normal.woff2", "vendor/fonts/eb-garamond-latin-500-normal.woff2", "vendor/fonts/lato-latin-400-normal.woff2", "vendor/fonts/montserrat-latin-500-normal.woff2", "vendor/fonts/poppins-latin-500-normal.woff2", "vendor/fonts/roboto-latin-400-normal.woff2", "vendor/fonts/jost-latin-500-normal.woff2", "stickers/stickers.json", "sonidos/pasar-hoja.mp3", "stickers/estrella.png", "stickers/corazon.png", "stickers/hecho.png", "stickers/importante.png", "stickers/nota.png", "stickers/cinta.png", "stickers/flor.png", "stickers/flecha.png", "stickers/bien.png", "stickers/ojo.png",
 ];
 self.addEventListener("install", e => {
   e.waitUntil(caches.open(VERSION).then(c => c.addAll(CORE)).then(() => self.skipWaiting()));

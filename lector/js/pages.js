@@ -22,9 +22,11 @@ async function save(doc) {
 export const TYPE_GAP = 18, TYPE_FONT = TYPE_GAP / 1.35;
 const TYPING = { tipeable: "rayada", "tipeable-punteada": "punteada", "tipeable-cuadriculada": "cuadriculada" };
 
-export async function drawPaper(page, style, doc = null) {
+export async function drawPaper(page, style, doc = null, bg = null) {
   const { width: w, height: h } = page.getSize();
   const m = 36;
+  // color del papel (lo que viene después se dibuja encima)
+  if (bg && /^#[0-9a-f]{6}$/i.test(bg)) page.drawRectangle({ x: 0, y: 0, width: w, height: h, color: rgb(...[1, 3, 5].map(i => parseInt(bg.slice(i, i + 2), 16) / 255)) });
   if (TYPING[style]) { typingPage(page, TYPING[style], doc, w, h, m); return; }
   // plantilla para tipear, o su versión "-lapiz": el mismo dibujo sin cuadros para tipear
   const base = style.replace(/-lapiz$/, "");
@@ -122,6 +124,35 @@ async function heading(page, doc, text, x, y, size = 22) {
   page.drawText(text, { x, y, size, font: F.bold, color: PLUM_C });
 }
 const box = (page, x, y, w, h, fill = false) => page.drawRectangle({ x, y, width: w, height: h, borderWidth: 0.8, borderColor: LINE, color: fill ? SOFT : undefined });
+/* renglones de x a x+w desde "top" hacia abajo, cada "gap"; devuelve el último */
+function rules(page, x, w, top, bottom, gap = 18, thick = 0.5) {
+  let last = top;
+  for (let y = top; y > bottom + 2; y -= gap) { page.drawLine({ start: { x, y }, end: { x: x + w, y }, thickness: thick, color: LINE }); last = y; }
+  return last;
+}
+/* renglones con su cuadro para tipear */
+function ruledBox(doc, page, x, w, top, bottom, name, gap = 18) {
+  const last = rules(page, x, w, top, bottom, gap);
+  if (last < top) linedField(doc, page, x, w, top, last, gap, name);
+}
+/* encabezado de plantilla con un renglón a la derecha (fecha o tema) */
+async function titled(page, doc, w, h, m, title, right = "Fecha", rw = 136) {
+  const F = await labelFont(doc);
+  await heading(page, doc, title, m, h - 70);
+  const lw = F.reg.widthOfTextAtSize(right, 11);
+  page.drawText(right, { x: w - m - rw - lw - 8, y: h - 66, size: 11, font: F.reg, color: PLUM_C });
+  page.drawLine({ start: { x: w - m - rw, y: h - 68 }, end: { x: w - m, y: h - 68 }, thickness: 0.6, color: LINE });
+  lineField(doc, page, w - m - rw + 2, h - 68, rw - 2, 11, "dato");
+  return F;
+}
+function label(page, F, text, x, y, size = 10) { page.drawText(text, { x, y, size, font: F.bold, color: PLUM_C }); }
+/* recuadro con banda de título; devuelve el alto útil debajo de la banda */
+function band(page, F, text, x, y, w, h, bh = 22) {
+  box(page, x, y, w, h);
+  page.drawRectangle({ x, y: y + h - bh, width: w, height: bh, color: SOFT });
+  label(page, F, text, x + 9, y + h - bh + 7, 10);
+  return h - bh;
+}
 const TEMPLATES = {
   async semanal(page, doc, w, h, m) {
     const F = await labelFont(doc);
@@ -232,6 +263,158 @@ const TEMPLATES = {
     page.drawText("Anota la tarea a la derecha y marca el día en que piensas hacerla. Si la terminas, déjala tildada.", { x: m, y: ly - 13, size: 9, font: F.reg, color: INK });
     page.drawText("Si la pasas a otro día, marca el día nuevo. Así ves de un vistazo cómo viene tu semana.", { x: m, y: ly - 25, size: 9, font: F.reg, color: INK });
   },
+  /* ---------- plantillas de estudio ---------- */
+  /* Cornell: preguntas a la izquierda, apuntes a la derecha y un resumen abajo */
+  async cornell(page, doc, w, h, m) {
+    const F = await titled(page, doc, w, h, m, "Apuntes Cornell", "Tema", 160);
+    const top = h - 92, sumH = 132, colW = (w - 2 * m) * 0.3, gap = 10;
+    const bodyB = m + sumH + gap, rightX = m + colW + gap, rightW = w - m - rightX;
+    label(page, F, "Preguntas y palabras clave", m, top - 14);
+    label(page, F, "Apuntes", rightX, top - 14);
+    page.drawLine({ start: { x: m + colW + gap / 2, y: bodyB }, end: { x: m + colW + gap / 2, y: top - 2 }, thickness: 1, color: PLUM_C, opacity: 0.35 });
+    ruledBox(doc, page, m, colW, top - 38, bodyB, "claves");
+    ruledBox(doc, page, rightX, rightW, top - 38, bodyB, "apuntes");
+    const sh = band(page, F, "Resumen con mis palabras", m, m, w - 2 * m, sumH);
+    ruledBox(doc, page, m + 8, w - 2 * m - 16, m + sh - 18, m + 4, "resumen");
+  },
+  /* Mapa mental: el tema en el centro y seis ramas */
+  async mapa(page, doc, w, h, m) {
+    const F = await titled(page, doc, w, h, m, "Mapa mental");
+    const cx = w / 2, cy = (h - 92 + m) / 2, rx = 96, ry = 44;
+    const bw = (w - 2 * m - 20) / 2 - 40, bh = 120, pos = [];
+    for (const side of [-1, 1]) for (const k of [0, 1, 2]) {
+      const x = side < 0 ? m : w - m - bw, y = (h - 110) - k * ((h - 110 - m - bh) / 2) - bh;
+      pos.push([x, y]);
+    }
+    for (const [x, y] of pos) {
+      const tx = x + bw / 2, ty = y + bh / 2;
+      page.drawLine({ start: { x: cx, y: cy }, end: { x: tx, y: ty }, thickness: 1.4, color: PLUM_C, opacity: 0.4 });
+    }
+    for (const [x, y] of pos) {
+      page.drawRectangle({ x, y, width: bw, height: bh, color: rgb(1, 1, 1), borderWidth: 0.8, borderColor: LINE });
+      page.drawRectangle({ x, y: y + bh - 24, width: bw, height: 24, color: SOFT });
+      lineField(doc, page, x + 6, y + bh - 19, bw - 12, 10, "rama");
+      ruledBox(doc, page, x + 6, bw - 12, y + bh - 42, y + 4, "idea", 16);
+    }
+    page.drawEllipse({ x: cx, y: cy, xScale: rx, yScale: ry, color: SOFT, borderColor: PLUM_C, borderWidth: 1.4 });
+    label(page, F, "Tema", cx - F.bold.widthOfTextAtSize("Tema", 9) / 2, cy + 18, 9);
+    field(doc, page, cx - rx + 18, cy - 22, 2 * rx - 36, 36, { multi: true, size: 13, name: "tema" });
+  },
+  /* Esquema: renglones con guías de sangría para ir de lo general a lo particular */
+  async esquema(page, doc, w, h, m) {
+    const F = await titled(page, doc, w, h, m, "Esquema", "Tema", 160);
+    const top = h - 100, steps = [0, 22, 44];
+    ["I.", "a.", "·"].forEach((t, i) => label(page, F, t, m + steps[i], top + 6, 9));
+    for (const s of steps.slice(1)) for (let y = top - 2; y > m + 4; y -= 6) page.drawLine({ start: { x: m + s - 4, y }, end: { x: m + s - 4, y: y - 2.5 }, thickness: 0.5, color: DOT });
+    ruledBox(doc, page, m, w - 2 * m, top - 12, m, "esquema");
+  },
+  /* Tabla comparativa: criterios en filas y lo que se compara en columnas */
+  async comparativa(page, doc, w, h, m) {
+    const F = await titled(page, doc, w, h, m, "Tabla comparativa", "Tema", 160);
+    const top = h - 96, cols = 4, critW = (w - 2 * m) * 0.22, cw = (w - 2 * m - critW) / (cols - 1), head = 30, rows = 9;
+    const rh = (top - head - m) / rows;
+    page.drawRectangle({ x: m, y: top - head, width: w - 2 * m, height: head, color: SOFT });
+    label(page, F, "Criterio", m + 8, top - 19);
+    for (let c = 0; c < cols - 1; c++) lineField(doc, page, m + critW + c * cw + 6, top - 22, cw - 12, 11, "columna");
+    for (let r = 0; r <= rows; r++) page.drawLine({ start: { x: m, y: top - head - r * rh }, end: { x: w - m, y: top - head - r * rh }, thickness: 0.5, color: LINE });
+    for (let c = 0; c <= cols; c++) {
+      const x = c === 0 ? m : m + critW + (c - 1) * cw;
+      page.drawLine({ start: { x, y: top }, end: { x, y: top - head - rows * rh }, thickness: c === 1 ? 1 : 0.5, color: c === 1 ? PLUM_C : LINE, opacity: c === 1 ? 0.4 : 1 });
+    }
+    for (let r = 0; r < rows; r++) {
+      const y = top - head - (r + 1) * rh;
+      field(doc, page, m + 3, y + 3, critW - 6, rh - 6, { multi: true, size: 10, name: "criterio" });
+      for (let c = 0; c < cols - 1; c++) field(doc, page, m + critW + c * cw + 3, y + 3, cw - 6, rh - 6, { multi: true, size: 9, name: "celda" });
+    }
+  },
+  /* Método de cajas: cada tema en su recuadro */
+  async cajas(page, doc, w, h, m) {
+    const F = await titled(page, doc, w, h, m, "Método de cajas", "Tema", 160);
+    const top = h - 92, gap = 12, cw = (w - 2 * m - gap) / 2, ch = (top - m - 2 * gap) / 3;
+    for (let i = 0; i < 6; i++) {
+      const x = m + (i % 2) * (cw + gap), y = top - (Math.floor(i / 2) + 1) * ch - Math.floor(i / 2) * gap;
+      box(page, x, y, cw, ch);
+      page.drawRectangle({ x, y: y + ch - 26, width: cw, height: 26, color: SOFT });
+      if (HAND) label(page, F, "Tema", x + 9, y + ch - 17, 9);
+      lineField(doc, page, x + 8, y + ch - 21, cw - 16, 11, "titulo");
+      ruledBox(doc, page, x + 8, cw - 16, y + ch - 26 - 18, y + 4, "caja");
+    }
+  },
+  /* Línea de tiempo: fechas a la izquierda, lo que pasó a la derecha */
+  async linea(page, doc, w, h, m) {
+    const F = await titled(page, doc, w, h, m, "Línea de tiempo", "Tema", 160);
+    const top = h - 100, n = 9, step = (top - m) / n, lx = m + 92;
+    page.drawLine({ start: { x: lx, y: top }, end: { x: lx, y: m + 6 }, thickness: 2, color: PLUM_C, opacity: 0.45 });
+    label(page, F, "Fecha", m, top + 8, 9); label(page, F, "Qué pasó", lx + 18, top + 8, 9);
+    for (let i = 0; i < n; i++) {
+      const y = top - i * step - 14;
+      page.drawCircle({ x: lx, y, size: 5, color: rgb(1, 1, 1), borderColor: PLUM_C, borderWidth: 1.5 });
+      page.drawLine({ start: { x: m, y: y - 4 }, end: { x: lx - 14, y: y - 4 }, thickness: 0.5, color: LINE });
+      lineField(doc, page, m, y - 4, lx - 16, 10, "fecha");
+      ruledBox(doc, page, lx + 18, w - m - lx - 18, y - 4, y - step + 12, "hecho", 16);
+    }
+  },
+  /* Tarjetas: pregunta a la izquierda, respuesta a la derecha (se dobla por la línea) */
+  async tarjetas(page, doc, w, h, m) {
+    const F = await titled(page, doc, w, h, m, "Tarjetas de estudio", "Tema", 160);
+    const top = h - 92, n = 5, gap = 10, ch = (top - m - (n - 1) * gap) / n, half = (w - 2 * m) / 2;
+    for (let i = 0; i < n; i++) {
+      const y = top - (i + 1) * ch - i * gap;
+      page.drawRectangle({ x: m, y, width: w - 2 * m, height: ch, borderWidth: 0.8, borderColor: LINE });
+      for (let yy = y + 4; yy < y + ch - 4; yy += 7) page.drawLine({ start: { x: m + half, y: yy }, end: { x: m + half, y: yy + 3.5 }, thickness: 0.8, color: PLUM_C, opacity: 0.4 });
+      label(page, F, "Pregunta", m + 9, y + ch - 15, 9); label(page, F, "Respuesta", m + half + 9, y + ch - 15, 9);
+      field(doc, page, m + 6, y + 6, half - 12, ch - 26, { multi: true, size: 11, name: "pregunta" });
+      field(doc, page, m + half + 6, y + 6, half - 12, ch - 26, { multi: true, size: 11, name: "respuesta" });
+    }
+  },
+  /* Técnica Feynman en cuatro pasos */
+  async feynman(page, doc, w, h, m) {
+    const F = await titled(page, doc, w, h, m, "Técnica Feynman");
+    const steps = [["1  ·  Tema", 0.12], ["2  ·  Lo explico simple, como para un chico", 0.36], ["3  ·  Dónde me trabé", 0.22], ["4  ·  Lo explico de nuevo, mejor", 0.30]];
+    const top = h - 92, gap = 10, total = top - m - gap * (steps.length - 1);
+    let y = top;
+    for (const [t, k] of steps) {
+      const bh = total * k; y -= bh;
+      const inner = band(page, F, t, m, y, w - 2 * m, bh, 24);
+      ruledBox(doc, page, m + 8, w - 2 * m - 16, y + inner - 18, y + 4, "paso");
+      y -= gap;
+    }
+  },
+  /* Matriz de Eisenhower: urgente e importante */
+  async eisenhower(page, doc, w, h, m) {
+    const F = await titled(page, doc, w, h, m, "Matriz de Eisenhower");
+    const top = h - 112, side = 22, gap = 10, cw = (w - 2 * m - side - gap) / 2, ch = (top - m - gap) / 2;
+    label(page, F, "Urgente", m + side + cw / 2 - 18, top + 8, 9); label(page, F, "No urgente", m + side + cw + gap + cw / 2 - 24, top + 8, 9);
+    page.drawText("Importante", { x: m + 12, y: top - ch / 2 - 26, size: 9, font: F.bold, color: PLUM_C, rotate: degrees(90) });
+    page.drawText("No importante", { x: m + 12, y: m + ch / 2 - 32, size: 9, font: F.bold, color: PLUM_C, rotate: degrees(90) });
+    const q = [["Hacer ahora", rgb(0.98, 0.89, 0.89)], ["Planear", rgb(0.93, 0.95, 0.91)], ["Pedir ayuda o delegar", rgb(0.99, 0.94, 0.87)], ["Soltar", rgb(0.93, 0.94, 0.97)]];
+    q.forEach(([t, c], i) => {
+      const x = m + side + (i % 2) * (cw + gap), y = top - (Math.floor(i / 2) + 1) * ch - Math.floor(i / 2) * gap;
+      page.drawRectangle({ x, y, width: cw, height: ch, color: c, borderWidth: 0.8, borderColor: LINE });
+      label(page, F, t, x + 10, y + ch - 18, 11);
+      for (let yy = y + ch - 44; yy > y + 8; yy -= 24) {
+        check(doc, page, x + 9, yy + 2, 12);
+        page.drawLine({ start: { x: x + 28, y: yy }, end: { x: x + cw - 9, y: yy }, thickness: 0.5, color: LINE });
+        lineField(doc, page, x + 30, yy, cw - 41, 10, "tarea");
+      }
+    });
+  },
+  /* Sketchnote: un título, mucho espacio con puntos para dibujar y palabras clave al costado */
+  async sketchnote(page, doc, w, h, m) {
+    const F = await labelFont(doc);
+    const top = h - m - 6, bh = 54;
+    page.drawRectangle({ x: m + 30, y: top - bh, width: w - 2 * m - 60, height: bh, color: SOFT, borderWidth: 1.2, borderColor: PLUM_C });
+    field(doc, page, m + 40, top - bh + 10, w - 2 * m - 80, bh - 20, { size: 20, name: "titulo" });
+    if (HAND) label(page, F, "Título", m + 40, top - 14, 8);
+    const kwW = 128, areaR = w - m - kwW - 12, areaT = top - bh - 16;
+    for (let x = m; x <= areaR; x += 16) for (let y = m; y <= areaT; y += 16) page.drawCircle({ x, y, size: 0.8, color: DOT });
+    const kx = w - m - kwW;
+    label(page, F, "Palabras clave", kx, areaT - 4);
+    ruledBox(doc, page, kx, kwW, areaT - 26, m + 150, "clave");
+    const ih = 130;
+    band(page, F, "La idea más importante", kx, m, kwW, ih);
+    field(doc, page, kx + 5, m + 5, kwW - 10, ih - 32, { multi: true, size: 11, name: "idea" });
+  },
   async pendientes(page, doc, w, h, m) {
     const F = await labelFont(doc);
     await heading(page, doc, "Pendientes", m, h - 70);
@@ -286,17 +469,23 @@ function decodeName(d, key) {
 }
 
 /** Copia "en blanco" de una página: mismos fondos y links, campos nuevos vacíos, sin dibujos. */
-export async function duplicateBlank(bytes, index) { return duplicatePage(bytes, index, false); }
+export async function duplicateBlank(bytes, index, times = 1) { return duplicatePage(bytes, index, false, times); }
 /** Copia con todo lo que tiene: lo tipeado, tildes, dibujos, notas, imágenes y firmas.
     Los campos de la copia son independientes (cambiar uno no cambia el otro). */
-export async function duplicateFull(bytes, index) { return duplicatePage(bytes, index, true); }
-async function duplicatePage(bytes, index, keep) {
+export async function duplicateFull(bytes, index, times = 1) { return duplicatePage(bytes, index, true, times); }
+/** `times` copias seguidas de la hoja `index`, cada una con sus propios campos. */
+async function duplicatePage(bytes, index, keep, times = 1) {
   const doc = await load(bytes);
+  const n = Math.max(1, Math.min(200, times | 0 || 1));
+  for (let i = 0; i < n; i++) copyPage(doc, index, keep, index + 1 + i, i);
+  return save(doc);
+}
+function copyPage(doc, index, keep, at, i) {
   const ctx = doc.context;
   const src = doc.getPage(index).node;
   const clone = src.clone(ctx);
   const newRef = ctx.register(clone);
-  const suffix = "_copia" + tag();
+  const suffix = "_copia" + tag() + (i ? "_" + i : "");
   const fields = acroFields(doc);
   const newAnnots = [];
   for (const ref of annotRefs(src)) {
@@ -336,18 +525,17 @@ async function duplicatePage(bytes, index, keep) {
     }
   }
   clone.set(PDFName.of("Annots"), ctx.obj(newAnnots));
-  doc.insertPage(index + 1, PDFPage.of(clone, newRef, doc));
-  return save(doc);
+  doc.insertPage(at, PDFPage.of(clone, newRef, doc));
 }
 
 /** `count` hojas nuevas (lisas, rayadas, punteadas o cuadriculadas) después de `index` (-1 = al principio). */
-export async function insertBlank(bytes, index, style, count = 1) {
+export async function insertBlank(bytes, index, style, count = 1, bg = null) {
   const doc = await load(bytes);
   const ref = doc.getPage(Math.max(0, Math.min(index, doc.getPageCount() - 1)));
   const { width, height } = ref.getSize();
   const rot = ref.getRotation().angle % 180 !== 0;
   const n = Math.max(1, Math.min(200, count | 0 || 1));
-  for (let i = 0; i < n; i++) await drawPaper(doc.insertPage(index + 1 + i, rot ? [height, width] : [width, height]), style, doc);
+  for (let i = 0; i < n; i++) await drawPaper(doc.insertPage(index + 1 + i, rot ? [height, width] : [width, height]), style, doc, bg);
   return { bytes: await save(doc), count: n };
 }
 
@@ -435,6 +623,22 @@ export async function setCover(bytes, jpg, replace = false) {
   }
   const img = await doc.embedJpg(jpg);
   doc.insertPage(0, [width, height]).drawImage(img, { x: 0, y: 0, width, height });
+  return save(doc);
+}
+
+/** Contratapa: una imagen como última hoja (reemplaza la anterior si replace). */
+export async function setBackCover(bytes, jpg, replace = false) {
+  const doc = await load(bytes);
+  const n = doc.getPageCount();
+  const { width, height } = n ? doc.getPage(n - 1).getSize() : { width: 595.28, height: 841.89 };
+  if (replace && n > 1) {
+    const gone = new Set(annotRefs(doc.getPage(n - 1).node).map(r => r.toString()));
+    doc.removePage(n - 1);
+    const fields = acroFields(doc);
+    for (let i = fields.size() - 1; i >= 0; i--) if (gone.has(fields.get(i).toString())) fields.remove(i);
+  }
+  const img = await doc.embedJpg(jpg);
+  doc.addPage([width, height]).drawImage(img, { x: 0, y: 0, width, height });
   return save(doc);
 }
 
@@ -693,4 +897,84 @@ export async function setFieldFont(bytes, fontBytes, key = "") {
     }
   }
   return { bytes: await save(doc), count: n };
+}
+
+/* ---------- exportar para imprimir ---------- */
+/** Tamaño visible (CropBox) y corte (TrimBox, si trae sangrado) de cada hoja. */
+export async function pageBoxes(bytes) {
+  const doc = await load(bytes);
+  const info = doc.getPages().map(p => {
+    const c = p.getCropBox(), t = trimOf(p);
+    return { crop: [c.x, c.y, c.width, c.height], trim: t ? [t.x, t.y, t.width, t.height] : null };
+  });
+  return { bytes, info };
+}
+/** Cuadernillo: dos hojas por carilla en el orden para imprimir doble faz, doblar y abrochar.
+    images: [{ jpg, w, h }] en puntos, todas del mismo tamaño. */
+export async function imposeBooklet(images) {
+  const doc = await PDFDocument.create();
+  const w = images[0].w, h = images[0].h, n = images.length, N = Math.ceil(n / 4) * 4;
+  const emb = [];
+  for (const im of images) emb.push(await doc.embedJpg(im.jpg));
+  const put = (page, i, x) => { if (i < n) page.drawImage(emb[i], { x, y: 0, width: w, height: h }); };
+  for (let k = 0; k < N / 4; k++) {
+    const front = doc.addPage([2 * w, h]), back = doc.addPage([2 * w, h]);
+    put(front, N - 1 - 2 * k, 0); put(front, 2 * k, w);
+    put(back, 2 * k + 1, 0); put(back, N - 2 - 2 * k, w);
+  }
+  return { bytes: await save(doc), count: N / 4 };
+}
+/** Imprenta: cada hoja con sangrado y marcas de corte. images: [{ jpg, w, h, b }]: w y h son el
+    corte, b el sangrado (la imagen ya trae el sangrado alrededor). */
+export async function imposePrinter(images) {
+  const doc = await PDFDocument.create();
+  const slug = 22, K = rgb(0, 0, 0);
+  for (const im of images) {
+    const b = im.b, W = im.w + 2 * (b + slug), H = im.h + 2 * (b + slug);
+    const p = doc.addPage([W, H]);
+    p.drawImage(await doc.embedJpg(im.jpg), { x: slug, y: slug, width: im.w + 2 * b, height: im.h + 2 * b });
+    const x0 = slug + b, y0 = slug + b, x1 = x0 + im.w, y1 = y0 + im.h, gap = b + 3, len = 14, t = 0.3;
+    for (const x of [x0, x1]) for (const [y, d] of [[y0, -1], [y1, 1]]) p.drawLine({ start: { x, y: y + d * gap }, end: { x, y: y + d * (gap + len) }, thickness: t, color: K });
+    for (const y of [y0, y1]) for (const [x, d] of [[x0, -1], [x1, 1]]) p.drawLine({ start: { x: x + d * gap, y }, end: { x: x + d * (gap + len), y }, thickness: t, color: K });
+    // las cajas para la imprenta: corte y sangrado
+    p.setTrimBox(x0, y0, im.w, im.h);
+    p.setBleedBox(slug, slug, im.w + 2 * b, im.h + 2 * b);
+  }
+  return { bytes: await save(doc), count: images.length };
+}
+
+/** Marca de agua en todas las hojas: un texto o una imagen, en diagonal al centro o abajo. */
+export async function addWatermark(bytes, { text = "", img = null, imgType = "png", opacity = 0.18, place = "centro", color = [0.42, 0.30, 0.52], scale = null } = {}) {
+  const doc = await load(bytes);
+  const font = text ? await doc.embedFont(StandardFonts.HelveticaBold) : null;
+  const pic = img ? (imgType === "jpg" ? await doc.embedJpg(img) : await doc.embedPng(img)) : null;
+  const ink = rgb(...color);
+  for (const p of doc.getPages()) {
+    const { x: cx, y: cy, width: w, height: h } = p.getCropBox();
+    if (pic && scale) {
+      // misma cuenta que la muestra de la app (y hacia abajo), pasada a coordenadas del PDF
+      const iw = w * scale, ih = iw * pic.height / pic.width, pad = w * 0.04, rects = [];
+      if (place === "mosaico") {
+        const sx = iw * 1.5, sy = Math.max(ih * 1.8, iw * 0.6);
+        for (let y = -ih / 2, r = 0; y < h; y += sy, r++) for (let x = (r % 2 ? sx / 2 : 0) - iw / 2; x < w; x += sx) rects.push([x, y]);
+      } else rects.push([place === "esquina" ? w - iw - pad : (w - iw) / 2, place === "arriba" ? pad : place === "centro" ? (h - ih) / 2 : h - ih - pad]);
+      for (const [x, y] of rects) p.drawImage(pic, { x: cx + x, y: cy + h - y - ih, width: iw, height: ih, opacity });
+    } else if (pic) {
+      const k = (place === "centro" ? 0.5 : 0.22) * w / pic.width, iw = pic.width * k, ih = pic.height * k;
+      const x = cx + (w - iw) / 2, y = place === "centro" ? cy + (h - ih) / 2 : cy + 18;
+      p.drawImage(pic, { x, y, width: iw, height: ih, opacity });
+    } else if (text) {
+      if (place === "centro") {
+        const diag = Math.hypot(w, h) * 0.7;
+        const size = Math.min(72, diag / Math.max(1, font.widthOfTextAtSize(text, 1)));
+        const tw = font.widthOfTextAtSize(text, size), a = Math.atan2(h, w);
+        p.drawText(text, { x: cx + w / 2 - Math.cos(a) * tw / 2 + Math.sin(a) * size * 0.35, y: cy + h / 2 - Math.sin(a) * tw / 2 - Math.cos(a) * size * 0.35,
+          size, font, color: ink, opacity, rotate: degrees(a * 180 / Math.PI) });
+      } else {
+        const size = 9, tw = font.widthOfTextAtSize(text, size);
+        p.drawText(text, { x: cx + (w - tw) / 2, y: cy + 14, size, font, color: ink, opacity: Math.min(1, opacity * 3) });
+      }
+    }
+  }
+  return save(doc);
 }
