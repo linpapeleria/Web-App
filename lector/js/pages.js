@@ -431,6 +431,22 @@ const TEMPLATES = {
 };
 
 /** Cuaderno nuevo con N hojas del estilo elegido. */
+/* Muchas hojas con casillas (hábitos, rutina…): pdf-lib revisa que cada campo nuevo no repita
+   el nombre de todos los anteriores, y con miles de campos eso tarda minutos. Los nombres ya son
+   únicos, así que cada hoja se arma con la lista de campos vacía y al final se juntan todas. */
+async function drawPages(doc, n, draw) {
+  doc.getForm();
+  const af = doc.catalog.lookup(PDFName.of("AcroForm"));
+  const keep = af.lookup(PDFName.of("Fields"));
+  const all = keep instanceof PDFArray ? keep.asArray().slice() : [];
+  for (let i = 0; i < n; i++) {
+    af.set(PDFName.of("Fields"), doc.context.obj([]));
+    await draw(i);
+    all.push(...af.lookup(PDFName.of("Fields")).asArray());
+  }
+  af.set(PDFName.of("Fields"), doc.context.obj(all));
+}
+
 export async function newNotebook(style, count, cover = null, name = "Cuaderno", size = [595.28, 841.89]) {
   const doc = await PDFDocument.create();
   doc.setTitle(name || "Cuaderno");
@@ -439,7 +455,7 @@ export async function newNotebook(style, count, cover = null, name = "Cuaderno",
     const img = await doc.embedJpg(cover);
     doc.addPage(size).drawImage(img, { x: 0, y: 0, width: size[0], height: size[1] });
   }
-  for (let i = 0; i < count; i++) await drawPaper(doc.addPage(size), style, doc);
+  await drawPages(doc, count, () => drawPaper(doc.addPage(size), style, doc));
   return save(doc);
 }
 
@@ -535,7 +551,7 @@ export async function insertBlank(bytes, index, style, count = 1, bg = null) {
   const { width, height } = ref.getSize();
   const rot = ref.getRotation().angle % 180 !== 0;
   const n = Math.max(1, Math.min(200, count | 0 || 1));
-  for (let i = 0; i < n; i++) await drawPaper(doc.insertPage(index + 1 + i, rot ? [height, width] : [width, height]), style, doc, bg);
+  await drawPages(doc, n, i => drawPaper(doc.insertPage(index + 1 + i, rot ? [height, width] : [width, height]), style, doc, bg));
   return { bytes: await save(doc), count: n };
 }
 
