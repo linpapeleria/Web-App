@@ -2701,7 +2701,9 @@ function showToolOpts(force = false) {
   } }));
   sw.append(el("button", { class: "sw sw-drop", "aria-label": "Cuentagotas: tomar un color de la hoja", title: "Cuentagotas",
     onclick: () => { box.hidden = true; R.picking = t; container.classList.add("picking"); toast("Toca la hoja donde está el color que quieres", 3000); } }, icon("i-drop")));
-  const gs = $("#graffitiStyles"); gs.hidden = t !== "graffiti";
+  const gs = $("#graffitiStyles"); gs.hidden = t !== "graffiti" && t !== "pen";
+  if (t === "pen") gs.replaceChildren(el("button", { class: "chip", text: "Línea recta", "aria-pressed": String(!!p.straight),
+    onclick: () => { p.straight = !p.straight; store.setPref("tools", R.toolPrefs); showToolOpts(); if (p.straight) toast("Arrastra de un punto a otro y queda una línea recta", 3000); } }));
   if (t === "graffiti") gs.replaceChildren(...GRAFFITI.map(([k, l]) => el("button", { class: "chip", text: l, "aria-label": k, "aria-pressed": String(p.style === k),
     onclick: async () => {
       if (k === "sticker") { const url = await pickStickerFor(); if (!url) return; p.sticker = url; }
@@ -3016,6 +3018,51 @@ const loadImg = src => new Promise((ok, no) => { const i = new Image(); i.onload
       markDirty();
     };
     st = { cancel: () => stop() };
+    addEventListener("pointermove", move, { passive: false }); addEventListener("pointerup", up); addEventListener("pointercancel", up);
+  }, true);
+}
+
+/* ---------- línea recta con el lápiz (como en Kilonotes): se arrastra de un punto a otro ----------
+   La línea queda como una imagen fina del color y grosor del lápiz. */
+{
+  let st = null;
+  container.addEventListener("pointerdown", e => {
+    const p = R.toolPrefs.pen;
+    if (R.tool !== "pen" || !p?.straight || !R.viewer || (e.pointerType === "mouse" && e.button !== 0)) return;
+    if (st) { st.stop(); return; }
+    const pg = e.target.closest?.(".page"); if (!pg) return;
+    e.preventDefault(); e.stopPropagation();
+    const b = pg.getBoundingClientRect(), n = +pg.dataset.pageNumber;
+    const ptsW = R.viewer.getPageView(n - 1)?.pdfPage?.view?.[2] || 595;
+    const lw = Math.max(1, p.size * b.width / ptsW), dpr = Math.min(3, devicePixelRatio || 1);
+    const cv = el("canvas", { class: "graffiti-live" }); cv.width = Math.round(b.width * dpr); cv.height = Math.round(b.height * dpr); pg.append(cv);
+    const g = cv.getContext("2d"); g.scale(dpr, dpr);
+    const a = [e.clientX - b.left, e.clientY - b.top]; let z = a;
+    const draw = (gg, x0, y0, x1, y1) => { gg.strokeStyle = p.color; gg.lineWidth = lw; gg.lineCap = "round"; gg.beginPath(); gg.moveTo(x0, y0); gg.lineTo(x1, y1); gg.stroke(); };
+    const move = ev => {
+      if (ev.pointerId !== e.pointerId) return; ev.preventDefault();
+      z = [ev.clientX - b.left, ev.clientY - b.top];
+      // cerca de horizontal o vertical, se endereza
+      const dx = z[0] - a[0], dy = z[1] - a[1];
+      if (Math.abs(dy) < Math.abs(dx) * 0.06) z = [z[0], a[1]]; else if (Math.abs(dx) < Math.abs(dy) * 0.06) z = [a[0], z[1]];
+      g.clearRect(0, 0, b.width, b.height); draw(g, a[0], a[1], z[0], z[1]);
+    };
+    const stop = () => { removeEventListener("pointermove", move); removeEventListener("pointerup", up); removeEventListener("pointercancel", up); cv.remove(); st = null; };
+    const up = async ev => {
+      if (ev.pointerId !== e.pointerId) return;
+      stop();
+      if (Math.hypot(z[0] - a[0], z[1] - a[1]) < 4) return;
+      const pad = Math.max(lw, 8), L = Math.max(0, Math.min(a[0], z[0]) - pad), T = Math.max(0, Math.min(a[1], z[1]) - pad);
+      const Rr = Math.min(b.width, Math.max(a[0], z[0]) + pad), B = Math.min(b.height, Math.max(a[1], z[1]) + pad);
+      const k = Math.max(3, dpr), out = document.createElement("canvas"); out.width = Math.max(1, Math.ceil((Rr - L) * k)); out.height = Math.max(1, Math.ceil((B - T) * k));
+      const og = out.getContext("2d"); og.scale(k, k); og.translate(-L, -T); draw(og, a[0], a[1], z[0], z[1]);
+      const file = new File([await new Promise(r => out.toBlob(r, "image/png"))], "linea.png", { type: "image/png" });
+      await addStampAt(file, n - 1, L / b.width, T / b.height, (Rr - L) / b.width, (B - T) / b.height);
+      R.ui?.unselectAll?.();
+      if (R.tool === "pen") { await setMode(ED.INK); applyToolParams(); }
+      markDirty();
+    };
+    st = { stop };
     addEventListener("pointermove", move, { passive: false }); addEventListener("pointerup", up); addEventListener("pointercancel", up);
   }, true);
 }
