@@ -467,17 +467,23 @@ function decodeName(d, key) {
 }
 
 /** Copia "en blanco" de una página: mismos fondos y links, campos nuevos vacíos, sin dibujos. */
-export async function duplicateBlank(bytes, index) { return duplicatePage(bytes, index, false); }
+export async function duplicateBlank(bytes, index, times = 1) { return duplicatePage(bytes, index, false, times); }
 /** Copia con todo lo que tiene: lo tipeado, tildes, dibujos, notas, imágenes y firmas.
     Los campos de la copia son independientes (cambiar uno no cambia el otro). */
-export async function duplicateFull(bytes, index) { return duplicatePage(bytes, index, true); }
-async function duplicatePage(bytes, index, keep) {
+export async function duplicateFull(bytes, index, times = 1) { return duplicatePage(bytes, index, true, times); }
+/** `times` copias seguidas de la hoja `index`, cada una con sus propios campos. */
+async function duplicatePage(bytes, index, keep, times = 1) {
   const doc = await load(bytes);
+  const n = Math.max(1, Math.min(200, times | 0 || 1));
+  for (let i = 0; i < n; i++) copyPage(doc, index, keep, index + 1 + i, i);
+  return save(doc);
+}
+function copyPage(doc, index, keep, at, i) {
   const ctx = doc.context;
   const src = doc.getPage(index).node;
   const clone = src.clone(ctx);
   const newRef = ctx.register(clone);
-  const suffix = "_copia" + tag();
+  const suffix = "_copia" + tag() + (i ? "_" + i : "");
   const fields = acroFields(doc);
   const newAnnots = [];
   for (const ref of annotRefs(src)) {
@@ -517,8 +523,7 @@ async function duplicatePage(bytes, index, keep) {
     }
   }
   clone.set(PDFName.of("Annots"), ctx.obj(newAnnots));
-  doc.insertPage(index + 1, PDFPage.of(clone, newRef, doc));
-  return save(doc);
+  doc.insertPage(at, PDFPage.of(clone, newRef, doc));
 }
 
 /** `count` hojas nuevas (lisas, rayadas, punteadas o cuadriculadas) después de `index` (-1 = al principio). */

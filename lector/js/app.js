@@ -3524,8 +3524,8 @@ function pageMenu(n) {
   if (!R.viewer) return;
   openSheet(`Hoja ${n}`, [
     menuItem("i-addpage", "Añadir hoja después", () => { goTo(n); addPagesSheet("after"); }),
-    menuItem("i-file", "Copiar la hoja", () => runPageOp("duplicateFull", [], n + 1, "Copia lista, con todo lo que tenía"), { sub: "Una copia igual, con lo escrito" }),
-    menuItem("i-file", "Copiar en blanco", () => runPageOp("duplicateBlank", [], n + 1, "Copia en blanco lista"), { sub: "La misma hoja, vacía" }),
+    menuItem("i-file", "Copiar la hoja", () => copyTimes(n, "duplicateFull"), { sub: "Una copia igual, con lo escrito" }),
+    menuItem("i-file", "Copiar en blanco", () => copyTimes(n, "duplicateBlank"), { sub: "La misma hoja, vacía" }),
     menuItem("i-eraser", "Limpiar la hoja", async () => {
       if (!await confirmBox(`¿Limpiar la hoja ${n}?`, "Se borra lo que escribiste, dibujaste o pegaste. La hoja queda.", "Limpiar", true)) return;
       await runPageOp("duplicateBlank", [], n + 1, "Limpiando…", n - 1);
@@ -3541,6 +3541,13 @@ function pageMenu(n) {
       if (await confirmBox("¿Borrar la hoja " + n + "?", "Se quita del cuaderno con lo que tenga escrito.", "Borrar", true)) runPageOp("deletePage", [], Math.max(1, n - 1), "Hoja borrada");
     }, { danger: true }),
   ]);
+}
+/* Copiar una hoja varias veces seguidas */
+async function copyTimes(n, op) {
+  const v = await ask(op === "duplicateFull" ? "Copiar la hoja" : "Copiar en blanco", { label: "Cantidad de copias", type: "number", value: "1", min: "1", max: "200", ok: "Copiar" });
+  const k = Math.max(1, Math.min(200, parseInt(v) || 0));
+  if (!v || !k) return;
+  runPageOp(op, [k], n + 1, k === 1 ? "Copia lista" : `${k} copias listas`, n - 1);
 }
 /* Exportar: nombre, rango de hojas y cómo */
 async function exportSheet() {
@@ -3621,7 +3628,7 @@ function addPagesSheet(where = "after") {
     group("También puedes agregar",
       other("i-file", "Páginas de otro PDF", "Por ejemplo hojas extra de tu agenda", () => $("#insertPdfInput").click()),
       other("i-image", "Una imagen como hoja", "Una foto, un dibujo o una lámina", () => $("#imagePageInput").click()),
-      menuItem("i-book", `Copia en blanco de la página ${n}`, () => runPageOp("duplicateBlank", [], n + 1, "Copia en blanco lista"), { sub: "Para seguir escribiendo en la misma plantilla" })),
+      menuItem("i-book", `Copia en blanco de la página ${n}`, () => copyTimes(n, "duplicateBlank"), { sub: "Para seguir escribiendo en la misma plantilla" })),
   ]);
 }
 $("#addPagesBtn").onclick = () => addPagesSheet();
@@ -3660,6 +3667,7 @@ async function runPageOp(op, extra, gotoPage, okMsg, at = null) {
       : op === "restoreBleed" ? [bytes]
       : op === "setFieldFont" ? [bytes, extra[0], extra[1]]
       : op === "setBackCover" ? [bytes, extra[0], extra[1]]
+      : op === "duplicateFull" || op === "duplicateBlank" ? [bytes, index, extra[0] || 1]
       : [bytes, index];
     const res = await pageOp(op, ...args);
     await store.putFile(R.meta.id, res.bytes);
