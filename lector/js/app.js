@@ -4,7 +4,7 @@ import * as pdfjsLib from "../vendor/pdfjs/pdf.min.mjs";
 import { createBackup, restoreBackup } from "./backup.js";
 import { editPhoto } from "./photo.js";
 import { makeCurl, snapPage } from "./curl.js";
-import { shapesSheet, textSheet, stickersSheet, lineFile, FONTS } from "./decorar.js";
+import { shapesSheet, textSheet, stickersSheet, lineFile, FONTS, allStickers } from "./decorar.js";
 import { applyAccent, colorDialog, colorWheel, wheelButton, pickColor, normHex, ACCENT_PRESETS } from "./theme.js";
 import * as store from "./store.js";
 import { loadMyFonts, addMyFont, removeMyFont, typeFonts, typeFont, typeFontBytes } from "./letras.js";
@@ -367,6 +367,7 @@ async function coverPicker({ initial = null, initialOwn = null, title, reopen })
   const st = { kind: "color", color: COVER_COLORS[0], title: true, ...(initial || {}) };
   if (st.title === undefined) st.title = true;
   st.decos = decoList(st);
+  st.stickers = (st.stickers || []).map(s => ({ ...s }));
   delete st.deco; delete st.decoColor;
   if (st.kind === "lin" && !designs[st.i]) Object.assign(st, { kind: "color" });
   let target = "bg";   // qué cambia de color: "bg" (fondo) o el nombre de un adorno puesto
@@ -432,6 +433,19 @@ async function coverPicker({ initial = null, initialOwn = null, title, reopen })
     else if (t) { const d = decoOf(t); if (v) d.fade = v; else delete d.fade; }
     paint();
   };
+  // stickers sobre la portada: se tocan para sumarlos, se arrastran en la vista previa
+  const stickerOf = k => /^s:\d+$/.test(k) ? st.stickers[+k.slice(2)] : null;
+  const stickerPick = el("div", { class: "cover-stickers" });
+  allStickers(store).then(list => stickerPick.replaceChildren(...list.map(src => el("button", { class: "cs-item", "aria-label": "Poner este sticker",
+    onclick: () => { st.stickers.push({ src, x: 0.5, y: 0.74, w: 0.28, rot: 0 }); target = "s:" + (st.stickers.length - 1); paint(); } },
+    el("img", { src, alt: "" }))))).catch(() => {});
+  const stSize = el("input", { type: "range", min: "0.06", max: "0.9", step: "0.01", "aria-label": "Tamaño del sticker" });
+  const stRot = el("input", { type: "range", min: "-180", max: "180", step: "1", "aria-label": "Girar el sticker" });
+  stSize.oninput = () => { const s = stickerOf(target); if (s) { s.w = +stSize.value; paint(); } };
+  stRot.oninput = () => { const s = stickerOf(target); if (s) { s.rot = +stRot.value; paint(); } };
+  const stickerCtl = el("div", { class: "cover-sub", hidden: true },
+    el("label", { class: "size-row" }, "Tamaño", stSize), el("label", { class: "size-row" }, "Girar", stRot),
+    el("p", { class: "muted small-hint", text: "Arrastra el sticker en la vista previa para moverlo." }));
   const hint = el("p", { class: "muted small-hint" });
   // tipografía del nombre
   const fontChips = el("div", { class: "chips" }, ...FONTS.map(f => el("button", { class: "chip", "data-k": f.name, text: f.name,
@@ -447,19 +461,25 @@ async function coverPicker({ initial = null, initialOwn = null, title, reopen })
     const hasStar = !onImg || st.title !== false; // la estrella va debajo del nombre
     if (target === "star" && (!hasStar || st.noStar)) target = "bg";
     if (target === "title" && !hasStar) target = "bg";
-    if (target !== "bg" && target !== "box" && target !== "star" && target !== "title" && !decoOf(target)) target = "bg";
+    if (target !== "bg" && target !== "box" && target !== "star" && target !== "title" && !decoOf(target) && !stickerOf(target)) target = "bg";
     titleRow.hidden = !onImg; titleChk.checked = st.title !== false;
     const tlist = [["bg", onImg ? "Recuadro del nombre" : "Fondo"], ...(onImg ? [] : [["box", "Recuadro del nombre"]]),
-      ...(hasStar ? [["title", "Título"], ["star", st.noStar ? "+ Estrella" : "Estrella"]] : []), ...st.decos.map(d => [d.k, d.k])];
-    const withX = k => (k === "box" && st.box) || (k === "star" && !st.noStar);
+      ...(hasStar ? [["title", "Título"], ["star", st.noStar ? "+ Estrella" : "Estrella"]] : []), ...st.decos.map(d => [d.k, d.k]),
+      ...st.stickers.map((s, i) => ["s:" + i, "Sticker " + (i + 1)])];
+    const withX = k => (k === "box" && st.box) || (k === "star" && !st.noStar) || !!stickerOf(k);
     targets.replaceChildren(...tlist.map(([k, t]) => el("button", { class: "chip", "data-k": k, "aria-pressed": String(k === target),
       onclick: e => {
         if (k === "box" && e.target.closest(".chip-x")) { delete st.box; target = "bg"; paint(); return; }
         if (k === "star" && e.target.closest(".chip-x")) { st.noStar = true; target = "bg"; paint(); return; }
+        if (stickerOf(k) && e.target.closest(".chip-x")) { st.stickers.splice(+k.slice(2), 1); target = "bg"; paint(); return; }
         if (k === "star" && st.noStar) delete st.noStar;
         target = k; paint();
-      } }, el("span", { text: t }), ...(withX(k) ? [el("span", { class: "chip-x", role: "button", "aria-label": k === "star" ? "Quitar estrella" : "Quitar recuadro", text: "✕" })] : []))));
+      } }, el("span", { text: t }), ...(withX(k) ? [el("span", { class: "chip-x", role: "button", "aria-label": k === "star" ? "Quitar estrella" : stickerOf(k) ? "Quitar sticker" : "Quitar recuadro", text: "✕" })] : []))));
     for (const b of fontChips.children) b.setAttribute("aria-pressed", String(b.dataset.k === (st.font || FONTS[0].name)));
+    { const s = stickerOf(target);
+      stickerCtl.hidden = !s; colors.hidden = !!s; if (s) customPanel.hidden = true;
+      preview.classList.toggle("cp-big", !!s);
+      if (s) { stSize.value = s.w; stRot.value = s.rot || 0; } }
     { const t = st.kind === "none" ? null : fadeTarget();
       const shown = t === "box" ? (onImg ? st.title !== false : (!!st.box || st.decos.length > 0)) : !!t;
       fadeRow.hidden = !shown;
@@ -476,9 +496,9 @@ async function coverPicker({ initial = null, initialOwn = null, title, reopen })
       : st.kind === "color" ? "Puedes poner varios adornos; con la ✕ quitas uno. En \"Color de\" eliges qué pintas: el fondo, el título, su recuadro, la estrella o un adorno."
       : "Toca dos veces la vista previa (o Editar imagen) para recortarla, darle forma o ponerle filtros. Puedes poner varios adornos encima; con la ✕ quitas uno.";
     const my = ++painting;
-    const c = document.createElement("canvas"); c.width = 168; c.height = 238;
+    const c = document.createElement("canvas"); c.width = 336; c.height = 476;
     if (none) { preview.replaceChildren(el("span", { class: "cp-none", text: "Sin portada" })); return; }
-    await drawCover(c.getContext("2d"), 168, 238, st, own, title()).catch(e => console.warn(e));
+    await drawCover(c.getContext("2d"), 336, 476, st, own, title()).catch(e => console.warn(e));
     if (my === painting) preview.replaceChildren(c);
   }
   let editing = false;
@@ -514,14 +534,31 @@ async function coverPicker({ initial = null, initialOwn = null, title, reopen })
   ownInput.onchange = () => { const f = ownInput.files?.[0]; ownInput.value = ""; if (f) editCoverImage(f); };
   // doble toque o doble clic sobre la vista previa: editar la imagen
   let lastTap = 0;
-  preview.addEventListener("pointerup", () => {
+  // arrastrar el sticker elegido sobre la vista previa
+  let stDrag = null;
+  const stMove = e => {
+    const s = stickerOf(target); if (!s) return;
+    const r = preview.getBoundingClientRect();
+    s.x = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)); s.y = Math.min(1, Math.max(0, (e.clientY - r.top) / r.height));
+    paint();
+  };
+  preview.addEventListener("pointerdown", e => {
+    if (!stickerOf(target)) return;
+    stDrag = e.pointerId; try { preview.setPointerCapture(e.pointerId); } catch {}
+    e.preventDefault(); stMove(e);
+  });
+  preview.addEventListener("pointermove", e => { if (stDrag === e.pointerId) stMove(e); });
+  preview.addEventListener("pointercancel", () => { stDrag = null; });
+  preview.addEventListener("pointerup", e => {
+    if (stDrag !== null) { stDrag = null; lastTap = 0; return; }
     const now = Date.now();
     if (now - lastTap < 350 && (st.kind === "own" || st.kind === "lin")) { lastTap = 0; editCoverImage(); } else lastTap = now;
   });
   preview.addEventListener("keydown", e => { if (e.key === "Enter" && (st.kind === "own" || st.kind === "lin")) editCoverImage(); });
   const node = el("div", { class: "field" }, "Portada",
     el("div", { class: "cover-row" }, el("div", { class: "cover-left" }, preview, editBtn),
-      el("div", { class: "cover-opts" }, others, el("div", { class: "cover-sub" }, "Color de", targets), colors, fadeRow, decos)),
+      el("div", { class: "cover-opts" }, others, el("div", { class: "cover-sub" }, "Color de", targets), colors, fadeRow, decos,
+        el("div", { class: "cover-sub" }, "Stickers", stickerPick), stickerCtl)),
     titleRow, fontRow, customPanel, hint, ownInput);
   paint();
   return { node, paint, state: () => {
@@ -556,7 +593,8 @@ async function loadCoverImage(id) {
 }
 const coverMeta = c => ({ kind: c.kind, ...(c.kind === "color" ? { color: c.color } : c.kind === "lin" ? { i: c.i, color: c.color } : { color: c.color }), decos: decoList(c).map(d => ({ ...d })), title: c.title !== false,
   ...(c.font ? { font: c.font } : {}), ...(c.kind === "color" && c.box ? { box: c.box } : {}), ...(c.boxFade ? { boxFade: c.boxFade } : {}),
-  ...(c.starColor ? { starColor: c.starColor } : {}), ...(c.starFade ? { starFade: c.starFade } : {}), ...(c.noStar ? { noStar: true } : {}), ...(c.titleColor ? { titleColor: c.titleColor } : {}), ...(c.baked ? { baked: true } : {}), ...(c.kind === "own" && c.photo ? { photo: c.photo } : {}) });
+  ...(c.starColor ? { starColor: c.starColor } : {}), ...(c.starFade ? { starFade: c.starFade } : {}), ...(c.noStar ? { noStar: true } : {}), ...(c.titleColor ? { titleColor: c.titleColor } : {}), ...(c.baked ? { baked: true } : {}), ...(c.kind === "own" && c.photo ? { photo: c.photo } : {}),
+  ...(c.stickers?.length ? { stickers: c.stickers.map(s => ({ ...s })) } : {}) });
 /** Adornos de una portada, también de las guardadas antes (un solo adorno en "deco"). */
 function decoList(c) {
   if (Array.isArray(c?.decos)) return c.decos.filter(d => d && DECO_KINDS.includes(d.k)).map(d => ({ k: d.k, color: d.color || null, ...(d.fade ? { fade: d.fade } : {}) }));
@@ -892,6 +930,21 @@ async function drawCoverTop(g, W, H, cover, text) {
     if (cover.box) await drawCoverTitle(g, W, H, { bg: cover.box, ink: inkFor(cover.box), solid: true, starInk: cover.color.ink, fade, ...sk }, "con", text, font);
     else await drawCoverTitle(g, W, H, { ...cover.color, fade, ...sk }, list.length ? "con" : "Liso", text, font);
   } else if (cover.title !== false && text) await drawCoverTitle(g, W, H, { ...(cover.color || COVER_COLORS[0]), fade: cover.boxFade || 0, ...sk }, "con", text, font); // sobre imagen: siempre con recuadro para que se lea
+  await drawCoverStickers(g, W, H, cover.stickers);
+}
+/* stickers de la portada: { src, x, y (centro, de 0 a 1), w (ancho, de 0 a 1), rot (grados) } */
+const stickerImgs = new Map();
+function stickerImg(src) {
+  if (!stickerImgs.has(src)) stickerImgs.set(src, new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = src; }));
+  return stickerImgs.get(src);
+}
+async function drawCoverStickers(g, W, H, list) {
+  for (const s of list || []) {
+    let img; try { img = await stickerImg(s.src); } catch { continue; }
+    const w = s.w * W, h = w * img.height / img.width;
+    g.save(); g.translate(s.x * W, s.y * H); g.rotate((s.rot || 0) * Math.PI / 180);
+    g.drawImage(img, -w / 2, -h / 2, w, h); g.restore();
+  }
 }
 function drawDeco(g, W, H, deco, color, alpha, fade = 0) {
   const u = W / 1240; // escala respecto de la hoja grande

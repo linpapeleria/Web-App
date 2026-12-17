@@ -177,6 +177,12 @@ export function textSheet(ctx, opts = {}) {
 
 // Stickers: los de Lin (carpeta stickers/, listados en stickers.json) y los que sube cada persona
 let linStickers = null;
+/** Todos los stickers (los de Lin y los tuyos), para usarlos fuera de la hoja, por ejemplo en la portada. */
+export async function allStickers(store) {
+  const lin = await loadLinStickers();
+  const mine = await store.getPref("stickers", []);
+  return [...lin.map(s => s.url), ...mine];
+}
 async function loadLinStickers() {
   if (linStickers) return linStickers;
   try {
