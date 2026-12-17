@@ -525,3 +525,8 @@ svg:not(.pdfViewer *){width:22px;height:22px;fill:none;stroke:currentColor;strok
 .th-menu svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2.4}
 .thumb{position:relative}
 body.msel-on .dock-wrap{z-index:27}
+
+#reader .viewer-container{bottom:var(--dock-h,0px)}
+#reader .pdfViewer{padding-bottom:24px}
+.dock-wrap{bottom:max(6px,env(safe-area-inset-bottom))}
+.type-opts{display:flex;gap:8px;flex-wrap:wrap}.type-opts .btn{display:inline-flex;align-items:center;gap:6px}.type-opts svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2}

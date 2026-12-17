@@ -2530,7 +2530,7 @@ document.querySelectorAll(".tool[data-tool]").forEach(b => b.onclick = async () 
   if (t === "image") { $("#imageInput").click(); return; }
   if (t === "sign") { signatureDialog(); return; }
   if (t === R.tool && (t === "pen" || t === "marker" || t === "text")) { $("#toolOpts").hidden = !$("#toolOpts").hidden; return; }
-  if (t === R.tool && t === "type" && R.viewer) { typeFontSheet(); return; }
+  if (t === R.tool && t === "type" && R.viewer) { const b = $("#toolOpts"); if (b.hidden) showToolOpts(true); else b.hidden = true; return; }
   setTool(t);
 });
 
@@ -2562,8 +2562,18 @@ function applyToolParams() {
   if (t === "marker") { dispatchParam(EP.HIGHLIGHT_COLOR, p.color); dispatchParam(EP.HIGHLIGHT_THICKNESS, p.size); }
   if (t === "text") { dispatchParam(EP.FREETEXT_COLOR, p.color); dispatchParam(EP.FREETEXT_SIZE, p.size); }
 }
-function showToolOpts() {
+function showToolOpts(force = false) {
   const t = R.tool, box = $("#toolOpts"), p = R.toolPrefs[t];
+  $("#typeOpts").hidden = t !== "type";
+  if (t === "type") {
+    // Tipear: la letra y las casillas (solo al tocar Tipear otra vez)
+    if (!force) { box.hidden = true; return; }
+    box.hidden = false;
+    $("#optHint").textContent = "";
+    $("#swatches").hidden = true; $("#sizeRange").parentElement.hidden = true; $("#fancyTextBtn").hidden = true;
+    $("#typeFontBtn span").textContent = "Letra: " + (typeFont(R.meta?.typeFont)?.name || "la del PDF");
+    return;
+  }
   const hints = {
     pen: "Dibuja con el dedo o el lápiz. Con dos dedos haces zoom.",
     marker: "Pasa por encima del texto o dibuja libre para resaltar.",
@@ -2596,6 +2606,20 @@ function showToolOpts() {
   [r.min, r.max] = ranges[t]; r.value = p.size;
   $("#sizeLabel").textContent = t === "text" ? "Tamaño" : "Grosor";
 }
+{ // la hoja no queda debajo de la barra de herramientas
+  let last = -1;
+  const fit = () => {
+    const d = document.querySelector(".dock"); if (!d || $("#reader").hidden) return;
+    const h = $("#reader").classList.contains("lectura") ? 0 : Math.max(0, Math.round(innerHeight - d.getBoundingClientRect().top + 6));
+    if (h === last) return; last = h;
+    $("#reader").style.setProperty("--dock-h", h + "px");
+    if (R.viewer) requestAnimationFrame(() => { const s = R.viewer.currentScaleValue; if (typeof s === "string" && /page|auto/.test(s)) R.viewer.currentScaleValue = s; });
+  };
+  new ResizeObserver(fit).observe(document.querySelector(".dock"));
+  addEventListener("resize", fit);
+  new MutationObserver(fit).observe($("#reader"), { attributes: true, attributeFilter: ["class", "hidden"] });
+}
+$("#typeFontBtn").onclick = () => { $("#toolOpts").hidden = true; typeFontSheet(); };
 // en Nota: texto con las letras lindas (va como imagen, con el color de la nota)
 $("#fancyTextBtn").onclick = () => { $("#toolOpts").hidden = true; textSheet(DECO_CTX, { color: R.toolPrefs.text?.color }); };
 $("#sizeRange").oninput = e => {
@@ -3222,7 +3246,7 @@ $("#moreBtn").onclick = () => {
       quick("i-file", "Esta hoja", () => pageMenu(n))),
     menuItem("i-export", "Exportar", () => exportSheet(), { sub: "PDF, compartir, imprimir o como imagen" }),
     menuItem("i-side", "Hojas", () => sheetsMenu(), { sub: "Ordenar, separar, unir, portada y sangrado" }),
-    menuItem("i-palette", "Apariencia", () => looksMenu(), { sub: "Color, modo noche, papel y letra al tipear" }),
+    menuItem("i-palette", "Apariencia", () => looksMenu(), { sub: "Color, modo noche, papel y casillas para tipear" }),
     menuItem("i-type", "Leer en voz alta", () => readAloud(), { sub: "Lee el texto de esta hoja" }),
     menuItem("i-search", "Traducir", () => translatePage(), { sub: "Lo que marcaste, o el texto de esta hoja" }),
     menuItem("i-note", "Cambiar nombre", async () => {
@@ -3258,7 +3282,6 @@ function looksMenu() {
     menuItem("i-palette", v.warm ? "Papel blanco" : "Papel cálido", () => setView({ warm: !v.warm }), { sub: v.warm ? "Vuelve al blanco de siempre" : "Un tono crema que cansa menos la vista" }),
     menuItem("i-type", v.showFields ? "Ocultar las casillas para tipear" : "Mostrar las casillas para tipear", () => setView({ showFields: !v.showFields }),
       { sub: v.showFields ? "La agenda se ve más limpia" : "Marca en lila dónde puedes escribir" }),
-    menuItem("i-type", "Letra al tipear", () => typeFontSheet(), { sub: typeFont(R.meta?.typeFont)?.name || "La del PDF" }),
   ]);
 }
 function sheetsMenu() {
