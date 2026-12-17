@@ -42,7 +42,7 @@ async function nativeSave(blob, name) {
 function downloadBlob(blob, name) {
   if (NATIVE) { nativeSave(blob, name).catch(e => toast("No se pudo guardar: " + e.message, 4000)); return; }
 `, "la función downloadBlob");
-swap('menuItem("i-file", "Imprimir", () => printDialog()),', 'NATIVE ? null : menuItem("i-file", "Imprimir", () => printDialog()),', "el botón Imprimir");
+swap('menuItem("i-file", "Imprimir", () => { closeSheet(); printDialog(); }, { keep: true }),', 'NATIVE ? null : menuItem("i-file", "Imprimir", () => { closeSheet(); printDialog(); }, { keep: true }),', "el botón Imprimir");
 swap('if ("serviceWorker" in navigator && location.protocol === "https:") {', 'if (!NATIVE && "serviceWorker" in navigator && location.protocol === "https:") {', "el registro del service worker");
 writeFileSync(f, s);
 // número de versión visible en la app (Opciones), para saber qué .apk está instalado
