@@ -196,6 +196,9 @@ async function renderLibrary() {
   const docs = q ? all.filter(d => fold(d.name).includes(q)) : all;
   $("#noResults").hidden = !q || docs.length > 0;
   if (q) $("#noResults").textContent = `No encontré cuadernos con "${$("#libSearch").value.trim()}".`;
+  $("#deepSearchBtn").hidden = !q;
+  if (q) $("#deepSearchBtn span").textContent = `Buscar "${$("#libSearch").value.trim()}" dentro de las hojas`;
+  if (!q || q !== deepQ) { $("#deepResults").hidden = true; $("#deepResults").replaceChildren(); deepQ = ""; }
   const shelf = $("#shelf"), wrap = $("#shelves");
   shelf.replaceChildren(); wrap.replaceChildren();
   $("#emptyShelf").hidden = all.length > 0 || shelves.length > 0;
@@ -321,6 +324,59 @@ $("#importBtn").onclick = () => $("#importInput").click();
 $("#importInput").onchange = e => { const fs = [...e.target.files]; e.target.value = ""; if (fs.length) importFiles(fs); };
 $("#newNbBtn").onclick = () => newNotebookSheet();
 { let t = 0; $("#libSearch").addEventListener("input", () => { clearTimeout(t); t = setTimeout(renderLibrary, 150); }); }
+/* buscar dentro de las hojas de todos los cuadernos: el texto del PDF, lo tipeado y las notas */
+let deepQ = "";
+const deepCache = new Map(); // id → { updated, pages: [texto de cada hoja] }
+async function docPagesText(d) {
+  const c = deepCache.get(d.id);
+  if (c && c.updated === d.updated) return c.pages;
+  const blob = await store.getFile(d.id); if (!blob) return [];
+  const task = pdfjsLib.getDocument({ ...DOC_OPTS, data: new Uint8Array(await blob.arrayBuffer()) });
+  const pdf = await task.promise, pages = [];
+  try {
+    for (let i = 1; i <= pdf.numPages; i++) {
+      const p = await pdf.getPage(i);
+      const tc = await p.getTextContent().catch(() => ({ items: [] }));
+      let text = tc.items.map(it => it.str || "").join(" ");
+      const anns = await p.getAnnotations().catch(() => []);
+      for (const a of anns) {
+        if (typeof a.fieldValue === "string" && a.fieldValue) text += " " + a.fieldValue;
+        if (a.contentsObj?.str) text += " " + a.contentsObj.str;
+      }
+      pages.push(text.replace(/\s+/g, " ").trim());
+    }
+  } finally { task.destroy(); }
+  deepCache.set(d.id, { updated: d.updated, pages });
+  return pages;
+}
+$("#deepSearchBtn").onclick = async () => {
+  const raw = $("#libSearch").value.trim(), q = fold(raw); if (!q) return;
+  deepQ = q;
+  const btn = $("#deepSearchBtn"), box = $("#deepResults");
+  box.hidden = false; box.replaceChildren(el("p", { class: "muted small-hint", text: "Buscando…" }));
+  btn.disabled = true;
+  const out = [];
+  try {
+    const docs = (await store.listDocs()).filter(d => !d.lock || unlocked.has(d.id));
+    for (let k = 0; k < docs.length && deepQ === q; k++) {
+      const d = docs[k];
+      box.firstChild.textContent = `Buscando… (${k + 1} de ${docs.length})`;
+      const pages = await docPagesText(d).catch(() => []);
+      pages.forEach((t, i) => {
+        const at = fold(t).indexOf(q); if (at < 0) return;
+        out.push({ d, n: i + 1, snip: (at > 30 ? "…" : "") + t.slice(Math.max(0, at - 30), at + q.length + 50) + "…" });
+      });
+    }
+  } finally { btn.disabled = false; }
+  if (deepQ !== q) return;
+  box.replaceChildren(...(out.length ? out.slice(0, 60).map(r => el("button", { class: "deep-item", onclick: async () => {
+    await openDoc(r.d.id);
+    for (let i = 0; i < 60 && !(R.viewer?.pagesCount >= r.n); i++) await sleep(50);
+    if (R.viewer) R.viewer.currentPageNumber = r.n;
+  } }, el("b", { text: `${r.d.name} · hoja ${r.n}` }), el("span", { text: r.snip }))) :
+    [el("p", { class: "muted small-hint", text: `No encontré "${raw}" dentro de las hojas.` })]),
+    ...(out.length > 60 ? [el("p", { class: "muted small-hint", text: `Hay ${out.length} resultados; muestro los primeros 60.` })] : []));
+};
 
 /* ---------- cuaderno nuevo: nombre, portada y hojas ---------- */
 const COVER_COLORS = [
