@@ -1476,7 +1476,7 @@ function applyMode(announce = true) {
   r.classList.toggle("lectura", on);
   r.classList.remove("barras");
   const b = $("#modeBtn");
-  b.querySelector("use").setAttribute("href", on ? "#i-pen" : "#i-book");
+  b.querySelector("use").setAttribute("href", on ? "#i-pen" : "#i-read");
   b.setAttribute("aria-label", on ? "Pasar a modo edición" : "Pasar a modo lectura");
   b.title = on ? "Modo edición" : "Modo lectura";
   if (on) { if (R.tool !== "type") setTool("type"); $("#toolOpts").hidden = true; }
