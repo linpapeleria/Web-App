@@ -571,12 +571,12 @@ async function coverPicker({ initial = null, initialOwn = null, title, reopen })
     for (const b of others.children) b.setAttribute("aria-pressed", String(b.dataset.k === key));
     const onImg = st.kind === "own" || st.kind === "lin";
     if (target === "box" && onImg) target = "bg";
-    const hasStar = !onImg || st.title !== false; // la estrella va debajo del nombre
+    const hasStar = !st.back && (!onImg || st.title !== false); // la estrella va debajo del nombre (la contratapa no lleva)
     if (target === "star" && (!hasStar || st.noStar)) target = "bg";
     if (target === "title" && !hasStar) target = "bg";
     if (target !== "bg" && target !== "box" && target !== "star" && target !== "title" && !decoOf(target) && !stickerOf(target)) target = "bg";
-    titleRow.hidden = !onImg; titleChk.checked = st.title !== false;
-    const tlist = [["bg", onImg ? "Recuadro del nombre" : "Fondo"], ...(onImg ? [] : [["box", "Recuadro del nombre"]]),
+    titleRow.hidden = !onImg || !!st.back; titleChk.checked = st.title !== false;
+    const tlist = [["bg", onImg && !st.back ? "Recuadro del nombre" : "Fondo"], ...(onImg || st.back ? [] : [["box", "Recuadro del nombre"]]),
       ...(hasStar ? [["title", "Título"], ["star", st.noStar ? "+ Estrella" : "Estrella"]] : []), ...st.decos.map(d => [d.k, d.k]),
       ...st.stickers.map((s, i) => ["s:" + i, "Sticker " + (i + 1)])];
     const withX = k => (k === "box" && st.box) || (k === "star" && !st.noStar) || !!stickerOf(k);
@@ -597,7 +597,7 @@ async function coverPicker({ initial = null, initialOwn = null, title, reopen })
       const shown = t === "box" ? (onImg ? st.title !== false : (!!st.box || st.decos.length > 0)) : !!t;
       fadeRow.hidden = !shown;
       if (shown && document.activeElement !== fadeInput) fadeInput.value = String(t === "box" ? (st.boxFade || 0) : t === "star" ? (st.starFade || 0) : (decoOf(t)?.fade || 0)); }
-    fontRow.hidden = st.kind === "none" || (onImg && st.title === false);
+    fontRow.hidden = st.kind === "none" || (onImg && st.title === false) || !!st.back;
     const sel = target === "bg" ? (st.color?.bg || "") : target === "star" ? (st.starColor || "") : target === "title" ? (st.titleColor || "") : target === "box" ? (st.box || "") : (decoOf(target)?.color || "");
     for (const b of colors.children) b.setAttribute("aria-pressed", String(b.dataset.k === "c:" + sel.toLowerCase() || (b.dataset.k === "c:wheel" && !!sel && !colors.querySelector(`[data-k="c:${sel.toLowerCase()}"]`))));
     for (const b of decos.children) { const on = !!decoOf(b.dataset.k.slice(2)); b.setAttribute("aria-pressed", String(on)); b.classList.toggle("is-target", on && "d:" + target === b.dataset.k); }
@@ -668,7 +668,7 @@ async function coverPicker({ initial = null, initialOwn = null, title, reopen })
     if (now - lastTap < 350 && (st.kind === "own" || st.kind === "lin")) { lastTap = 0; editCoverImage(); } else lastTap = now;
   });
   preview.addEventListener("keydown", e => { if (e.key === "Enter" && (st.kind === "own" || st.kind === "lin")) editCoverImage(); });
-  const node = el("div", { class: "field" }, "Portada",
+  const node = el("div", { class: "field" }, st.back ? "Contratapa" : "Portada",
     el("div", { class: "cover-row" }, el("div", { class: "cover-left" }, preview, editBtn),
       el("div", { class: "cover-opts" }, others, el("div", { class: "cover-sub" }, "Color de", targets), colors, fadeRow, decos,
         el("div", { class: "cover-sub" }, "Stickers", stickerPick), stickerCtl)),
@@ -934,6 +934,46 @@ function paperChips(get, set, { withNone = false, multi = null } = {}) {
   return wrap;
 }
 
+/* Contratapa: el mismo editor de la portada, sin el nombre; va como última hoja */
+async function backCoverSheet() {
+  if (!R.viewer || !R.meta) return;
+  const m = R.meta;
+  let body;
+  const reopen = () => openSheet("Contratapa", body);
+  const initial = m.backDesign ? { ...m.backDesign, ...(m.backDesign.kind === "lin" ? { design: (await loadLinCovers())[m.backDesign.i] } : {}) }
+    : m.coverDesign ? { ...m.coverDesign, title: false, stickers: [], ...(m.coverDesign.kind === "lin" ? { design: (await loadLinCovers())[m.coverDesign.i] } : {}) } : null;
+  let own = null;
+  if (initial?.kind === "own") {
+    const f = await store.getFile("back:" + m.id).catch(() => null) || (!m.backDesign ? await store.getFile("cover-orig:" + m.id).catch(() => null) : null);
+    if (f) own = { file: f, orig: (await store.getFile("back-orig:" + m.id).catch(() => null)) || f };
+  }
+  const picker = await coverPicker({ initial: { ...(initial || {}), back: true, title: false }, initialOwn: own, title: () => "", reopen });
+  body = [
+    el("p", { class: "muted small-hint", text: m.backMade ? "Cambia la contratapa del cuaderno. Va siempre como última hoja." : "Arranca igual que tu portada, sin el nombre. Va como última hoja." }),
+    picker.node,
+    el("div", { class: "row end" },
+      m.backMade ? el("button", { class: "btn ghost small", onclick: oneTap(async () => {
+        if (!await confirmBox("¿Quitar la contratapa?", "Se borra la última hoja.", "Quitar", true)) return reopen();
+        await runPageOp("deletePage", [], Math.max(1, R.viewer.pagesCount - 1), "Contratapa quitada", R.viewer.pagesCount - 1);
+        delete m.backMade; delete m.backDesign; await store.putDoc(m);
+      }) }, "Quitar contratapa") : null,
+      el("button", { class: "btn small", onclick: oneTap(async () => {
+        const { cover, own: o } = picker.state();
+        if (cover.kind === "none") { closeSheet(); return; }
+        closeSheet();
+        let size = null;
+        try { const vp = (await R.pdf.getPage(R.pdf.numPages)).getViewport({ scale: 1 }); size = [vp.width, vp.height]; } catch {}
+        const jpg = await coverJpg({ ...cover, back: true }, o, "", size);
+        const replace = !!m.backMade, total = R.viewer.pagesCount;
+        await runPageOp("setBackCover", [jpg, replace], total + (replace ? 0 : 1), replace ? "Contratapa cambiada" : "Contratapa lista");
+        m.backMade = true; m.backDesign = { ...coverMeta(cover), title: false, back: true };
+        if (cover.kind === "own" && o?.file) { await store.putFile("back:" + m.id, o.file); await store.putFile("back-orig:" + m.id, o.orig || o.file); }
+        await store.putDoc(m);
+      }) }, m.backMade ? "Guardar" : "Poner contratapa")),
+  ];
+  reopen();
+}
+
 /* "Portada y hojas" de un cuaderno que ya existe: cambiar o quitar la portada y la cantidad de hojas */
 async function coverAndPagesSheet(libId = null) {
   // libId: se abre desde la biblioteca, sin abrir el cuaderno
@@ -1098,6 +1138,7 @@ async function drawCoverTop(g, W, H, cover, text) {
   for (const d of list) drawDeco(g, W, H, d.k, d.color || (onColor ? cover.color.ink : "#FFFFFF"), d.color ? 0.9 : onColor ? 0.16 : 0.85, d.fade);
   const font = cover.font;
   const sk = { starColor: cover.starColor, starFade: cover.starFade, noStar: cover.noStar, titleColor: cover.titleColor };
+  if (cover.back) { await drawCoverStickers(g, W, H, cover.stickers); return; } // contratapa: sin nombre
   if (onColor) {
     // con un color elegido para el recuadro se dibuja siempre; si no, solo cuando hay adornos (para que se lea)
     const fade = cover.boxFade || 0;
@@ -3466,6 +3507,7 @@ function looksMenu() {
 function sheetsMenu() {
   openSheet("Hojas", [
     menuItem("i-palette", "Portada y hojas", () => coverAndPagesSheet(), { sub: "Cambiar la portada y cuántas hojas tiene" }),
+    menuItem("i-book", "Contratapa", () => backCoverSheet(), { sub: R.meta?.backMade ? "Cambiarla o quitarla" : "Una tapa de atrás, como la portada pero sin el nombre" }),
     menuItem("i-side", "Ordenar hojas", () => sortSheet(), { sub: "Mantén apretada una hoja y arrástrala a su lugar" }),
     menuItem("i-book", "Unir con otro cuaderno", () => joinSheet(), { sub: "Sus hojas se suman al final de este" }),
     menuItem("i-file", "Separar en un cuaderno nuevo", () => splitSheet(), { sub: "Copia las hojas que elijas a un cuaderno aparte" }),
@@ -3526,7 +3568,8 @@ function exportSheet() {
 let insertAfter = null; // índice (0 = después de la página 1, -1 = al principio) para PDF e imagen
 function insertIndex(where) {
   const n = R.viewer.currentPageNumber, total = R.viewer.pagesCount;
-  return where === "before" ? n - 2 : where === "end" ? total - 1 : n - 1;
+  // "al final" va antes de la contratapa, si tiene
+  return where === "before" ? n - 2 : where === "end" ? total - 1 - (R.meta?.backMade && total > 1 ? 1 : 0) : n - 1;
 }
 function addPagesSheet(where = "after") {
   if (!R.viewer) return;
@@ -3602,6 +3645,7 @@ async function runPageOp(op, extra, gotoPage, okMsg, at = null) {
       : op === "trimBleed" ? [bytes, extra[0]]
       : op === "restoreBleed" ? [bytes]
       : op === "setFieldFont" ? [bytes, extra[0], extra[1]]
+      : op === "setBackCover" ? [bytes, extra[0], extra[1]]
       : [bytes, index];
     const res = await pageOp(op, ...args);
     await store.putFile(R.meta.id, res.bytes);

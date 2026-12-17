@@ -619,6 +619,22 @@ export async function setCover(bytes, jpg, replace = false) {
   return save(doc);
 }
 
+/** Contratapa: una imagen como última hoja (reemplaza la anterior si replace). */
+export async function setBackCover(bytes, jpg, replace = false) {
+  const doc = await load(bytes);
+  const n = doc.getPageCount();
+  const { width, height } = n ? doc.getPage(n - 1).getSize() : { width: 595.28, height: 841.89 };
+  if (replace && n > 1) {
+    const gone = new Set(annotRefs(doc.getPage(n - 1).node).map(r => r.toString()));
+    doc.removePage(n - 1);
+    const fields = acroFields(doc);
+    for (let i = fields.size() - 1; i >= 0; i--) if (gone.has(fields.get(i).toString())) fields.remove(i);
+  }
+  const img = await doc.embedJpg(jpg);
+  doc.addPage([width, height]).drawImage(img, { x: 0, y: 0, width, height });
+  return save(doc);
+}
+
 /** Cuántas hojas tiene (devuelve los mismos bytes). */
 export async function pageCount(bytes) {
   const doc = await load(bytes);
