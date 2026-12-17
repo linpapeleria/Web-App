@@ -1528,8 +1528,18 @@ async function removeLock(d) {
   delete d.lock; await store.putDoc(d); renderLibrary(); toast("Candado quitado");
 }
 
+/* Seguro: si la app se trabó o se cerró mientras abría un cuaderno, la próxima vez se abre en vista continua. */
+const OPENING_KEY = "cuaderno-abriendo";
+const openingNow = () => { try { return JSON.parse(localStorage.getItem(OPENING_KEY) || "null"); } catch { return null; } };
+const markOpening = id => { try { id ? localStorage.setItem(OPENING_KEY, JSON.stringify({ id, t: Date.now() })) : localStorage.removeItem(OPENING_KEY); } catch {} };
 async function openDoc(id) {
   const pre = await store.getDoc(id);
+  const hung = openingNow()?.id === id;
+  if (hung && pre) {
+    pre.lastView = "continua"; if (pre.openView && pre.openView !== "continua") pre.openView = "continua";
+    await store.putDoc(pre);
+    await store.setPref("view", { ...(await store.getPref("view", {})), scroll: 0, spread: 0 });
+  }
   if (pre?.lock && !unlocked.has(id)) {
     if (!await checkPin(pre)) return;
     unlocked.add(id);
@@ -1570,7 +1580,11 @@ async function openDoc(id) {
       } catch (e) { console.warn(e); bytes = new Uint8Array(await blob.arrayBuffer()); }
       meta.checksFixed = CHECKS_FIX; await store.putDoc(meta);
     }
+    markOpening(id);
     await loadPdf(bytes, meta.lastPage || 1);
+    // se borra cuando la app sigue respondiendo un rato después de abrir
+    { const t0 = Date.now(); const ok = () => { if (R.meta?.id !== id) return; if (Date.now() - t0 < 4000) requestAnimationFrame(ok); else markOpening(null); }; requestAnimationFrame(ok); }
+    if (hung) setTimeout(() => toast("La última vez se trabó al abrirse, así que lo abrí en vista continua", 5000), 800);
     if (meta.accent === "auto" && !meta.autoAccent) { await refreshAutoAccent(meta); applyDocAccent(meta); saveMetaSoon(); }
     if (!meta.secciones) { meta.secciones = await outlineTitles(R.pdf); saveMetaSoon(); }
     if (R.pendingSeccion) await jumpToSection(R.pendingSeccion);
@@ -1702,7 +1716,7 @@ document.addEventListener("visibilitychange", () => { if (document.visibilitySta
 window.addEventListener("pagehide", () => saveNow());
 
 async function closeReader() {
-  stopReading(); unlocked.clear();
+  stopReading(); unlocked.clear(); markOpening(null);
   applyOrientation(null);
   await saveNow();
   // portada actualizada
