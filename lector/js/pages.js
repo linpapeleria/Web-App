@@ -281,16 +281,19 @@ const TEMPLATES = {
   async mapa(page, doc, w, h, m) {
     const F = await titled(page, doc, w, h, m, "Mapa mental");
     const cx = w / 2, cy = (h - 92 + m) / 2, rx = 96, ry = 44;
-    const bw = (w - 2 * m - 20) / 2 - 40, bh = 120, pos = [];
+    // arriba y abajo, cuadros anchos; en el medio, más angostos y pegados a los bordes,
+    // así no se meten debajo del óvalo del tema
+    const bw = (w - 2 * m - 20) / 2 - 40, bwMid = (w - 2 * m - 2 * rx) / 2 - 16, bh = 120, pos = [];
     for (const side of [-1, 1]) for (const k of [0, 1, 2]) {
-      const x = side < 0 ? m : w - m - bw, y = (h - 110) - k * ((h - 110 - m - bh) / 2) - bh;
-      pos.push([x, y]);
+      const bwk = k === 1 ? bwMid : bw;
+      const x = side < 0 ? m : w - m - bwk, y = (h - 110) - k * ((h - 110 - m - bh) / 2) - bh;
+      pos.push([x, y, bwk]);
     }
-    for (const [x, y] of pos) {
+    for (const [x, y, bw] of pos) {
       const tx = x + bw / 2, ty = y + bh / 2;
       page.drawLine({ start: { x: cx, y: cy }, end: { x: tx, y: ty }, thickness: 1.4, color: PLUM_C, opacity: 0.4 });
     }
-    for (const [x, y] of pos) {
+    for (const [x, y, bw] of pos) {
       page.drawRectangle({ x, y, width: bw, height: bh, color: rgb(1, 1, 1), borderWidth: 0.8, borderColor: LINE });
       page.drawRectangle({ x, y: y + bh - 24, width: bw, height: 24, color: SOFT });
       lineField(doc, page, x + 6, y + bh - 19, bw - 12, 10, "rama");
