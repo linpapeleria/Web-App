@@ -456,6 +456,7 @@ let PAPER_MODE = "lapiz"; store.getPref("paperMode", "lapiz").then(v => { PAPER_
 const ORG_KEYS = ["semanal", "mensual", "habitos", "pendientes", "rutina", "alastair", "eisenhower", "dia", "anual"];
 const STUDY_KEYS = ["cornell", "mapa", "esquema", "comparativa", "cajas", "linea", "tarjetas", "feynman", "sketchnote", "busqueda", "ingles", "palabras", "pentagrama"];
 const TEMPLATE_KEYS = [...ORG_KEYS, ...STUDY_KEYS];
+const HAND_ONLY = new Set(["ingles", "pentagrama", "anual"]); // solo a lápiz: tipear en ellas no tiene sentido
 const PAPER_NAME = { lisa: "liso", rayada: "rayado", punteada: "punteado", cuadriculada: "cuadriculado",
   tipeable: "para tipear", "tipeable-punteada": "punteado para tipear", "tipeable-cuadriculada": "cuadriculado para tipear",
   semanal: "semanal", mensual: "mensual", habitos: "de hábitos", pendientes: "de pendientes", rutina: "de rutina", alastair: "Alastair", ninguna: "con mis PDF",
@@ -463,7 +464,7 @@ const PAPER_NAME = { lisa: "liso", rayada: "rayado", punteada: "punteado", cuadr
   linea: "de línea de tiempo", tarjetas: "de tarjetas", feynman: "Feynman", sketchnote: "de sketchnote", busqueda: "de buscador", ingles: "de caligrafía", palabras: "de libro de palabras", pentagrama: "de pentagrama", dia: "de plan del día", anual: "de mi año" };
 for (const k of TEMPLATE_KEYS) PAPER_NAME[k + "-lapiz"] = PAPER_NAME[k];
 const PAPERS = ["lisa", "rayada", "punteada", "cuadriculada", "tipeable", "tipeable-punteada", "tipeable-cuadriculada",
-  ...TEMPLATE_KEYS.flatMap(k => [k, k + "-lapiz"])];
+  ...TEMPLATE_KEYS.flatMap(k => HAND_ONLY.has(k) ? [k + "-lapiz"] : [k, k + "-lapiz"])];
 const PAPER_LABEL = { lisa: "Lisa", rayada: "Rayada", punteada: "Punteada", cuadriculada: "Cuadrícula",
   tipeable: "Rayas para tipear", "tipeable-punteada": "Puntos para tipear", "tipeable-cuadriculada": "Cuadros para tipear",
   semanal: "Semanal", mensual: "Mensual", habitos: "Hábitos", pendientes: "Pendientes", rutina: "Rutina", alastair: "Método Alastair", ninguna: "Ninguna",
@@ -1094,7 +1095,7 @@ const TYPE_TWIN = { lisa: "tipeable", rayada: "tipeable", punteada: "tipeable-pu
 const isTypingPaper = s => s.startsWith("tipeable") || TEMPLATE_KEYS.includes(s);
 function paperTwin(s, mode) {
   if (s === "ninguna") return s;
-  if (mode === "tipear") return isTypingPaper(s) ? s : s.endsWith("-lapiz") ? s.replace(/-lapiz$/, "") : TYPE_TWIN[s] || "tipeable";
+  if (mode === "tipear") return isTypingPaper(s) ? s : s.endsWith("-lapiz") && !HAND_ONLY.has(s.replace(/-lapiz$/, "")) ? s.replace(/-lapiz$/, "") : TYPE_TWIN[s] || "tipeable";
   if (!isTypingPaper(s)) return s;
   if (TEMPLATE_KEYS.includes(s)) return s + "-lapiz";
   return { tipeable: "rayada", "tipeable-punteada": "punteada", "tipeable-cuadriculada": "cuadriculada" }[s] || "rayada";
@@ -1145,7 +1146,7 @@ function paperChips(get, set, { withNone = false, multi = null } = {}) {
     sw.querySelectorAll("button").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.k === mode)));
     const basic = mode === "tipear" ? ["tipeable", "tipeable-punteada", "tipeable-cuadriculada"] : ["lisa", "rayada", "punteada", "cuadriculada"];
     const suf = mode === "tipear" ? "" : "-lapiz";
-    const grid = list => el("div", { class: "papers" }, ...list.map(btn));
+    const grid = list => el("div", { class: "papers" }, ...list.filter(k => suf || !HAND_ONLY.has(k)).map(btn));
     wrap.replaceChildren(sw,
       el("small", { class: "paper-group", text: "Hojas" }), grid([...(withNone && showNone ? ["ninguna"] : []), ...basic]),
       el("small", { class: "paper-group", text: "Organización" }), grid(ORG_KEYS.map(k => k + suf)),
