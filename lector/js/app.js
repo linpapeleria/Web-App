@@ -6318,6 +6318,18 @@ async function doPrint(a, b) {
   }
   // PDF abiertos desde otra app del celu ("Abrir con" o "Compartir"), en la app de Android
   if (window.Capacitor?.isNativePlatform?.()) { addEventListener("abrirpdf", () => checkNativeOpen()); checkNativeOpen(); }
+  // en la app de Android los links se abren en una pestaña adentro de la app (como en Acrobat)
+  const inApp = window.Capacitor?.isNativePlatform?.() && window.Capacitor.Plugins?.Browser;
+  if (inApp) {
+    const openIn = url => window.Capacitor.Plugins.Browser.open({ url, toolbarColor: "#FAF6F2" });
+    const ext = u => /^https?:/i.test(u) && !u.startsWith(location.origin);
+    document.addEventListener("click", e => {
+      const a = e.target.closest?.("a[href]"); if (!a || !ext(a.href)) return;
+      e.preventDefault(); e.stopPropagation(); openIn(a.href);
+    }, true);
+    const wopen = window.open.bind(window);
+    window.open = (u, ...rest) => { const url = String(u || ""); if (ext(url)) { openIn(url); return null; } return wopen(u, ...rest); };
+  }
   if ("serviceWorker" in navigator && location.protocol === "https:") {
     navigator.serviceWorker.register("sw.js").catch(() => {});
   }
