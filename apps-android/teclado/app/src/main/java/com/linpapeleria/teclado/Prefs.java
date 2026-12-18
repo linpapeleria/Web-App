@@ -26,6 +26,7 @@ final class Prefs {
     static final String VERSION = "version";
     static final String SUGERENCIAS = "sugerencias";
     static final String AUTOCORRECCION = "autocorreccion";
+    static final String UNA_MANO = "una_mano"; // 0 normal, 1 derecha, 2 izquierda
 
     static SharedPreferences de(Context c) {
         return c.getSharedPreferences("teclado", Context.MODE_PRIVATE);

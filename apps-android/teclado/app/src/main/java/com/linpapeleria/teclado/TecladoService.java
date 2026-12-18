@@ -55,6 +55,7 @@ public class TecladoService extends InputMethodService implements TecladoView.Oy
     private FrameLayout contenedor;
     private TecladoView teclado;
     private EmojiPanel emojis;
+    private PortapapelesPanel portapapeles;
     private TecladoView.Tema tema;
 
     private int modo = LETRAS;
@@ -78,7 +79,32 @@ public class TecladoService extends InputMethodService implements TecladoView.Oy
         prefs = Prefs.de(this);
         d = getResources().getDisplayMetrics().density;
         dicc = Diccionario.de(this);
+        ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+        if (cm != null) cm.addPrimaryClipChangedListener(alCopiar);
     }
+
+    @Override
+    public void onDestroy() {
+        ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+        if (cm != null) cm.removePrimaryClipChangedListener(alCopiar);
+        super.onDestroy();
+    }
+
+    /** Guarda en el historial lo que se copia, salvo lo que Android marca como privado (contraseñas). */
+    private final ClipboardManager.OnPrimaryClipChangedListener alCopiar = () -> {
+        try {
+            ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+            if (cm == null || !cm.hasPrimaryClip()) return;
+            ClipData clip = cm.getPrimaryClip();
+            if (clip == null || clip.getItemCount() == 0) return;
+            ClipDescription desc = clip.getDescription();
+            if (desc != null && desc.getExtras() != null
+                    && desc.getExtras().getBoolean("android.content.extra.IS_SENSITIVE", false)) return;
+            if (campoSecreto) return;
+            CharSequence t = clip.getItemAt(0).coerceToText(this);
+            if (t != null) Portapapeles.agregar(prefs, t.toString());
+        } catch (Exception ignored) {}
+    };
 
     @Override
     public boolean onEvaluateFullscreenMode() {
@@ -120,6 +146,8 @@ public class TecladoService extends InputMethodService implements TecladoView.Oy
         contenedor.addView(teclado);
         raiz.addView(contenedor, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
         emojis = null;
+        portapapeles = null;
+        aplicarUnaMano();
         dicc.recargarPropias();
         aplicarModo();
         actualizarChips();
@@ -145,8 +173,16 @@ public class TecladoService extends InputMethodService implements TecladoView.Oy
         barra.setGravity(Gravity.CENTER_VERTICAL);
 
         TextView pegar = botonBarra("📋");
-        pegar.setOnClickListener(v -> { tocar(v); pegar(); });
+        pegar.setOnClickListener(v -> { tocar(v); mostrarPortapapeles(); });
         barra.addView(pegar, new LinearLayout.LayoutParams((int) (42 * d), LinearLayout.LayoutParams.MATCH_PARENT));
+
+        TextView mano = botonBarra("↔");
+        mano.setOnClickListener(v -> {
+            tocar(v);
+            prefs.edit().putInt(Prefs.UNA_MANO, (prefs.getInt(Prefs.UNA_MANO, 0) + 1) % 3).apply();
+            aplicarUnaMano();
+        });
+        barra.addView(mano, new LinearLayout.LayoutParams((int) (42 * d), LinearLayout.LayoutParams.MATCH_PARENT));
 
         TextView ajustes = botonBarra("⚙");
         ajustes.setOnClickListener(v -> {
@@ -325,7 +361,7 @@ public class TecladoService extends InputMethodService implements TecladoView.Oy
             }
             mayus = 0;
         }
-        if (emojis != null) ocultarEmojis();
+        if (emojis != null || portapapeles != null) ocultarEmojis();
         aplicarModo();
         actualizarFrase();
         actualizarEspacio();
@@ -557,26 +593,11 @@ public class TecladoService extends InputMethodService implements TecladoView.Oy
         if (imm != null) imm.showInputMethodPicker();
     }
 
-    private void pegar() {
-        ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
-        if (cm == null || !cm.hasPrimaryClip() || cm.getPrimaryClip() == null) return;
-        ClipData clip = cm.getPrimaryClip();
-        if (clip.getItemCount() == 0) return;
-        CharSequence texto = clip.getItemAt(0).coerceToText(this);
-        if (texto == null || texto.length() == 0) return;
-        if (modoFrase()) {
-            frase.append(texto);
-            actualizarFrase();
-        } else {
-            InputConnection ic = getCurrentInputConnection();
-            if (ic != null) ic.commitText(texto, 1);
-        }
-    }
-
     // ---------- Emojis ----------
 
     private void mostrarEmojis() {
         if (emojis != null) { ocultarEmojis(); return; }
+        if (portapapeles != null) ocultarEmojis();
         int alto = teclado.getHeight() > 0 ? teclado.getHeight() : (int) (4 * tema.altoTeclaDp * d);
         emojis = new EmojiPanel(this, alto, tema, prefs.getString(Prefs.RECIENTES, ""), new EmojiPanel.Oyente() {
             @Override public void onEmoji(String e) { escribirEmoji(e); }
@@ -589,7 +610,9 @@ public class TecladoService extends InputMethodService implements TecladoView.Oy
 
     private void ocultarEmojis() {
         if (emojis != null) contenedor.removeView(emojis);
+        if (portapapeles != null) contenedor.removeView(portapapeles);
         emojis = null;
+        portapapeles = null;
         if (teclado != null) teclado.setVisibility(View.VISIBLE);
     }
 
@@ -813,7 +836,7 @@ public class TecladoService extends InputMethodService implements TecladoView.Oy
 
     private void actualizarSugerencias() {
         if (filaSugerencias == null) return;
-        if (!sugerenciasActivas() || emojis != null) { mostrarChips(); return; }
+        if (!sugerenciasActivas() || emojis != null || portapapeles != null) { mostrarChips(); return; }
         String w = leerPalabra();
         if (w.isEmpty()) { mostrarChips(); return; }
         List<String> sug = dicc.sugerir(w);
@@ -866,5 +889,39 @@ public class TecladoService extends InputMethodService implements TecladoView.Oy
         ultimaCorreccion = null;
         if (mayus == 1) mayus = 0;
         actualizarMayus();
+    }
+
+    // ---------- Portapapeles y modo a una mano ----------
+
+    private void mostrarPortapapeles() {
+        if (portapapeles != null) { ocultarEmojis(); return; }
+        if (emojis != null) ocultarEmojis();
+        int alto = teclado.getHeight() > 0 ? teclado.getHeight() : (int) (4 * tema.altoTeclaDp * d);
+        portapapeles = new PortapapelesPanel(this, alto, tema, prefs, new PortapapelesPanel.Oyente() {
+            @Override public void onPegar(String texto) { pegarTexto(texto); }
+            @Override public void onVolver() { ocultarEmojis(); }
+        });
+        teclado.setVisibility(View.GONE);
+        contenedor.addView(portapapeles, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, alto));
+        mostrarChips();
+    }
+
+    private void pegarTexto(String texto) {
+        if (modoFrase()) {
+            frase.append(texto);
+            actualizarFrase();
+        } else {
+            InputConnection ic = getCurrentInputConnection();
+            if (ic != null) ic.commitText(texto, 1);
+        }
+    }
+
+    /** Achica el teclado hacia un costado para escribir con una mano. */
+    private void aplicarUnaMano() {
+        if (contenedor == null) return;
+        int modoMano = prefs.getInt(Prefs.UNA_MANO, 0);
+        int ancho = getResources().getDisplayMetrics().widthPixels;
+        int hueco = modoMano == 0 ? 0 : (int) (ancho * 0.18f);
+        contenedor.setPadding(modoMano == 1 ? hueco : 0, 0, modoMano == 2 ? hueco : 0, 0);
     }
 }
