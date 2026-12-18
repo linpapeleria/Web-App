@@ -4,7 +4,7 @@ import * as pdfjsLib from "../vendor/pdfjs/pdf.min.mjs";
 import { createBackup, restoreBackup } from "./backup.js";
 import { editPhoto, shapePath } from "./photo.js";
 import { makeCurl, snapPage } from "./curl.js";
-import { shapesSheet, textSheet, stickersSheet, tapeSheet, lineFile, FONTS, allStickers, shrinkToDataUrl, rasterIfSvg } from "./decorar.js";
+import { shapesSheet, textSheet, stickersSheet, tapeSheet, lineFile, FONTS, allStickers, shrinkToDataUrl, rasterIfSvg, myShapesSheet } from "./decorar.js";
 import { cutoutSticker } from "./recorte.js";
 import { FRAMES, frameCanvas, frameFile, readFrameMark, frameSlot } from "./marcos.js";
 import { applyAccent, colorDialog, colorWheel, wheelButton, pickColor, normHex, ACCENT_PRESETS } from "./theme.js";
@@ -4313,7 +4313,7 @@ async function fillSlot(pageIndex, slot, g, btn) {
 /* ---------- agregar: foto, stickers, formas y texto con tipografía ---------- */
 $("#selectBtn").onclick = () => { if (!R.viewer) return; MS.on ? stopMultiSelect() : startMultiSelect(); };
 $("#insertBtn").onclick = () => { if (R.viewer) { if (MS.on) stopMultiSelect(); addMenu(); } };
-const DECO_CTX = { openSheet, closeSheet, el, toast, colorWheel, store, icon: n => icon(n),
+const DECO_CTX = { openSheet, closeSheet, el, toast, colorWheel, store, downloadBlob, icon: n => icon(n),
   addImage: (f, o) => f && addStamp(f, "Muévelo o agrándalo. Toca Tipear para terminar. Después: mantenlo apretado para moverlo.", o?.width) };
 function addMenu() {
   openSheet("Insertar", [
@@ -4325,6 +4325,7 @@ function addMenu() {
     menuItem("i-video", "Video", () => pickVideo(), { sub: "De la galería o la cámara, hasta 3 minutos. Queda guardado en la app" }),
     menuItem("i-card", "Tarjeta de estudio", () => cardEditor(), { sub: "Pregunta de un lado, respuesta del otro" }),
     menuItem("i-palette", "Forma", () => shapesSheet(DECO_CTX), { sub: "Líneas, flechas, rectángulos, círculos, corazones" }),
+    menuItem("i-pen", "Mis formas", () => myShapesSheet(DECO_CTX), { sub: "Dibuja tu forma, rellénala, guárdala o bájala. También sube SVG" }),
     menuItem("i-book", "Bloques", () => blocksSheet(), { sub: "Un mapa mental, una lista con casillas y más, sacados de las plantillas" }),
     menuItem("i-sticker", "Cinta", () => tapeSheet(DECO_CTX), { sub: "Washi tape con rayas, lunares, cuadrillé o tu diseño" }),
   ]);
