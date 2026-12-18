@@ -456,7 +456,7 @@ function inkFor(hex) {
 }
 const COVER_STYLES = ["Liso", "Rayas", "Lunares", "Estrellas", "Marco"];
 // tamaños de hoja para un cuaderno nuevo (en puntos de PDF)
-const PAPER_SIZES = [["a4", "A4", [595.28, 841.89]], ["a5", "A5", [419.53, 595.28]], ["carta", "Carta", [612, 792]], ["cuadrado", "Cuadrado", [595.28, 595.28]]];
+const PAPER_SIZES = [["a3", "A3", [841.89, 1190.55]], ["a4", "A4", [595.28, 841.89]], ["a5", "A5", [419.53, 595.28]], ["carta", "Carta", [612, 792]], ["cuadrado", "Cuadrado", [595.28, 595.28]]];
 const DECO_KINDS = COVER_STYLES.filter(d => d !== "Liso");
 let PAPER_MODE = "lapiz"; store.getPref("paperMode", "lapiz").then(v => { PAPER_MODE = v; });
 const ORG_KEYS = ["semanal", "mensual", "habitos", "pendientes", "rutina", "alastair", "eisenhower", "dia", "anual"];
