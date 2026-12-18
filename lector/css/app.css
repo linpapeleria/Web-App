@@ -792,3 +792,16 @@ svg.shape-stage{display:block;width:100%;height:auto;aspect-ratio:1;touch-action
 .liquid-sep{font:600 .72rem system-ui,sans-serif;letter-spacing:.06em;text-transform:uppercase;opacity:.45;margin:18px 0 10px;border-top:1px solid rgba(127,127,127,.25);padding-top:8px}
 .liquid-empty{opacity:.6;font-style:italic}
 #reader:not(.lectura) #liquidBtn{display:none}
+/* ---------- leer en voz alta ---------- */
+.read-bar{position:fixed;left:0;right:0;bottom:0;z-index:55;background:var(--surface,#fff);color:var(--ink,#2F2A36);box-shadow:0 -4px 18px rgba(47,42,54,.14);border-radius:16px 16px 0 0;padding:12px 16px calc(10px + env(safe-area-inset-bottom))}
+.rd-prog{width:100%;accent-color:var(--accent,#6B4D84);margin:0 0 6px}
+.rd-ctl{display:flex;align-items:center;justify-content:space-between}
+.rd-mid{display:flex;align-items:center;gap:18px}
+.rd-btn{border:0;background:none;color:inherit;font-size:1.5rem;width:46px;height:46px;border-radius:50%;cursor:pointer;display:flex;align-items:center;justify-content:center}
+.rd-play{background:var(--accent,#6B4D84);color:#fff;font-size:1.1rem;width:54px;height:54px}
+.rd-x{font-size:1.1rem;background:rgba(127,127,127,.12)}
+.rd-rate{border:1px solid rgba(127,127,127,.35);background:none;color:inherit;border-radius:999px;padding:6px 12px;font-weight:600;min-width:58px;cursor:pointer}
+.rd-status{text-align:center;font-size:.82rem;opacity:.7;margin-top:4px}
+.annotationLayer .tts-on{outline:3px solid rgba(255,214,0,.8)!important}
+.tts-hl{position:absolute;inset:0;pointer-events:none;z-index:3}
+.tts-hl i{position:absolute;background:rgba(255,230,70,.5);border-radius:2px;mix-blend-mode:multiply}
