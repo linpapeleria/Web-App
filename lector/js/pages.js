@@ -1158,6 +1158,27 @@ export async function setFieldFont(bytes, fontBytes, key = "") {
   return { bytes: await save(doc), count: n };
 }
 
+/* ---------- tamaño de la letra de un campo para tipear ----------
+   Cambia el tamaño en el propio PDF (DA), así se ve igual en la app, al bajarlo y en otros lectores. */
+export async function setFieldSize(bytes, names, size) {
+  const doc = await load(bytes);
+  const form = doc.getForm(), want = new Set(names);
+  const DA = PDFName.of("DA"), ORIG = PDFName.of("LinDA");
+  const fix = (d, key) => {
+    const cur = d.lookup(key); if (!cur) return false;
+    const t = cur.decodeText ? cur.decodeText() : String(cur.value ?? cur);
+    const m = t.match(/(\/[^\s/]+\s+)([\d.]+)(\s+Tf)/);
+    d.set(key, PDFString.of(m ? t.replace(m[0], `${m[1]}${size}${m[3]}`) : `/Helv ${size} Tf ${t}`));
+    return true;
+  };
+  let n = 0;
+  for (const f of form.getFields()) {
+    if (!(f instanceof PDFTextField) || !want.has(f.getName())) continue;
+    for (const d of [f.acroField.dict, ...f.acroField.getWidgets().map(w => w.dict)]) { if (fix(d, DA)) n++; fix(d, ORIG); }
+  }
+  return { bytes: await save(doc), count: n };
+}
+
 /* ---------- exportar para imprimir ---------- */
 /** Tamaño visible (CropBox) y corte (TrimBox, si trae sangrado) de cada hoja. */
 export async function pageBoxes(bytes) {

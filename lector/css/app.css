@@ -749,3 +749,7 @@ svg.shape-stage{display:block;width:100%;height:auto;aspect-ratio:1;touch-action
 .ct-sw .cv{width:26px;height:26px}
 .ct-sw .cv[aria-pressed="true"]{outline:2px solid var(--deep);outline-offset:2px}
 .cz-overlay .cover-text{padding:0 14px 10px}
+.type-opts{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.field-size{display:flex;align-items:center;gap:8px;font-size:.85rem;color:var(--muted)}
+.field-size input{width:130px}
+.field-size b{min-width:2ch;color:var(--deep)}

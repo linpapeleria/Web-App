@@ -2075,7 +2075,7 @@ async function loadPdf(bytes, page = 1) {
     $("#delSelBtn").hidden = true;
     markDirty();
   });
-  bus.on("annotationlayerrendered", ({ source }) => { addPhotoSlots(source).catch(e => console.warn(e)); });
+  bus.on("annotationlayerrendered", ({ source }) => { addPhotoSlots(source).catch(e => console.warn(e)); fixFieldLines(source); });
   bus.on("pagerendered", ({ source }) => { addPhotoSlots(source).catch(e => console.warn(e)); renderAudioChips(source.div, source.id); renderCards(source.div, source.id); renderVideos(source.div, source.id); });
   bus.on("pagesinit", () => {
     applyView();
@@ -4046,6 +4046,9 @@ function sampleEdgeColor(pg, r) {
   return best ? "rgb(" + best[0] + ")" : "#ffffff";
 }
 $("#typeFontBtn").onclick = () => { $("#toolOpts").hidden = true; typeFontSheet(); };
+$("#fieldSize").addEventListener("pointerdown", e => { if (!R.lastField?.isConnected) { e.preventDefault(); toast("Toca primero el campo donde escribes y después cambia el tamaño", 3000); } });
+$("#fieldSize").oninput = e => previewFieldSize(+e.target.value);
+$("#fieldSize").onchange = e => { if (R.lastField?.isConnected) commitFieldSize(+e.target.value); };
 // en Nota: texto con las letras lindas (va como imagen, con el color de la nota)
 $("#fancyTextBtn").onclick = () => { $("#toolOpts").hidden = true; textSheet(DECO_CTX, { color: R.toolPrefs.text?.color }); };
 $("#sizeRange").oninput = e => {
@@ -5363,6 +5366,7 @@ async function runPageOp(op, extra, gotoPage, okMsg, at = null) {
       : op === "trimBleed" ? [bytes, extra[0]]
       : op === "restoreBleed" ? [bytes]
       : op === "setFieldFont" ? [bytes, extra[0], extra[1]]
+      : op === "setFieldSize" ? [bytes, extra[0], extra[1]]
       : op === "setBackCover" ? [bytes, extra[0], extra[1]]
       : op === "duplicateFull" || op === "duplicateBlank" ? [bytes, index, extra[0] || 1]
       : [bytes, index];
@@ -6110,7 +6114,68 @@ function pushHist(e) { H.undo.push(e); if (H.undo.length > 300) H.undo.shift(); 
 const FIELD_SEL = ".annotationLayer :is(input,textarea,select)[data-element-id]";
 container.addEventListener("focusin", e => {
   const t = e.target;
-  if (t.matches?.(FIELD_SEL) && t.type !== "checkbox" && t.type !== "radio") t._antes = t.value;
+  if (t.matches?.(FIELD_SEL) && t.type !== "checkbox" && t.type !== "radio") { t._antes = t.value; if (t.name) { R.lastField = t; syncFieldSize(); } }
+}, true);
+/* ---------- tamaño de letra del campo en el que escribes ---------- */
+const RULED = t => /^(hoja_|renglones_)/.test(t?.name || "");
+function fieldPx(t) {
+  const m = (t.style.fontSize || "").match(/calc\(\s*([\d.]+)px/) || [null, parseFloat(getComputedStyle(t).fontSize) / (R.viewer?.currentScale || 1) / (96 / 72)];
+  return Math.round(+m[1] * 10) / 10 || 11;
+}
+function fieldLineHeight(t, px) {
+  // en las hojas con renglones el texto va siempre sobre las líneas: si la letra es grande, salta de a dos renglones
+  if (!RULED(t)) return;
+  const k = Math.max(1, Math.ceil(px * 1.3 / 18 - 0.05)), lh = 18 * k;
+  t.style.setProperty("line-height", `calc(${lh}px * var(--total-scale-factor))`, "important");
+  // que la letra apoye sobre la línea de abajo de su renglón, como con el tamaño normal
+  const pad = Math.max(0, lh / 2 - 0.3 * px - 5);
+  t.style.setProperty("padding-top", `calc(${pad.toFixed(1)}px * var(--total-scale-factor))`, "important");
+}
+function syncFieldSize() {
+  const t = R.lastField, r = $("#fieldSize"); if (!r || !t?.isConnected) return;
+  r.value = String(fieldPx(t)); $("#fieldSizeVal").textContent = Math.round(fieldPx(t)) + "";
+}
+function fieldMax(t) {
+  // un campo de una sola línea no puede tener letra más alta que el renglón
+  if (t.tagName !== "INPUT") return 36;
+  const k = (R.viewer?.currentScale || 1) * 96 / 72;
+  return Math.max(6, Math.floor((t.clientHeight / k - 2) / 1.35));
+}
+function previewFieldSize(px) {
+  const t = R.lastField; if (!t?.isConnected) { toast("Primero toca el campo donde escribes"); return false; }
+  const mx = fieldMax(t);
+  if (px > mx) { px = mx; $("#fieldSize").value = String(mx); toast("En este renglón entra hasta " + mx, 2000); }
+  t.style.fontSize = `calc(${px}px * var(--total-scale-factor))`; fieldLineHeight(t, px);
+  $("#fieldSizeVal").textContent = Math.round(px) + ""; return true;
+}
+async function commitFieldSize(px) {
+  const t = R.lastField; if (!t?.isConnected || !t.name) return;
+  px = Math.min(px, fieldMax(t));
+  const name = t.name, page = +t.closest(".page")?.dataset.pageNumber || R.viewer.currentPageNumber;
+  R.meta.fieldLH = { ...(R.meta.fieldLH || {}), [name]: px };
+  await runPageOp("setFieldSize", [[name], px], page, res => res.count ? "Listo, la letra de ese campo quedó en " + Math.round(px) : "No pude cambiar ese campo");
+  R.lastField = container.querySelector(`.annotationLayer [name="${CSS.escape(name)}"]`) || null;
+}
+/* al dibujar los campos, los que tienen letra grande en hojas con renglones saltan de a dos renglones */
+function fixFieldLines(pv) {
+  const sizes = R.meta?.fieldLH; if (!sizes) return;
+  for (const t of pv?.div?.querySelectorAll(".annotationLayer textarea[name]") || []) if (sizes[t.name]) fieldLineHeight(t, sizes[t.name]);
+}
+/* si lo que escribes no entra en un renglón de una sola línea, la palabra pasa al campo de abajo */
+container.addEventListener("input", e => {
+  const t = e.target;
+  if (!t.matches?.(FIELD_SEL) || t.tagName !== "INPUT" || t.type !== "text" || H.busy) return;
+  if (t.scrollWidth <= t.clientWidth + 1 || !/\s\S+$/.test(t.value)) return;
+  const pg = t.closest(".page"), r = t.getBoundingClientRect();
+  const below = [...pg.querySelectorAll(".annotationLayer input[type=text][data-element-id]")].map(n => [n, n.getBoundingClientRect()])
+    .filter(([n, q]) => n !== t && q.top > r.top + r.height * 0.5 && q.top < r.bottom + r.height * 2.5 && q.left < r.right && q.right > r.left)
+    .sort((a, b) => a[1].top - b[1].top || Math.abs(a[1].left - r.left) - Math.abs(b[1].left - r.left))[0];
+  if (!below || below[0].value) return;
+  const m = t.value.match(/^(.*\S)\s+(\S+)$/); if (!m) return;
+  const next = below[0];
+  t.value = m[1]; t.dispatchEvent(new Event("input", { bubbles: false }));
+  next.value = m[2]; next.dispatchEvent(new Event("input", { bubbles: false }));
+  next.focus(); next.setSelectionRange(next.value.length, next.value.length);
 }, true);
 function commitText(t) {
   if (H.busy || t._antes === undefined || t.value === t._antes) return;
