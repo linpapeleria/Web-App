@@ -26,7 +26,7 @@ const mk = (cls, parent) => { const d = document.createElement("div"); d.classNa
    de la izquierda y, al terminar, es la nueva hoja izquierda (backPage: su contenido).
    underLeft: lo que queda debajo en la mitad izquierda. */
 export function makeCurl({ front, under, rect, corner = "bottom", host = document.body, bounds = null,
-  spread = false, backPage = null, underLeft = null }) {
+  spread = false, backPage = null, underLeft = null, curve = false }) {
   const W = rect.width, H = rect.height;
   const root = mk("curl" + (spread ? " curl-spread" : ""));
   // la parte doblada puede asomar por arriba o por abajo de la hoja, pero no tapa las barras
@@ -63,6 +63,7 @@ export function makeCurl({ front, under, rect, corner = "bottom", host = documen
   }
   const fshade = mk("curl-fshade", back);
   host.append(root);
+  if (curve) return makeCylinder({ root, box, fr, flap, castBox, front, backPage, W, H, rect, top, spread, corner });
 
   const C = [W, corner === "top" ? 0 : H];             // esquina que se levanta
   const S1 = [0, C[1]], S2 = [0, H - C[1]];            // lomo: la hoja no se puede "despegar"
@@ -155,6 +156,7 @@ function copyState(from, to) {
 /* copia de una hoja del visor, con lo que tiene dibujado y escrito */
 export function snapPage(pageDiv) {
   const snap = pageDiv.cloneNode(true);
+  snap._src = pageDiv;
   snap.querySelectorAll("[id]").forEach(x => x.removeAttribute("id"));
   copyState(pageDiv, snap);
   // las medidas de PDF.js (--total-scale-factor y compañía) se heredan del visor: la copia
@@ -169,4 +171,184 @@ export function snapPage(pageDiv) {
   for (const [k, val] of Object.entries({ position: "absolute", left: "0", top: "0", margin: "0", width: "100%", height: "100%", border: "0" }))
     snap.style.setProperty(k, val, "important");
   return snap;
+}
+
+/* ---------- hoja que se curva como un cilindro (como en Google Play Libros) ----------
+   La hoja se pasa a un lienzo una sola vez y en cada cuadro se dibuja en franjas finas:
+   la parte plana, la parte enrollada (con sombra según el ángulo) y el dorso que vuelve
+   plano del otro lado. Arriba y abajo se ve curva porque lo levantado queda más cerca. */
+function rasterize(el, W, H, k) {
+  const c = document.createElement("canvas");
+  c.width = Math.max(1, Math.round(W * k)); c.height = Math.max(1, Math.round(H * k));
+  const ctx = c.getContext("2d");
+  ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, c.width, c.height);
+  const real = el._src && el._src.isConnected && el._src.getBoundingClientRect().width > 0 ? el._src : el;
+  const pr = real.getBoundingClientRect();
+  if (!pr.width) return { canvas: c, ready: Promise.resolve() };
+  const sx = W / pr.width, sy = H / pr.height;
+  const at = r => [(r.left - pr.left) * sx * k, (r.top - pr.top) * sy * k, r.width * sx * k, r.height * sy * k];
+  const jobs = [];
+  const items = real.querySelectorAll("canvas, svg.draw, .annotationLayer input, .annotationLayer textarea");
+  for (const n of items) {
+    if (n.closest(".resizers, .editToolbar, .photo-slots")) continue;
+    const r = n.getBoundingClientRect(); if (r.width < 1 || r.height < 1) continue;
+    const cs = getComputedStyle(n); if (cs.visibility === "hidden" || cs.display === "none") continue;
+    const [x, y, w, h] = at(r);
+    if (n.tagName === "CANVAS") { try { ctx.drawImage(n, x, y, w, h); } catch {} continue; }
+    if (n.tagName.toLowerCase() === "svg") {
+      // lo dibujado con el lápiz: se copia con sus estilos y se pinta cuando termina de cargar
+      const cl = n.cloneNode(true);
+      const a = [n, ...n.querySelectorAll("*")], b = [cl, ...cl.querySelectorAll("*")];
+      a.forEach((e, i) => {
+        const st = getComputedStyle(e), t = b[i]; if (!t?.style) return;
+        for (const pName of ["fill", "fill-opacity", "stroke", "stroke-width", "stroke-opacity", "stroke-linecap", "stroke-linejoin", "opacity", "fill-rule"]) t.style.setProperty(pName, st.getPropertyValue(pName));
+      });
+      cl.setAttribute("width", r.width); cl.setAttribute("height", r.height);
+      cl.style.position = "static"; cl.style.inset = "auto"; cl.style.transform = "none";
+      if (!cl.getAttribute("xmlns")) cl.setAttribute("xmlns", "http://www.w3.org/2000/svg");
+      const blend = cs.mixBlendMode, op = parseFloat(cs.opacity) || 1;
+      const img = new Image();
+      jobs.push(new Promise(res => {
+        img.onload = () => { ctx.save(); ctx.globalAlpha = op; if (blend === "multiply") ctx.globalCompositeOperation = "multiply"; try { ctx.drawImage(img, x, y, w, h); } catch {} ctx.restore(); res(); };
+        img.onerror = res;
+      }));
+      img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(new XMLSerializer().serializeToString(cl));
+      continue;
+    }
+    // lo tipeado en los campos
+    const val = n.value; if (!val || n.type === "checkbox" || n.type === "radio") continue;
+    ctx.save();
+    ctx.beginPath(); ctx.rect(x, y, w, h); ctx.clip();
+    const fs = parseFloat(cs.fontSize) || 12;
+    ctx.font = `${cs.fontStyle} ${cs.fontWeight} ${fs * sy * k}px ${cs.fontFamily}`;
+    ctx.fillStyle = cs.color; ctx.textBaseline = "alphabetic";
+    const pl = (parseFloat(cs.paddingLeft) || 0) * sx * k, pt = (parseFloat(cs.paddingTop) || 0) * sy * k;
+    const lh = (parseFloat(cs.lineHeight) || fs * 1.2) * sy * k;
+    if (n.tagName === "TEXTAREA") {
+      const maxW = w - pl * 2, lines = [];
+      for (const par of val.split("\n")) {
+        let line = "";
+        for (const word of par.split(" ")) {
+          const t = line ? line + " " + word : word;
+          if (ctx.measureText(t).width > maxW && line) { lines.push(line); line = word; } else line = t;
+        }
+        lines.push(line);
+      }
+      lines.forEach((ln, i) => ctx.fillText(ln, x + pl, y + pt + lh * i + (lh + fs * sy * k * 0.7) / 2));
+    } else {
+      const align = cs.textAlign;
+      const tx = align === "center" ? x + w / 2 : align === "right" ? x + w - pl : x + pl;
+      ctx.textAlign = align === "center" ? "center" : align === "right" ? "right" : "left";
+      ctx.fillText(val, tx, y + h / 2 + fs * sy * k * 0.35);
+    }
+    ctx.restore();
+  }
+  return { canvas: c, ready: Promise.all(jobs) };
+}
+
+function makeCylinder({ root, box, fr, flap, castBox, front, backPage, W, H, rect, top, spread, corner }) {
+  const k = Math.min(2, window.devicePixelRatio || 1);
+  const cw = root.clientWidth || (spread ? 2 * W : W), ch = root.clientHeight || H;
+  const cv = document.createElement("canvas");
+  cv.className = "curl-cyl";
+  cv.width = Math.round(cw * k); cv.height = Math.round(ch * k);
+  Object.assign(cv.style, { position: "absolute", left: "0", top: "0", width: cw + "px", height: ch + "px", zIndex: 5 });
+  root.append(cv);
+  const ctx = cv.getContext("2d");
+  const fA = rasterize(front, W, H, k);
+  let backImg;
+  if (backPage) backImg = rasterize(backPage, W, H, k);
+  else {
+    // sin hoja de atrás: papel con la hoja de adelante apenas transparentada, al revés
+    const b = document.createElement("canvas"); b.width = fA.canvas.width; b.height = fA.canvas.height;
+    const bc = b.getContext("2d"); bc.fillStyle = "#fbfaf7"; bc.fillRect(0, 0, b.width, b.height);
+    backImg = { canvas: b, ready: fA.ready.then(() => { bc.save(); bc.globalAlpha = 0.1; bc.translate(b.width, 0); bc.scale(-1, 1); bc.drawImage(fA.canvas, 0, 0); bc.restore(); }) };
+  }
+  // las copias de la hoja quedan debajo, sin verse: lo que se ve es el lienzo
+  fr.style.visibility = "hidden"; flap.style.display = "none"; castBox.style.display = "none";
+  const ox = spread ? W : 0, oy = rect.top - top;
+  const C = [W, corner === "top" ? 0 : H];
+  const open = [-W, C[1]];
+  let F = C.slice();
+  const FZ = W * 4, R0 = W * 0.21, STEP = 1.5;
+  function draw() {
+    const p = Math.max(0, Math.min(1, (W - F[0]) / (2 * W)));
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, cv.width, cv.height);
+    ctx.setTransform(k, 0, 0, k, 0, 0);
+    if (p < 0.002) { ctx.drawImage(fA.canvas, ox, oy, W, H); return; }
+    const xf = W * (1 - p), R = Math.max(0.5, R0 * Math.pow(1 - p, 0.8)), aMax = W - xf;
+    const fs = fA.canvas, bs = backImg.canvas, kx = fs.width / W;
+    // parte plana
+    if (xf > 0.5) ctx.drawImage(fs, 0, 0, xf * kx, fs.height, ox, oy, xf, H);
+    // sombra suave en la parte plana, junto al doblez
+    if (xf > 1) {
+      const g = ctx.createLinearGradient(ox + xf - 18, 0, ox + xf, 0);
+      g.addColorStop(0, "rgba(40,30,20,0)"); g.addColorStop(1, "rgba(40,30,20,.12)");
+      ctx.fillStyle = g; ctx.fillRect(ox + Math.max(0, xf - 18), oy, Math.min(18, xf), H);
+    }
+    const X = a => { const t = a / R; return t <= Math.PI ? xf + R * Math.sin(t) : xf - (a - Math.PI * R); };
+    const Z = a => { const t = a / R; return t <= Math.PI ? R * (1 - Math.cos(t)) : 2 * R; };
+    // sombra que la parte levantada proyecta sobre la hoja de abajo (a la derecha del rollo)
+    const xr = aMax / R > Math.PI / 2 ? xf + R : xf + R * Math.sin(aMax / R);
+    if (xr < W) {
+      const sw = 10 + R * 0.9;
+      const g = ctx.createLinearGradient(ox + xr, 0, ox + xr + sw, 0);
+      g.addColorStop(0, `rgba(0,0,0,${(0.3 * (1 - p * 0.5)).toFixed(3)})`); g.addColorStop(1, "rgba(0,0,0,0)");
+      ctx.fillStyle = g; ctx.fillRect(ox + xr, oy, Math.min(sw, W - xr), H);
+    }
+    const strips = [];
+    for (let a = 0; a < aMax; a += STEP) {
+      const a2 = Math.min(aMax, a + STEP), am = (a + a2) / 2, t = am / R;
+      const x1 = X(a), x2 = X(a2), s = FZ / (FZ - Z(am));
+      strips.push({ a, a2, t, x1, x2, s, backSide: t > Math.PI / 2 });
+    }
+    const paint = st => {
+      const dx = Math.min(st.x1, st.x2), dw = Math.abs(st.x2 - st.x1) + 0.7;
+      const hh = H * st.s, dy = oy + H / 2 - hh / 2;
+      if (!st.backSide) {
+        ctx.drawImage(fs, (xf + st.a) * kx, 0, (st.a2 - st.a) * kx, fs.height, ox + dx, dy, dw, hh);
+        const dk = 0.3 * (1 - Math.cos(Math.min(st.t, Math.PI / 2)));
+        if (dk > 0.005) { ctx.fillStyle = `rgba(30,22,16,${dk.toFixed(3)})`; ctx.fillRect(ox + dx, dy, dw, hh); }
+      } else {
+        const u1 = W - (xf + st.a2), kb = bs.width / W;
+        ctx.drawImage(bs, Math.max(0, u1) * kb, 0, (st.a2 - st.a) * kb, bs.height, ox + dx, dy, dw, hh);
+        const dk = st.t <= Math.PI ? 0.32 * Math.sin(st.t) : 0;
+        const hi = st.t <= Math.PI ? 0.18 * Math.max(0, Math.sin((st.t - Math.PI / 2) * 2)) : 0;
+        if (dk > 0.005) { ctx.fillStyle = `rgba(30,22,16,${dk.toFixed(3)})`; ctx.fillRect(ox + dx, dy, dw, hh); }
+        if (hi > 0.005) { ctx.fillStyle = `rgba(255,255,255,${hi.toFixed(3)})`; ctx.fillRect(ox + dx, dy, dw, hh); }
+      }
+    };
+    for (const st of strips) if (!st.backSide) paint(st);
+    // del dorso que ya volvió plano, sombra sobre lo que queda debajo (la hoja izquierda)
+    const edge = aMax > Math.PI * R ? xf - (aMax - Math.PI * R) : null;
+    if (edge !== null && spread) {
+      const sw = 8 + R * 0.6, ex = edge;
+      const g = ctx.createLinearGradient(ox + ex - sw, 0, ox + ex, 0);
+      g.addColorStop(0, "rgba(0,0,0,0)"); g.addColorStop(1, `rgba(0,0,0,${(0.22 * (1 - p)).toFixed(3)})`);
+      ctx.fillStyle = g; ctx.fillRect(ox + ex - sw, oy, sw, H);
+    }
+    for (const st of strips) if (st.backSide) paint(st);
+  }
+  function constrain(pt) { return [Math.max(open[0], Math.min(C[0], pt[0])), Math.max(-H, Math.min(2 * H, pt[1]))]; }
+  function set(pt) { F = constrain(pt); draw(); }
+  set(F);
+  Promise.all([fA.ready, backImg.ready]).then(() => draw());
+  let raf = 0;
+  function animate(to, ms, done) {
+    cancelAnimationFrame(raf);
+    const P0 = F.slice(), t0 = performance.now();
+    const step = now => {
+      const t = Math.min(1, (now - t0) / ms), e = t < .5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2;
+      set([P0[0] + (to[0] - P0[0]) * e, P0[1] + (to[1] - P0[1]) * e]);
+      if (t < 1) raf = requestAnimationFrame(step); else done?.();
+    };
+    raf = requestAnimationFrame(step);
+  }
+  return {
+    W, H, C, root,
+    get F() { return F; },
+    set, open, animate,
+    remove() { cancelAnimationFrame(raf); root.remove(); },
+  };
 }

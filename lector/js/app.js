@@ -2262,6 +2262,7 @@ function showBars() {
    La hoja se curva desde la esquina y sigue el dedo, como en Play Libros (ver curl.js). */
 let flipping = false;
 R.flat = false; store.getPref("flatPages", false).then(v => { R.flat = !!v; });
+R.cornerCurl = false; store.getPref("cornerCurl", false).then(v => { R.cornerCurl = !!v; });
 const curlMode = () => !R.flat && R.view.scroll === 3 && (spreadEff() === 0 || spreadEff() === 2) && !matchMedia("(prefers-reduced-motion: reduce)").matches;
 /* modo revista o libro: página por página a doble página, con la portada y la contraportada solas
    (en PDF.js, spread 2 deja la primera hoja sola y después 2-3, 4-5…) */
@@ -2300,7 +2301,7 @@ async function beginSpreadCurl(dir, corner) {
   const snap = p => p ? snapPage(now.includes(p) ? pageEl(p) : v.getPageView(p - 1).div) : null;
   const c = makeCurl({ front: snap(leaf), backPage: snap(backP),
     under: snap(dir > 0 ? tgtR : curR), underLeft: snap(dir > 0 ? curL : tgtL),
-    rect: right, corner, host: $("#reader"), bounds: container.getBoundingClientRect(), spread: true });
+    rect: right, corner, host: $("#reader"), bounds: container.getBoundingClientRect(), spread: true, curve: !R.cornerCurl });
   if (dir < 0) c.set(c.open);
   const viewer = $("#viewer");
   viewer.style.visibility = "hidden";
@@ -5155,6 +5156,10 @@ function viewMenu() {
       R.flat = !R.flat; await store.setPref("flatPages", R.flat);
       toast(R.flat ? "Las hojas pasan sin doblarse. Va más liviano." : "Las hojas se doblan al pasar");
     }, { sub: R.flat ? "Vuelve a doblar la hoja al pasarla" : "Pasa de hoja sin la animación: más liviano para el celu" }),
+    R.flat ? null : menuItem("i-v-revista", R.cornerCurl ? "Hoja curva en Revista o libro" : "Esquina doblada en Revista o libro", async () => {
+      R.cornerCurl = !R.cornerCurl; await store.setPref("cornerCurl", R.cornerCurl);
+      toast(R.cornerCurl ? "En Revista o libro, la hoja se dobla desde la esquina" : "En Revista o libro, la hoja se curva al pasar");
+    }, { sub: R.cornerCurl ? "La hoja se curva entera al pasar" : "La hoja se dobla desde la esquina, como antes" }),
     menuItem("i-v-girar", "Pantalla", () => orientSheet(), { sub: ORIENTS.find(x => x[0] === (R.meta?.orient || ""))[1] + (R.girarRevista ? " · horizontal en Revista" : "") }),
     menuItem("i-v-fijar", "Abrir siempre en…", () => openViewSheet(R.meta), { sub: R.meta?.openView ? OPEN_VIEWS.find(x => x[0] === R.meta.openView)[1] : "La última vista que usaste en este cuaderno" }),
     menuItem("i-v-recorte", "Recortar márgenes", () => toggleCrop(), { on: !!v.crop, sub: "Agranda la hoja escondiendo el blanco de los costados" }),
