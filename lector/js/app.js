@@ -2045,7 +2045,7 @@ async function loadPdf(bytes, page = 1) {
     uiManager.addCommands = params => { add(params); if (!H.busy) pushHist({ k: "ed" }); };
   });
   bus.on("editingstateschanged", ({ details }) => {
-    $("#delSelBtn").hidden = !(details.hasSelectedEditor && R.tool !== "type" && R.tool !== "eraser");
+    $("#delSelBtn").hidden = true;
     markDirty();
   });
   bus.on("annotationlayerrendered", ({ source }) => { addPhotoSlots(source).catch(e => console.warn(e)); });
@@ -2733,7 +2733,7 @@ function abortSwipe(s) {
 }
 container.addEventListener("touchstart", e => {
   if (swipe && e.touches.length > 1) { abortSwipe(swipe); swipe = null; return; }
-  const drawing = R.tool === "pen" || R.tool === "marker" || R.tool === "eraser";
+  const drawing = R.tool === "pen" || R.tool === "marker" || R.tool === "eraser" || R.tool === "graffiti";
   if (!(R.viewer && e.touches.length === 1 && !drawing && !flipping && !e.target.closest?.(SWIPE_SKIP))) { swipe = null; return; }
   const x = e.touches[0].clientX, y = e.touches[0].clientY;
   const cur = R.viewer.currentPageNumber, pr = pageEl(cur)?.getBoundingClientRect();
@@ -3054,12 +3054,20 @@ async function setTool(t) {
   container.classList.toggle("slots-on", t === "type");
   $("#delSelBtn").hidden = true;
   await setMode(TOOL_MODE[t]);
-  applyToolParams();
+  applyToolParams(false);
   showToolOpts();
 }
-function applyToolParams() {
+let paramsBusy = null;
+async function applyToolParams(fresh = true) {
   const t = R.tool, p = R.toolPrefs[t];
   if (!p) return;
+  // el color y el grosor nuevos van solo a lo que dibujes después, no a lo ya hecho:
+  // se cierra el dibujo en curso (salir y volver a entrar al modo) antes de cambiarlos
+  if (fresh && (t === "pen" || t === "marker" || t === "text") && R.ui) {
+    if (!paramsBusy) paramsBusy = (async () => { const m = TOOL_MODE[t]; await setMode(ED.NONE); if (R.tool === t) await setMode(m); })().finally(() => { paramsBusy = null; });
+    await paramsBusy;
+    if (R.tool !== t) return;
+  }
   if (t === "pen") { dispatchParam(EP.INK_COLOR, p.color); dispatchParam(EP.INK_THICKNESS, p.size); dispatchParam(EP.INK_OPACITY, 1); }
   if (t === "marker") { dispatchParam(EP.HIGHLIGHT_COLOR, p.color); dispatchParam(EP.HIGHLIGHT_THICKNESS, p.size); }
   if (t === "text") { dispatchParam(EP.FREETEXT_COLOR, p.color); dispatchParam(EP.FREETEXT_SIZE, p.size); }
@@ -3121,7 +3129,7 @@ function showToolOpts(force = false) {
     const save = () => { store.setPref("erase", R.erase); showToolOpts(); };
     gs.replaceChildren(
       el("button", { class: "chip", text: "Entero", "aria-pressed": String(!R.erase.part), onclick: () => { R.erase.part = false; save(); } }),
-      el("button", { class: "chip", text: "Partes", "aria-pressed": String(R.erase.part), onclick: () => { R.erase.part = true; save(); toast("Pasa el dedo por el trazo y se borra solo esa parte", 3000); } }),
+      el("button", { class: "chip", text: "Partes", "aria-pressed": String(R.erase.part), onclick: () => { R.erase.part = true; save(); toast("Pasa el dedo y se borra solo esa parte", 3000); } }),
       ...(R.erase.part ? ERASE_SIZES.map(([l, v]) => el("button", { class: "chip erase-size", "aria-label": l, title: l, "aria-pressed": String(R.erase.size === v),
         onclick: () => { R.erase.size = v; save(); } }, el("i", { style: `width:${6 + v * 0.8}px;height:${6 + v * 0.8}px` }))) : []));
   }
@@ -3620,12 +3628,13 @@ async function pickStickerFor() {
 }
 const loadImg = src => new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = src; });
 {
-  let st = null;
+  let st = null, saving = Promise.resolve();
   container.addEventListener("pointerdown", async e => {
     if (R.tool !== "graffiti" || !R.viewer || (e.pointerType === "mouse" && e.button !== 0)) return;
     if (st) { st.cancel(); return; } // segundo dedo: zoom, no grafiti
     const pg = e.target.closest?.(".page"); if (!pg) return;
     e.preventDefault(); e.stopPropagation();
+    try { R.ui?.unselectAll?.(); } catch {}
     const p = R.toolPrefs.graffiti, b = pg.getBoundingClientRect(), dpr = Math.min(3, devicePixelRatio || 1);
     const cv = el("canvas", { class: "graffiti-live" }); cv.width = Math.round(b.width * dpr); cv.height = Math.round(b.height * dpr);
     pg.append(cv);
@@ -3647,6 +3656,11 @@ const loadImg = src => new Promise((ok, no) => { const i = new Image(); i.onload
     const up = async ev => {
       if (ev.pointerId !== e.pointerId) return;
       stop();
+      if (ev.type === "pointercancel" && marks.length < 3) return;
+      // un trazo por vez: el siguiente espera a que este quede guardado
+      let done; const prev = saving; saving = new Promise(r => done = r);
+      await prev;
+      try {
       // recorte justo alrededor del trazo, en buena resolución
       const pad = s * 0.7;
       const xs = marks.map(m => m[0]), ys = marks.map(m => m[1]);
@@ -3657,8 +3671,9 @@ const loadImg = src => new Promise((ok, no) => { const i = new Image(); i.onload
       const file = new File([await new Promise(r => out.toBlob(r, "image/png"))], "grafiti.png", { type: "image/png" });
       await addStampAt(file, +pg.dataset.pageNumber - 1, L / b.width, T / b.height, (Rr - L) / b.width, (B - T) / b.height);
       R.ui?.unselectAll?.();
-      await setMode(ED.NONE);
+      if (R.tool === "graffiti") await setMode(ED.NONE);
       markDirty();
+      } finally { done(); }
     };
     st = { cancel: () => stop() };
     addEventListener("pointermove", move, { passive: false }); addEventListener("pointerup", up); addEventListener("pointercancel", up);
@@ -3702,7 +3717,7 @@ const loadImg = src => new Promise((ok, no) => { const i = new Image(); i.onload
       const file = new File([await new Promise(r => out.toBlob(r, "image/png"))], "linea.png", { type: "image/png" });
       await addStampAt(file, n - 1, L / b.width, T / b.height, (Rr - L) / b.width, (B - T) / b.height);
       R.ui?.unselectAll?.();
-      if (R.tool === "pen") { await setMode(ED.INK); applyToolParams(); }
+      if (R.tool === "pen") { await setMode(ED.INK); applyToolParams(false); }
       markDirty();
     };
     st = { stop };
@@ -3935,7 +3950,7 @@ $("#sizeRange").oninput = e => {
 };
 // cerrar opciones al tocar la página
 /* como en Kilonotes: al elegir una herramienta, la barra de abajo pasa a mostrar sus opciones; la ✕ vuelve a las herramientas */
-$("#optsBack").onclick = () => { $("#toolOpts").hidden = true; };
+$("#optsBack").onclick = () => { $("#toolOpts").hidden = true; if (R.tool !== "type") setTool("type"); };
 new MutationObserver(() => $(".dock-wrap").classList.toggle("opts", !$("#toolOpts").hidden)).observe($("#toolOpts"), { attributes: true, attributeFilter: ["hidden"] });
 // cuentagotas: el próximo toque en la hoja toma el color de ese punto
 window.addEventListener("pointerdown", e => {
@@ -3960,7 +3975,7 @@ window.addEventListener("pointerdown", e => {
 // Borrador: toca un elemento agregado para eliminarlo (no dibuja)
 // o, en "Partes", pasa el dedo y borra solo ese pedazo de los trazos del lápiz
 const ERASE_SIZES = [["Chico", 4], ["Mediano", 9], ["Grande", 18]];
-R.erase = { part: false, size: 9 };
+R.erase = { part: true, size: 9 };
 store.getPref("erase", null).then(v => { if (v) R.erase = { ...R.erase, ...v }; });
 function erasePieces(pageIndex, path, rad) {
   const d2seg = (px, py, ax, ay, bx, by) => {
@@ -4047,15 +4062,63 @@ container.addEventListener("pointerdown", e => {
     addEventListener("click", eat, { capture: true, once: true }); setTimeout(() => removeEventListener("click", eat, true), 400);
     removeEventListener("pointermove", move, true); removeEventListener("pointerup", up, true); removeEventListener("pointercancel", up, true);
     const ok = await applyErase(pageIndex, path, rad);
+    const ok2 = await eraseStampParts(pageIndex, pageDiv, screen, radPx);
     cv.remove();
-    if (ok) return;
+    if (ok || ok2) return;
     // un toque sobre una nota, imagen o resaltado lo borra entero, como siempre
     const [x0, y0] = screen[0], [x1, y1] = screen[screen.length - 1];
     if (Math.hypot(x1 - x0, y1 - y0) < 10 && eraseWholeAt(e.clientX, e.clientY)) return;
-    toast("Ahí no había trazos de lápiz", 1800);
+    toast("Ahí no había nada para borrar", 1800);
   };
   addEventListener("pointermove", move, true); addEventListener("pointerup", up, true); addEventListener("pointercancel", up, true);
 }, true);
+/* borrar partes también de imágenes, stickers, grafitis y cintas: se borra ese pedazo de la imagen */
+async function eraseStampParts(pageIndex, pageDiv, screen, radPx) {
+  const pb = pageDiv.getBoundingClientRect();
+  const pts = screen.map(([x, y]) => [x + pb.left, y + pb.top]);
+  const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]);
+  const L = Math.min(...xs) - radPx, T = Math.min(...ys) - radPx, Rr = Math.max(...xs) + radPx, B = Math.max(...ys) + radPx;
+  const eds = [...(R.ui?.getEditors?.(pageIndex) || [])].filter(ed => ed.constructor?._type === "stamp" && ed.div?.isConnected);
+  const hits = eds.filter(ed => { const r = ed.div.getBoundingClientRect(); return r.width && r.left < Rr && r.right > L && r.top < B && r.bottom > T; });
+  if (!hits.length) return false;
+  const start = H.undo.length; let any = false;
+  for (const ed of hits) {
+    try {
+      const r = ed.div.getBoundingClientRect();
+      const bmp = await createImageBitmap(await (await fetch(ed.serialize(true)?.bitmapUrl)).blob());
+      const sx = bmp.width / r.width, sy = bmp.height / r.height;
+      const cv = document.createElement("canvas"); cv.width = bmp.width; cv.height = bmp.height;
+      const g = cv.getContext("2d"); g.drawImage(bmp, 0, 0);
+      const before = g.getImageData(0, 0, cv.width, cv.height).data; let aBefore = 0; for (let i = 3; i < before.length; i += 4) aBefore += before[i];
+      g.globalCompositeOperation = "destination-out"; g.lineCap = g.lineJoin = "round";
+      g.save(); g.scale(sx, sy); g.lineWidth = radPx * 2; g.beginPath();
+      pts.forEach(([x, y], i) => { const px = x - r.left, py = y - r.top; i ? g.lineTo(px, py) : g.moveTo(px, py); });
+      if (pts.length === 1) { g.arc(pts[0][0] - r.left, pts[0][1] - r.top, radPx, 0, 7); g.fill(); } else g.stroke();
+      g.restore();
+      const after = g.getImageData(0, 0, cv.width, cv.height).data; let aAfter = 0; for (let i = 3; i < after.length; i += 4) aAfter += after[i];
+      if (aAfter >= aBefore) continue; // no tocó nada visible
+      any = true;
+      const { x, y, width: w, height: h } = ed;
+      await setMode(ED.STAMP);
+      try { R.ui.setSelected(ed); } catch {}
+      R.ui.delete();
+      if (aAfter > aBefore * 0.01) {
+        const layer = R.ui.getLayer?.(pageIndex);
+        const file = new File([await new Promise(res => cv.toBlob(res, "image/png"))], "imagen.png", { type: "image/png" });
+        const ids = new Set([...R.ui.getEditors(pageIndex)].map(e => e.id));
+        layer?.addNewEditor({ bitmapFile: file });
+        const ned = await waitNewEditor(pageIndex, ids);
+        if (ned) placeEditor(ned, x, y, w, h);
+      }
+    } catch (err) { console.warn(err); }
+  }
+  if (!any) return false;
+  R.ui.unselectAll?.();
+  // todo junto cuenta como un solo "deshacer"
+  const added = H.undo.splice(start); if (added.length) pushHist({ k: "ed", n: added.reduce((n, e) => n + (e.k === "ed" ? e.n || 1 : 0), 0) || 1 });
+  if (R.tool === "eraser") await setMode(ED.INK);
+  markDirty(); return true;
+}
 function eraseWholeAt(x, y) {
   const target = document.elementsFromPoint(x, y).find(n => n.closest?.(".annotationEditorLayer .editor, .annotationEditorLayer [id^='pdfjs_internal_editor_']"));
   const node = target?.closest(".annotationEditorLayer [id^='pdfjs_internal_editor_']");
@@ -5875,7 +5938,7 @@ function histStep(isUndo) {
   const e = from.pop(); if (!e) return;
   H.busy = true;
   try {
-    if (e.k === "ed") for (let i = 0; i < (e.n || 1); i++) isUndo ? R.ui?.undo() : R.ui?.redo();
+    if (e.k === "ed") { for (let i = 0; i < (e.n || 1); i++) isUndo ? R.ui?.undo() : R.ui?.redo(); if (R.tool !== "type") try { R.ui?.unselectAll?.(); } catch {} }
     else setField(e, isUndo ? e.before : e.after);
   } finally { H.busy = false; }
   to.push(e); updHist(); markDirty();
