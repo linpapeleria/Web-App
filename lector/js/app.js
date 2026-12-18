@@ -374,12 +374,50 @@ async function importFiles(files) {
   if (last && files.length === 1) { R.askOpenView = last; openDoc(last); }
 }
 
+/* un PDF que llega de afuera: si ya está en la biblioteca (mismo nombre y mismo archivo) se abre ese,
+   así abrirlo varias veces desde el celu no llena la biblioteca de copias */
+async function openExternal(files) {
+  if (R.viewer) await closeReader();
+  const docs = await store.listDocs(), news = [];
+  for (const f of files) {
+    const name = f.name.replace(/\.pdf$/i, "").replace(/_/g, " ");
+    const same = docs.find(d => d.name === name && d.srcSize === f.size);
+    if (same && files.length === 1) { openDoc(same.id); return; }
+    if (!same) news.push(f);
+  }
+  if (news.length) importFiles(news);
+}
+let nativeOpening = false;
+async function checkNativeOpen() {
+  if (nativeOpening) return;
+  nativeOpening = true;
+  try {
+    const { Filesystem } = window.Capacitor.Plugins;
+    let info;
+    try { info = JSON.parse((await Filesystem.readFile({ path: "abrir/pendiente.json", directory: "CACHE", encoding: "utf8" })).data); }
+    catch { return; }
+    await Filesystem.deleteFile({ path: "abrir/pendiente.json", directory: "CACHE" }).catch(() => {});
+    let buf;
+    try {
+      const { uri } = await Filesystem.getUri({ path: info.path, directory: "CACHE" });
+      buf = await (await fetch(window.Capacitor.convertFileSrc(uri))).arrayBuffer();
+    } catch {
+      const r = await Filesystem.readFile({ path: info.path, directory: "CACHE" });
+      buf = Uint8Array.from(atob(r.data), c => c.charCodeAt(0)).buffer;
+    }
+    Filesystem.deleteFile({ path: info.path, directory: "CACHE" }).catch(() => {});
+    await openExternal([new File([buf], info.name || "documento.pdf", { type: "application/pdf" })]);
+  } catch (e) { toast("No pude abrir el PDF: " + e.message, 4000); }
+  finally { nativeOpening = false; }
+  // por si llegó otro mientras se abría este
+  setTimeout(() => checkNativeOpen(), 300);
+}
 async function createDoc(name, bytes) {
   const task = pdfjsLib.getDocument({ ...DOC_OPTS, data: bytes.slice() });
   const pdf = await task.promise;
   const first = await pdf.getPage(1);
   const thumb = await renderThumb(first, 300);
-  const meta = { id: store.newId(), name, pages: pdf.numPages, thumb, created: Date.now(), updated: Date.now(), opened: Date.now(), lastPage: 1, bookmarks: [] };
+  const meta = { id: store.newId(), name, pages: pdf.numPages, thumb, created: Date.now(), updated: Date.now(), opened: Date.now(), lastPage: 1, bookmarks: [], srcSize: bytes.length };
   meta.secciones = await outlineTitles(pdf);
   await task.destroy();
   await store.putFile(meta.id, bytes);
@@ -6275,10 +6313,11 @@ async function doPrint(a, b) {
     window.launchQueue.setConsumer(async params => {
       if (!params.files?.length) return;
       const files = await Promise.all(params.files.map(h => h.getFile()));
-      if (R.viewer) await closeReader();
-      importFiles(files);
+      openExternal(files);
     });
   }
+  // PDF abiertos desde otra app del celu ("Abrir con" o "Compartir"), en la app de Android
+  if (window.Capacitor?.isNativePlatform?.()) { addEventListener("abrirpdf", () => checkNativeOpen()); checkNativeOpen(); }
   if ("serviceWorker" in navigator && location.protocol === "https:") {
     navigator.serviceWorker.register("sw.js").catch(() => {});
   }
