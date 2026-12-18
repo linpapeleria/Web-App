@@ -5,6 +5,7 @@ import { createBackup, restoreBackup } from "./backup.js";
 import { editPhoto, shapePath } from "./photo.js";
 import { makeCurl, snapPage } from "./curl.js";
 import { FlipBook, flipbookHtml } from "./flipbook.js";
+import { scanSheet } from "./escanear.js";
 import { shapesSheet, textSheet, stickersSheet, tapeSheet, lineFile, FONTS, allStickers, shrinkToDataUrl, rasterIfSvg, myShapesSheet } from "./decorar.js";
 import { cutoutSticker } from "./recorte.js";
 import { FRAMES, frameCanvas, frameFile, readFrameMark, frameSlot } from "./marcos.js";
@@ -387,6 +388,17 @@ async function createDoc(name, bytes) {
 }
 
 $("#importBtn").onclick = () => $("#importInput").click();
+$("#scanBtn").onclick = () => openScan();
+function openScan(start = null) {
+  scanSheet({ el, openSheet, closeSheet, toast, busy, pageOp,
+    save: async (bytes, name) => {
+      busy(true, "Guardando…");
+      try { const meta = await createDoc(name, bytes); busy(false); await renderLibrary(); openDoc(meta.id); }
+      catch (e) { busy(false); toast("No se pudo guardar: " + e.message, 4000); }
+    },
+    download: (bytes, name) => { const n = safeName(name); downloadBlob(new File([bytes], n, { type: "application/pdf" }), n); toast("PDF descargado"); },
+  }, start);
+}
 $("#importInput").onchange = e => { const fs = [...e.target.files]; e.target.value = ""; if (fs.length) importFiles(fs); };
 $("#importBtn2").onclick = () => $("#importInput").click();
 { let t = 0; $("#libSearch").addEventListener("input", () => { clearTimeout(t); t = setTimeout(renderLibrary, 150); }); }
@@ -1645,7 +1657,9 @@ $("#libMenuBtn").onclick = () => openSheet("Opciones", [
   group("Herramientas",
     menuItem("i-tag", "Etiquetas", () => tagsSheet(), { sub: "Crea o borra las etiquetas de colores" }),
     menuItem("i-file", "Mis marcas de agua", () => marksSheet(), { sub: "Escribe tu marca o sube tu logo" }),
-    menuItem("i-file", "Marca de agua a un PDF", () => watermarkTool(), { sub: "Eliges un PDF, le pones tu marca y lo descargas. No se suma a tu biblioteca" })),
+    menuItem("i-file", "Marca de agua a un PDF", () => watermarkTool(), { sub: "Eliges un PDF, le pones tu marca y lo descargas. No se suma a tu biblioteca" }),
+    menuItem("i-scan", "Escanear documentos", () => { closeSheet(); openScan(); }, { sub: "Fotos de papeles que se guardan como PDF" }),
+    menuItem("i-down", "Comprimir un PDF", () => compressTool(), { sub: "Eliges un PDF y lo descargas más liviano. No se suma a tu biblioteca" })),
   group("Copia de seguridad",
     menuItem("i-down", "Hacer una copia", () => makeBackup(), { sub: "Todos tus cuadernos en un archivo, para guardarlo en Drive" }),
     menuItem("i-up", "Recuperar una copia", () => { closeSheet(); $("#backupInput").click(); }, { sub: "Suma los cuadernos de un archivo de copia" })),
@@ -5250,12 +5264,14 @@ async function exportSheet(keep = {}) {
   const back = made => exportSheet({ name: name.value, range, from: from.value, to: to.value, wm: { on: true, id: made?.id || wm.id } });
   const wmBox = el("div", { class: "wm-box", hidden: !wm.on }, await markChooser(wm.id, v => { wm.id = v; }, back));
   wmOn.onchange = () => { wm.on = wmOn.checked; wmBox.hidden = !wm.on; };
-  const remember = () => store.setPref("watermark", { ...wm });
-  const go = how => { remember(); closeSheet(); exportPdf(how, { name: name.value.trim() || R.meta.name, pages: pages() }); };
+  const comp = el("input", { type: "checkbox" }); comp.checked = !!(await store.getPref("compressPdf", false));
+  const remember = () => { store.setPref("watermark", { ...wm }); store.setPref("compressPdf", comp.checked); };
+  const go = how => { remember(); closeSheet(); exportPdf(how, { name: name.value.trim() || R.meta.name, pages: pages(), compress: comp.checked }); };
   openSheet("Exportar", [
     el("label", { class: "field" }, "Nombre del archivo", name),
     el("div", { class: "field" }, "Hojas", chips), fromTo,
     el("label", { class: "check-row" }, wmOn, el("span", { text: "Agregar marca de agua" })), wmBox,
+    el("label", { class: "check-row" }, comp, el("span", { text: "Comprimir (las fotos pesan menos)" })),
     menuItem("i-download", "Descargar PDF", () => go("download"), { keep: true }),
     navigator.canShare ? menuItem("i-export", "Compartir", () => go("share"), { keep: true }) : null,
     menuItem("i-file", "Imprimir", () => { closeSheet(); printDialog(); }, { keep: true }),
@@ -5759,7 +5775,7 @@ async function sortSheet() {
   }
 }
 
-async function exportPdf(how, { name: nm = null, pages = null } = {}) {
+async function exportPdf(how, { name: nm = null, pages = null, compress = false } = {}) {
   busy(true, "Preparando tu PDF…");
   try {
     R.dirty = true;
@@ -5769,6 +5785,12 @@ async function exportPdf(how, { name: nm = null, pages = null } = {}) {
     if (partial) bytes = (await pageOp("extractPages", bytes, pages[0] - 1, pages[1] - 1)).bytes;
     bytes = await withVideoPosters(bytes, partial ? pages[0] : 1, partial ? pages[1] : Infinity);
     bytes = await withWatermark(bytes);
+    if (compress) {
+      busy(true, "Comprimiendo…");
+      const before = bytes.length;
+      try { bytes = (await pageOp("compressPdf", bytes)).bytes; } catch (e) { toast("No se pudo comprimir: " + e.message, 4000); }
+      setTimeout(() => toast(sizeMsg(before, bytes.length), 4500), 300);
+    }
     const name = safeName(nm || R.meta.name);
     const file = new File([bytes], name, { type: "application/pdf" });
     busy(false);
@@ -5946,6 +5968,25 @@ async function withWatermark(bytes, wm = R.wm) {
   return (await pageOp("addWatermark", bytes, { img: png, imgType: "png", opacity: m.opacity, place: m.place, scale: m.size })).bytes;
 }
 /* herramienta de la biblioteca: marca de agua a cualquier PDF, sin guardarlo en la app */
+const mb = n => n < 1e6 ? Math.max(1, Math.round(n / 1024)) + " KB" : (n / 1048576).toFixed(1).replace(".", ",") + " MB";
+const sizeMsg = (a, b) => b < a * 0.97 ? `Pasó de ${mb(a)} a ${mb(b)}` : `Ya estaba liviano: pesa ${mb(b)}`;
+async function compressTool() {
+  const f = await new Promise(res => {
+    const i = el("input", { type: "file", accept: "application/pdf,.pdf" });
+    i.addEventListener("change", () => res(i.files?.[0] || null), { once: true });
+    i.addEventListener("cancel", () => res(null), { once: true });
+    i.click();
+  });
+  if (!f) return;
+  closeSheet(); busy(true, "Comprimiendo…");
+  try {
+    const src = new Uint8Array(await f.arrayBuffer()), before = src.length;
+    const out = (await pageOp("compressPdf", src)).bytes;
+    const name = f.name.replace(/\.pdf$/i, "") + " - liviano.pdf";
+    busy(false); downloadBlob(new File([out], name, { type: "application/pdf" }), name);
+    toast(sizeMsg(before, out.length), 4500);
+  } catch (e) { busy(false); toast("No se pudo comprimir: " + e.message, 4000); }
+}
 async function watermarkTool(file = null) {
   const f = file || await new Promise(res => {
     const i = el("input", { type: "file", accept: "application/pdf,.pdf" });

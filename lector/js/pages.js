@@ -1277,3 +1277,76 @@ export async function placeImages(bytes, items) {
   }
   return save(doc);
 }
+
+/* ---------- comprimir: las fotos grandes del PDF se achican y se pasan a JPEG ----------
+   El texto, los campos y lo dibujado quedan como están (no se pasa la hoja a imagen). */
+export async function compressPdf(bytes, { maxDim = 1600, quality = 0.72 } = {}) {
+  if (typeof OffscreenCanvas === "undefined" || typeof createImageBitmap === "undefined") throw new Error("este navegador no puede comprimir");
+  const doc = await load(bytes);
+  const ctx = doc.context, N = s => PDFName.of(s);
+  const val = o => (o instanceof PDFRef ? ctx.lookup(o) : o);
+  const num = o => { const v = val(o); return v ? Number(v.asNumber ? v.asNumber() : v.toString()) : 0; };
+  let changed = 0;
+  for (const [ref, obj] of ctx.enumerateIndirectObjects()) {
+    if (!(obj instanceof PDFRawStream)) continue;
+    const d = obj.dict;
+    if (String(d.get(N("Subtype"))) !== "/Image" || d.get(N("ImageMask")) || d.get(N("Decode"))) continue;
+    if (obj.contents.length < 60000 || num(d.get(N("BitsPerComponent"))) !== 8) continue;
+    const w = num(d.get(N("Width"))), h = num(d.get(N("Height")));
+    if (!w || !h) continue;
+    let filter = val(d.get(N("Filter")));
+    if (filter instanceof PDFArray) filter = filter.size() === 1 ? val(filter.get(0)) : null;
+    const f = String(filter || "");
+    if (f !== "/DCTDecode" && f !== "/FlateDecode") continue;
+    if (f === "/FlateDecode" && d.get(N("DecodeParms"))) continue;
+    // espacio de color: solo RGB o gris (los demás se dejan como están)
+    let cs = val(d.get(N("ColorSpace"))), comps = 0;
+    if (String(cs) === "/DeviceRGB") comps = 3;
+    else if (String(cs) === "/DeviceGray") comps = 1;
+    else if (cs instanceof PDFArray && String(val(cs.get(0))) === "/ICCBased") { const icc = val(cs.get(1)); comps = icc?.dict ? num(icc.dict.get(N("N"))) : 0; }
+    if (comps !== 3 && comps !== 1) continue;
+    try {
+      let bmp;
+      if (f === "/DCTDecode") bmp = await createImageBitmap(new Blob([obj.contents], { type: "image/jpeg" }));
+      else {
+        const raw = decodePDFRawStream(obj).decode();
+        if (raw.length < w * h * comps) continue;
+        const rgba = new Uint8ClampedArray(w * h * 4);
+        for (let i = 0, j = 0; i < w * h; i++, j += comps) {
+          rgba[i * 4] = raw[j]; rgba[i * 4 + 1] = raw[comps === 3 ? j + 1 : j]; rgba[i * 4 + 2] = raw[comps === 3 ? j + 2 : j]; rgba[i * 4 + 3] = 255;
+        }
+        bmp = await createImageBitmap(new ImageData(rgba, w, h));
+      }
+      const k = Math.min(1, maxDim / Math.max(w, h)), nw = Math.max(1, Math.round(w * k)), nh = Math.max(1, Math.round(h * k));
+      const oc = new OffscreenCanvas(nw, nh), g = oc.getContext("2d");
+      g.fillStyle = "#fff"; g.fillRect(0, 0, nw, nh); g.drawImage(bmp, 0, 0, nw, nh); bmp.close?.();
+      const jpg = new Uint8Array(await (await oc.convertToBlob({ type: "image/jpeg", quality })).arrayBuffer());
+      if (jpg.length > obj.contents.length * 0.85) continue;
+      const nd = d.clone(ctx);
+      nd.set(N("Filter"), N("DCTDecode")); nd.delete(N("DecodeParms"));
+      nd.set(N("Width"), ctx.obj(nw)); nd.set(N("Height"), ctx.obj(nh));
+      nd.set(N("ColorSpace"), N("DeviceRGB")); nd.set(N("BitsPerComponent"), ctx.obj(8));
+      nd.set(N("Length"), ctx.obj(jpg.length));
+      ctx.assign(ref, PDFRawStream.of(nd, jpg));
+      changed++;
+    } catch { /* si una imagen no se puede leer, queda como estaba */ }
+  }
+  const out = await doc.save({ useObjectStreams: true });
+  return { bytes: out.length < bytes.length ? out : bytes, count: changed };
+}
+
+/* ---------- PDF desde fotos (escaneos): una foto por hoja ---------- */
+export async function imagesToPdf(jpegs, size = "a4") {
+  const doc = await PDFDocument.create();
+  for (const j of jpegs) {
+    const img = await doc.embedJpg(j);
+    const { width: iw, height: ih } = img;
+    let pw, ph;
+    if (size === "foto") { pw = 595.28; ph = pw * ih / iw; }
+    else { const land = iw > ih; pw = land ? 841.89 : 595.28; ph = land ? 595.28 : 841.89; }
+    const page = doc.addPage([pw, ph]);
+    const k = Math.min(pw / iw, ph / ih), w = iw * k, h = ih * k;
+    page.drawImage(img, { x: (pw - w) / 2, y: (ph - h) / 2, width: w, height: h });
+  }
+  return doc.save();
+}
