@@ -4,6 +4,7 @@ import * as pdfjsLib from "../vendor/pdfjs/pdf.min.mjs";
 import { createBackup, restoreBackup } from "./backup.js";
 import { editPhoto, shapePath } from "./photo.js";
 import { makeCurl, snapPage } from "./curl.js";
+import { FlipBook, flipbookHtml } from "./flipbook.js";
 import { shapesSheet, textSheet, stickersSheet, tapeSheet, lineFile, FONTS, allStickers, shrinkToDataUrl, rasterIfSvg, myShapesSheet } from "./decorar.js";
 import { cutoutSticker } from "./recorte.js";
 import { FRAMES, frameCanvas, frameFile, readFrameMark, frameSlot } from "./marcos.js";
@@ -2086,6 +2087,7 @@ async function loadPdf(bytes, page = 1) {
     bus.on(ev, () => requestAnimationFrame(() => requestAnimationFrame(fitPad)));
   bus.on("pagechanging", ({ pageNumber }) => {
     $("#pageNum").textContent = pageNumber;
+    tourPage(pageNumber);
     if (reading && reading.page !== pageNumber) stopReading();
     updateBookmarkBtn();
     highlightThumb(pageNumber);
@@ -5260,7 +5262,185 @@ async function exportSheet(keep = {}) {
     menuItem("i-book", "Cuadernillo para imprimir", () => { const [a, b] = pages(); remember(); closeSheet(); exportForPrint("cuadernillo", a, b, name.value.trim() || R.meta.name); }, { keep: true, sub: "Dos hojas por carilla: imprimes doble faz, doblas al medio y abrochas" }),
     menuItem("i-v-recorte", "Para imprenta", () => { const [a, b] = pages(); remember(); closeSheet(); exportForPrint("imprenta", a, b, name.value.trim() || R.meta.name); }, { keep: true, sub: "Con 3 mm de sangrado y marcas de corte" }),
     menuItem("i-image", "Esta hoja como imagen", () => { closeSheet(); pageAsImage(cur); }, { keep: true }),
+    menuItem("i-v-revista", "Flipbook", () => { const [a, b] = pages(); remember(); closeSheet(); exportFlipbook(a, b, name.value.trim() || R.meta.name); },
+      { keep: true, sub: "Un archivo que se abre en el navegador, con la hoja curva y flechas" }),
+    menuItem("i-play", "Video pasando las hojas", () => { const [a, b] = pages(); remember(); closeSheet(); videoSheet({ from: a, to: b, name: name.value.trim() || R.meta.name }); },
+      { keep: true, sub: "Para reels o para mostrar tu cuaderno" }),
+    menuItem("i-play", "Grabar recorrido", () => { remember(); closeSheet(); startTour(name.value.trim() || R.meta.name); },
+      { keep: true, sub: "Usas el cuaderno tocando sus botones y la app arma el video" }),
   ]);
+}
+
+/* ---------- flipbook y video: las hojas como imágenes ---------- */
+async function exportPageImages(a, b, maxW, onStep) {
+  R.dirty = true;
+  let bytes = await currentBytes();
+  const total = R.viewer?.pagesCount || 0, partial = !(a === 1 && b === total);
+  if (partial) bytes = (await pageOp("extractPages", bytes, a - 1, b - 1)).bytes;
+  bytes = await withVideoPosters(bytes, partial ? a : 1, partial ? b : Infinity);
+  bytes = await withWatermark(bytes);
+  const task = pdfjsLib.getDocument({ ...DOC_OPTS, data: bytes });
+  try {
+    const pd = await task.promise, out = [];
+    for (let i = 1; i <= pd.numPages; i++) {
+      onStep?.(i, pd.numPages);
+      const p = await pd.getPage(i), vp1 = p.getViewport({ scale: 1 }), vp = p.getViewport({ scale: maxW / vp1.width });
+      const c = document.createElement("canvas"); c.width = Math.round(vp.width); c.height = Math.round(vp.height);
+      const g = c.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height);
+      await p.render({ canvasContext: g, canvas: c, viewport: vp, annotationMode: AnnotationMode.ENABLE_STORAGE, intent: "print" }).promise;
+      out.push(c);
+    }
+    return out;
+  } finally { task.destroy(); }
+}
+async function shareOrDownload(file, title) {
+  if (navigator.canShare?.({ files: [file] })) {
+    openSheet(title, [
+      el("p", { class: "muted", text: file.name }),
+      el("div", { class: "row end" },
+        el("button", { class: "btn ghost small", onclick: () => { closeSheet(); downloadBlob(file, file.name); } }, "Descargar"),
+        el("button", { class: "btn small", onclick: () => { closeSheet(); navigator.share({ files: [file], title: R.meta.name }).catch(() => {}); } }, "Compartir")),
+    ]);
+  } else { downloadBlob(file, file.name); toast("Descargado: " + file.name); }
+}
+async function exportFlipbook(a, b, nm) {
+  busy(true, "Preparando el flipbook…");
+  try {
+    const cvs = await exportPageImages(a, b, 1000, (i, n) => busy(true, `Preparando el flipbook… hoja ${i} de ${n}`));
+    const urls = cvs.map(c => c.toDataURL("image/jpeg", 0.82));
+    let sound = "";
+    try { const r = await fetch("sonidos/pasar-hoja.mp3"); if (r.ok) sound = await blobToDataUrl(await r.blob()); } catch {}
+    const html = flipbookHtml(nm, urls, sound, "#EFEAF0");
+    const fname = safeName(nm).replace(/\.pdf$/i, "") + "-flipbook.html";
+    busy(false);
+    await shareOrDownload(new File([html], fname, { type: "text/html" }), "Flipbook listo");
+  } catch (e) { busy(false); toast("No se pudo armar el flipbook: " + e.message, 4000); }
+}
+
+/* ---------- video: las hojas pasando, o el recorrido que se grabó ---------- */
+const VIDEO_SIZES = [["vertical", "Vertical (reels)", 1080, 1920], ["cuadrado", "Cuadrado", 1080, 1080], ["horizontal", "Horizontal", 1920, 1080]];
+async function videoSheet({ from, to, name, tour = null }) {
+  const pref = (await store.getPref("videoOpts", null)) || {};
+  let size = pref.size || "vertical";
+  const snd = el("input", { type: "checkbox" }); snd.checked = pref.sound !== false;
+  const chips = el("div", { class: "chips" }, ...VIDEO_SIZES.map(([k, t]) => el("button", { class: "chip", "data-k": k, "aria-pressed": String(k === size), text: t, onclick: () => {
+    size = k; chips.querySelectorAll(".chip").forEach(c => c.setAttribute("aria-pressed", String(c.dataset.k === k))); } })));
+  openSheet(tour ? "Video del recorrido" : "Video pasando las hojas", [
+    el("div", { class: "field" }, "Formato", chips),
+    el("label", { class: "check-row" }, snd, el("span", { text: "Con sonido de hoja" })),
+    el("p", { class: "muted small-hint", text: "Se graba en tiempo real: deja la app abierta hasta que termine." }),
+    el("div", { class: "row end" }, el("button", { class: "btn small", onclick: () => {
+      store.setPref("videoOpts", { size, sound: snd.checked }); closeSheet();
+      recordVideo({ from, to, name, size, sound: snd.checked, tour });
+    } }, "Grabar video")),
+  ]);
+}
+async function recordVideo({ from, to, name, size, sound, tour }) {
+  if (!window.MediaRecorder || !HTMLCanvasElement.prototype.captureStream) { toast("Este navegador no puede grabar video", 4000); return; }
+  const [, , VW, VH] = VIDEO_SIZES.find(x => x[0] === size) || VIDEO_SIZES[0];
+  busy(true, "Preparando las hojas…");
+  let cvs;
+  try { cvs = await exportPageImages(from, to, 1000, (i, n) => busy(true, `Preparando las hojas… ${i} de ${n}`)); }
+  catch (e) { busy(false); toast("No se pudo: " + e.message, 4000); return; }
+  const canvas = el("canvas", { class: "rec-canvas" });
+  document.body.append(canvas);
+  let ac = null, buf = null, dest = null;
+  if (sound) {
+    try {
+      ac = new AudioContext(); dest = ac.createMediaStreamDestination();
+      const r = await fetch("sonidos/pasar-hoja.mp3"); buf = await ac.decodeAudioData(await r.arrayBuffer());
+    } catch { buf = null; }
+  }
+  const ding = () => { if (!buf) return; const src = ac.createBufferSource(); src.buffer = buf; const g = ac.createGain(); g.gain.value = 0.7; src.connect(g).connect(dest); src.start(); };
+  const fb = FlipBook(canvas, cvs, { bg: "#EFEAF0", margin: 0.05, onTurn: ding });
+  fb.resize(VW, VH, 1);
+  const stream = canvas.captureStream(30);
+  if (dest) for (const t of dest.stream.getAudioTracks()) stream.addTrack(t);
+  const mime = ["video/mp4;codecs=avc1.42E01E,mp4a.40.2", "video/mp4;codecs=avc1", "video/mp4", "video/webm;codecs=vp9,opus", "video/webm"].find(t => MediaRecorder.isTypeSupported(t)) || "";
+  const rec = new MediaRecorder(stream, { mimeType: mime || undefined, videoBitsPerSecond: 8e6 });
+  const chunks = []; rec.ondataavailable = e => { if (e.data.size) chunks.push(e.data); };
+  const stopped = new Promise(r => { rec.onstop = r; });
+  let live = true;
+  const loop = () => { if (!live) return; fb.draw(); requestAnimationFrame(loop); };
+  const wait = ms => new Promise(r => setTimeout(r, ms));
+  rec.start(250); loop();
+  try {
+    await wait(1000);
+    if (tour) {
+      const first = from;
+      for (const ev of tour) {
+        const page = ev.page - first;
+        if (page < 0 || page >= cvs.length) continue;
+        busy(true, "Grabando el recorrido…");
+        if (ev.type === "tap") {
+          const pt = fb.pointOf(page, ev.fx, ev.fy);
+          if (pt) { fb.tap(pt[0], pt[1]); await wait(450); }
+        } else if (ev.type === "page") {
+          const t = fb.spreadOfPage(page);
+          if (t !== fb.spread) { await fb.goTo(t, Math.abs(t - fb.spread) > 1 ? 1000 : 850); }
+          await wait(Math.max(700, Math.min(2500, ev.gap || 1200)));
+        }
+      }
+    } else {
+      const n = fb.spreads.length;
+      for (let i = 1; i < n; i++) {
+        busy(true, `Grabando el video… ${i} de ${n - 1}`);
+        await fb.goTo(i, 900); await wait(900);
+      }
+    }
+    await wait(1200);
+  } finally {
+    live = false; rec.stop(); await stopped;
+    canvas.remove(); ac?.close().catch(() => {});
+  }
+  const type = rec.mimeType || mime || "video/webm";
+  const ext = type.includes("mp4") ? ".mp4" : ".webm";
+  const fname = safeName(name).replace(/\.pdf$/i, "") + (tour ? "-recorrido" : "-hojas") + ext;
+  busy(false);
+  await shareOrDownload(new File([new Blob(chunks, { type })], fname, { type: type.split(";")[0] }), "Video listo");
+  if (ext === ".webm") toast("Tu celu lo guardó en formato webm. Si Instagram no lo toma, pásalo a mp4 con CapCut.", 6000);
+}
+
+/* ---------- grabar recorrido: se anotan los toques y las hojas, y después se arma el video ---------- */
+let TOUR = null;
+document.addEventListener("pointerdown", e => tourDown(e), true);
+document.addEventListener("pointerup", e => tourUp(e), true);
+function startTour(name) {
+  if (!R.viewer) return;
+  const n = R.viewer.currentPageNumber;
+  TOUR = { name, t: performance.now(), ev: [{ type: "page", page: n, gap: 1000 }], down: null };
+  const pill = el("div", { class: "tour-pill" },
+    el("span", { class: "tour-dot" }), el("span", { text: "Grabando recorrido" }),
+    el("button", { class: "btn small", onclick: () => stopTour() }, "Detener"));
+  document.body.append(pill); TOUR.pill = pill;
+  toast("Usa el cuaderno como siempre. Cuando termines, toca Detener.", 3500);
+}
+function tourPage(n) {
+  if (!TOUR) return;
+  const last = TOUR.ev.filter(e => e.type === "page").pop();
+  if (last?.page === n) return;
+  const now = performance.now();
+  if (last) last.gap = now - (last.at || TOUR.t);
+  TOUR.ev.push({ type: "page", page: n, at: now });
+}
+function tourDown(e) { if (TOUR && !e.target.closest(".tour-pill")) TOUR.down = { x: e.clientX, y: e.clientY }; }
+function tourUp(e) {
+  if (!TOUR || !TOUR.down) return;
+  const d = TOUR.down; TOUR.down = null;
+  if (Math.hypot(e.clientX - d.x, e.clientY - d.y) > 10) return;
+  const pg = [...container.querySelectorAll(".page")].find(p => { const r = p.getBoundingClientRect(); return d.x >= r.left && d.x <= r.right && d.y >= r.top && d.y <= r.bottom; });
+  if (!pg) return;
+  const r = pg.getBoundingClientRect();
+  TOUR.ev.push({ type: "tap", page: +pg.dataset.pageNumber, fx: (d.x - r.left) / r.width, fy: (d.y - r.top) / r.height });
+}
+function stopTour() {
+  if (!TOUR) return;
+  const t = TOUR; TOUR = null; t.pill.remove();
+  const last = t.ev.filter(e => e.type === "page").pop(); if (last && !last.gap) last.gap = 1500;
+  if (t.ev.length < 2) { toast("No se grabó nada: toca botones o pasa hojas mientras graba"); return; }
+  // solo las hojas que se usaron (desde una impar, así quedan de a dos como en el cuaderno)
+  const ps = t.ev.map(e => e.page), lo = Math.min(...ps), hi = Math.max(...ps);
+  videoSheet({ from: lo % 2 ? lo : lo - 1, to: Math.min(R.viewer.pagesCount, hi + 1), name: t.name, tour: t.ev });
 }
 
 /* ---------- agregar hojas ---------- */
