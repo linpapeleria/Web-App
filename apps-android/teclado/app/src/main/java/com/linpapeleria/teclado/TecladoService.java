@@ -797,7 +797,7 @@ public class TecladoService extends InputMethodService implements TecladoView.Oy
         if (!sugerenciasActivas()) return;
         String w = leerPalabra();
         if (w.isEmpty()) return;
-        String c = prefs.getBoolean(Prefs.AUTOCORRECCION, true) ? dicc.corregir(w) : null;
+        String c = prefs.getBoolean(Prefs.AUTOCORRECCION, false) ? dicc.corregir(w) : null;
         InputConnection ic = getCurrentInputConnection();
         if (c != null && !c.equals(w) && ic != null) {
             ic.beginBatchEdit();

@@ -148,7 +148,7 @@ public class Ajustes extends Activity {
         // Escritura
         titulo("Escritura");
         interruptor("Sugerencias", Prefs.SUGERENCIAS, true);
-        interruptor("Corrector automático", Prefs.AUTOCORRECCION, true);
+        interruptor("Corrector automático", Prefs.AUTOCORRECCION, false);
         filaOpcion("Tus palabras", "", v -> verPalabras());
         TextView creditos = texto("Diccionario de español e inglés: FrequencyWords, de Hermit Dave (CC BY-SA 4.0).", 12);
         creditos.setTextColor(0xFF8A8090);
