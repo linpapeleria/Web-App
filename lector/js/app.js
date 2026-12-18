@@ -1381,6 +1381,7 @@ async function coverAndPagesSheet(libId = null) {
     picker.node,
     el("label", { class: "check-row" }, replace, el("span", { text: m.coverMade ? "Reemplazar la portada actual" : "Reemplazar la primera hoja (si ya es una portada)" })),
     el("p", { class: "muted small-hint", text: "Si no reemplazas, la portada nueva se agrega como primera hoja." }),
+    el("button", { class: "btn ghost small", style: "margin:4px 0 10px", onclick: () => backCoverSheet() }, m.backMade ? "Cambiar o quitar la contratapa" : "Agregar contratapa"),
     el("div", { class: "field" }, `Sumar hojas al final (ahora tiene ${total}). Toca varias y se suman en ese orden`, papers),
     MY_TPL.length ? el("div", { class: "field" }, "Mis plantillas", mine) : null,
     pickField,

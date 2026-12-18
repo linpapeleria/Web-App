@@ -348,9 +348,23 @@ const TEMPLATES = {
   async esquema(page, doc, w, h, m) {
     const F = await titled(page, doc, w, h, m, "Esquema", "Tema", 160);
     const top = h - 100, steps = [0, 22, 44];
-    ["I.", "a.", "·"].forEach((t, i) => label(page, F, t, m + steps[i], top + 6, 9));
+    ["I.", "a.", "•"].forEach((t, i) => label(page, F, t, m + steps[i], top + 6, 9));
     for (const s of steps.slice(1)) for (let y = top - 2; y > m + 4; y -= 6) page.drawLine({ start: { x: m + s - 4, y }, end: { x: m + s - 4, y: y - 2.5 }, thickness: 0.5, color: DOT });
-    ruledBox(doc, page, m, w - 2 * m, top - 12, m, "esquema");
+    // para tipear: cada renglón tiene su campo, que empieza en la sangría de su nivel
+    // (I, a, •, •, a, •, • y vuelve a empezar), así lo que escribes ya queda en su lugar
+    const last = rules(page, m, w - 2 * m, top - 12, m, 18);
+    if (!HAND) {
+      const pattern = [0, 1, 2, 2, 1, 2, 2];
+      let i = 0;
+      for (let y = top - 12 - 18; y >= last - 0.5; y -= 18, i++) {
+        const lv = pattern[i % pattern.length], x0 = m + (lv ? steps[lv] - 2 : 0);
+        lineField(doc, page, x0, y, w - m - x0, 11, "esquema" + lv);
+      }
+    }
+    // cómo se usa, abajo, fuera de los renglones
+    const how = "Cómo se usa:  I. la idea principal,  a. lo que depende de ella,  • los detalles. Cada nivel empieza en su línea punteada; al tipear, cada renglón ya arranca en su nivel.";
+    const hs = Math.min(8, 8 * (w - 2 * m) / F.reg.widthOfTextAtSize(how, 8));
+    page.drawText(how, { x: m, y: Math.max(8, m - 22), size: hs, font: F.reg, color: PLUM_C, opacity: 0.8 });
   },
   /* Tabla comparativa: criterios en filas y lo que se compara en columnas */
   async comparativa(page, doc, w, h, m) {
