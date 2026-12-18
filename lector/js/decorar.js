@@ -419,14 +419,22 @@ function shInner(svgText) {
 export function shapeSvg(st, { forStage = false } = {}) {
   const w = st.width || 0, pad = w / 2 + 14;
   let L = Infinity, T = Infinity, Rr = -Infinity, B = -Infinity;
-  for (const p of st.paths) for (const [x, y] of p.pts) { L = Math.min(L, x); T = Math.min(T, y); Rr = Math.max(Rr, x); B = Math.max(B, y); }
+  for (const p of st.paths) { const e = p.brush && !p.inside ? (p.w || 20) / 2 - w / 2 : 0; for (const [x, y] of p.pts) { L = Math.min(L, x - e); T = Math.min(T, y - e); Rr = Math.max(Rr, x + e); B = Math.max(B, y + e); } }
   if (st.svg) { L = Math.min(L, 0); T = Math.min(T, 0); Rr = Math.max(Rr, SH_BOX); B = Math.max(B, SH_BOX); }
   if (forStage || !isFinite(L)) { L = 0; T = 0; Rr = SH_BOX; B = SH_BOX; }
   else { L -= pad; T -= pad; Rr += pad; B += pad; }
   const fill = st.fill || "none", stroke = w > 0 ? st.stroke : "none";
-  const paths = st.paths.map(p => `<path d="${shPathD(p)}" fill="${p.closed ? shEsc(fill) : "none"}" stroke="${shEsc(stroke)}" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round" fill-rule="nonzero"/>`).join("");
+  const shapes = st.paths.filter(p => !p.brush), brush = st.paths.filter(p => p.brush);
+  const closed = shapes.filter(p => p.closed && p.pts.length > 2);
+  // primero el relleno, encima lo pintado con el pincel (adentro de la forma si se pidió) y arriba de todo el borde
+  const fills = closed.map(p => `<path d="${shPathD(p)}" fill="${shEsc(fill)}" stroke="none" fill-rule="nonzero"/>`).join("");
+  const lines = shapes.map(p => `<path d="${shPathD(p)}" fill="none" stroke="${shEsc(stroke)}" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round"/>`).join("");
+  const bpath = p => `<path d="${shPathD(p)}" fill="none" stroke="${shEsc(p.color || "#2F2A36")}" stroke-width="${p.w || 20}" stroke-linecap="round" stroke-linejoin="round" ${p.alpha ? `stroke-opacity="${p.alpha}"` : ""}/>`;
+  const clip = closed.length ? `<clipPath id="shclip">${closed.map(p => `<path d="${shPathD(p)}"/>`).join("")}</clipPath>` : "";
+  const inside = brush.filter(p => p.inside && clip), free = brush.filter(p => !(p.inside && clip));
+  const brushes = (inside.length ? `<g clip-path="url(#shclip)">${inside.map(bpath).join("")}</g>` : "") + free.map(bpath).join("");
   const inner = st.svg ? shInner(shRecolor(st.svg, st.svgFill, st.svgStroke)) : "";
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${L.toFixed(1)} ${T.toFixed(1)} ${(Rr - L).toFixed(1)} ${(B - T).toFixed(1)}" width="${Math.round(Rr - L)}" height="${Math.round(B - T)}">${inner}${paths}</svg>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${L.toFixed(1)} ${T.toFixed(1)} ${(Rr - L).toFixed(1)} ${(B - T).toFixed(1)}" width="${Math.round(Rr - L)}" height="${Math.round(B - T)}">${clip ? `<defs>${clip}</defs>` : ""}${inner}${fills}${brushes}${lines}</svg>`;
 }
 const shDataUrl = svg => "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
 async function shPng(svg, max = 1400) {
@@ -470,7 +478,8 @@ function shapeMenu(ctx, s) {
 }
 export function drawShapeSheet(ctx, init = null) {
   const { el } = ctx;
-  const st = { mode: "mano", paths: [], fill: "#E3A6B8", stroke: "#2F2A36", width: 6, close: true, svg: null, svgFill: null, svgStroke: null, ...(init || {}) };
+  const st = { mode: "mano", paths: [], fill: "#E3A6B8", stroke: "#2F2A36", width: 6, close: true, svg: null, svgFill: null, svgStroke: null,
+    brushColor: "#9A72B5", brushW: 24, brushAlpha: 1, inside: true, ...(init || {}) };
   st.paths = (st.paths || []).map(p => ({ ...p, pts: p.pts.map(q => [...q]) }));
   let open = null; // trazo en curso con puntos
   const NS = "http://www.w3.org/2000/svg";
@@ -490,6 +499,7 @@ export function drawShapeSheet(ctx, init = null) {
     e.preventDefault(); stage.setPointerCapture(e.pointerId);
     const p = toBox(e);
     if (st.mode === "mano") { drawing = { pts: [p], closed: false, smooth: true }; open = drawing; paint(); return; }
+    if (st.mode === "pincel") { drawing = { pts: [p], closed: false, smooth: true, brush: true, color: st.brushColor, w: st.brushW, alpha: st.brushAlpha < 1 ? st.brushAlpha : 0, inside: st.inside }; open = drawing; paint(); return; }
     if (!open) open = { pts: [], closed: false, smooth: false };
     const f = open.pts[0];
     if (f && open.pts.length >= 3 && Math.hypot(p[0] - f[0], p[1] - f[1]) < 40) { open.closed = true; st.paths.push(open); open = null; }
@@ -504,15 +514,17 @@ export function drawShapeSheet(ctx, init = null) {
   const end = () => {
     if (!drawing) return;
     drawing.pts = shSimplify(drawing.pts, 2.5);
+    if (drawing.brush) { st.paths.push(drawing); drawing = null; open = null; paint(); return; }
     const a = drawing.pts[0], z = drawing.pts[drawing.pts.length - 1];
     drawing.closed = st.close && drawing.pts.length > 2 && (Math.hypot(a[0] - z[0], a[1] - z[1]) < 120 || st.close);
     st.paths.push(drawing); drawing = null; open = null; paint();
   };
   stage.addEventListener("pointerup", end); stage.addEventListener("pointercancel", end);
   const modeChips = el("div", { class: "chips" },
-    ...[["mano", "A mano"], ["puntos", "Uniendo puntos"]].map(([k, t]) => el("button", { class: "chip", "data-k": k, text: t, onclick: () => {
+    ...[["mano", "A mano"], ["puntos", "Uniendo puntos"], ["pincel", "Pincel"]].map(([k, t]) => el("button", { class: "chip", "data-k": k, text: t, onclick: () => {
       if (open && st.mode === "puntos" && open.pts.length > 1) st.paths.push(open);
-      open = null; st.mode = k; markMode(); paint();
+      open = null; st.mode = k; markMode(); paint(); brushBox.hidden = k !== "pincel";
+      if (k === "pincel") ctx.toast("Pinta encima del relleno o agrega detalles", 2600);
       if (k === "puntos") ctx.toast("Toca para poner puntos. Toca el primero para cerrar la forma.", 3200);
     } })));
   const markMode = () => { for (const b of modeChips.children) b.setAttribute("aria-pressed", String(b.dataset.k === st.mode)); };
@@ -521,11 +533,22 @@ export function drawShapeSheet(ctx, init = null) {
   const noFill = el("input", { type: "checkbox" }); noFill.checked = !st.fill;
   const fillRow = colorRow(ctx, () => st.fill || "#E3A6B8", c => { st.fill = c; noFill.checked = false; if (st.svg) st.svgFill = c; paint(); });
   noFill.onchange = () => { st.fill = noFill.checked ? null : "#E3A6B8"; if (st.svg && noFill.checked) st.svgFill = null; paint(); };
+  const bw = el("input", { type: "range", min: "2", max: "120", step: "1", value: String(st.brushW), "aria-label": "Grosor del pincel" });
+  bw.oninput = () => { st.brushW = +bw.value; };
+  const ba = el("input", { type: "range", min: "0.15", max: "1", step: "0.05", value: String(st.brushAlpha), "aria-label": "Transparencia del pincel" });
+  ba.oninput = () => { st.brushAlpha = +ba.value; };
+  const inChk = el("input", { type: "checkbox" }); inChk.checked = st.inside; inChk.onchange = () => { st.inside = inChk.checked; };
+  const brushBox = el("div", { class: "field", hidden: st.mode !== "pincel" }, "Pincel",
+    colorRow(ctx, () => st.brushColor, c => { st.brushColor = c; }),
+    el("label", { class: "size-row" }, "Grosor", bw),
+    el("label", { class: "size-row" }, "Transparencia", ba),
+    el("label", { class: "check-row" }, inChk, el("span", { text: "Pintar solo adentro de la forma" })));
   const closeChk = el("input", { type: "checkbox" }); closeChk.checked = st.close; closeChk.onchange = () => { st.close = closeChk.checked; };
   const name = el("input", { type: "text", value: st.name || "Mi forma", "aria-label": "Nombre" });
   const finish = () => { if (open && open.pts.length > 1) { st.paths.push(open); } open = null; };
   const empty = () => !st.paths.length && !st.svg;
-  const data = () => ({ paths: st.paths, fill: st.fill, stroke: st.stroke, width: st.width, close: st.close, svg: st.svg, svgFill: st.svgFill, svgStroke: st.svgStroke });
+  const data = () => ({ paths: st.paths, fill: st.fill, stroke: st.stroke, width: st.width, close: st.close, svg: st.svg, svgFill: st.svgFill, svgStroke: st.svgStroke,
+    brushColor: st.brushColor, brushW: st.brushW, brushAlpha: st.brushAlpha, inside: st.inside });
   const save = async () => {
     finish(); if (empty()) { ctx.toast("Dibuja algo primero"); return null; }
     const list = await myShapes(ctx);
@@ -542,6 +565,7 @@ export function drawShapeSheet(ctx, init = null) {
     el("div", { class: "row" },
       el("button", { class: "btn ghost small", onclick: () => { if (open?.pts.length) open.pts.pop(); else st.paths.pop(); paint(); } }, "Deshacer"),
       el("button", { class: "btn ghost small", onclick: () => { st.paths = []; open = null; paint(); } }, "Borrar todo")),
+    brushBox,
     el("label", { class: "check-row" }, closeChk, el("span", { text: "Cerrar la forma al soltar" })),
     el("div", { class: "field" }, "Relleno", fillRow, el("label", { class: "check-row" }, noFill, el("span", { text: "Sin relleno" }))),
     el("div", { class: "field" }, "Borde", colorRow(ctx, () => st.stroke, c => { st.stroke = c; if (st.svg) st.svgStroke = c; paint(); })),
