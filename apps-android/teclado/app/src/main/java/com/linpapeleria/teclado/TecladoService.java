@@ -558,7 +558,8 @@ public class TecladoService extends InputMethodService implements TecladoView.Oy
     }
 
     private void escribirEmoji(String e) {
-        if (modoFrase()) {
+        // con una frase escrita, el emoji va dentro de la imagen; si no, sale como emoji común
+        if (modoFrase() && !frase.toString().trim().isEmpty()) {
             frase.append(e);
             actualizarFrase();
         } else {
