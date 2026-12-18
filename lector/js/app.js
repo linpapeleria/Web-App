@@ -3155,6 +3155,8 @@ function showToolOpts(force = false) {
   const gs = $("#graffitiStyles"); gs.hidden = t !== "graffiti" && t !== "pen";
   if (t === "pen") gs.replaceChildren(el("button", { class: "chip", text: "Línea recta", "aria-pressed": String(!!p.straight),
     onclick: () => { p.straight = !p.straight; store.setPref("tools", R.toolPrefs); showToolOpts(); if (p.straight) toast("Arrastra de un punto a otro y queda una línea recta", 3000); } }),
+    el("button", { class: "chip", text: "Presión", "aria-pressed": String(p.pressure !== false),
+      onclick: () => { p.pressure = p.pressure === false; store.setPref("tools", R.toolPrefs); showToolOpts(); if (p.pressure) toast("Con un lápiz óptico o una tableta, el trazo cambia según cuánto aprietes", 3200); } }),
     el("button", { class: "chip", text: "Forma perfecta", "aria-pressed": String(p.shapes !== false),
       onclick: () => { p.shapes = p.shapes === false; store.setPref("tools", R.toolPrefs); showToolOpts(); if (p.shapes) toast("Dibuja una forma y deja el dedo quieto: se endereza sola", 3200); } }));
   if (t === "graffiti") gs.replaceChildren(...GRAFFITI.map(([k, l]) => el("button", { class: "chip", text: l, "aria-label": k, "aria-pressed": String(p.style === k),
@@ -3680,6 +3682,79 @@ const loadImg = src => new Promise((ok, no) => { const i = new Image(); i.onload
   }, true);
 }
 
+/* ---------- lápiz con presión: con un lápiz óptico o una tableta gráfica, el trazo es más fino o más grueso
+   según cuánto aprietes. Los trazos seguidos de la misma hoja quedan juntos como una sola imagen
+   (un "deshacer" los quita a todos), así la hoja no se llena de pedacitos. */
+const PRESS = { ses: null, chain: Promise.resolve() };
+function pressPaint(g, st, W, H, k = 1) {
+  const pts = st.pts; if (!pts.length) return;
+  g.strokeStyle = g.fillStyle = st.color; g.lineCap = g.lineJoin = "round";
+  const wid = q => Math.max(0.6 * k, st.base * (0.2 + 1.6 * q) * W * k);
+  if (pts.length === 1) { g.beginPath(); g.arc(pts[0][0] * W * k, pts[0][1] * H * k, wid(pts[0][2]) / 2, 0, 7); g.fill(); return; }
+  for (let i = 1; i < pts.length; i++) {
+    const [x0, y0, q0] = pts[i - 1], [x1, y1, q1] = pts[i];
+    g.lineWidth = wid((q0 + q1) / 2); g.beginPath(); g.moveTo(x0 * W * k, y0 * H * k); g.lineTo(x1 * W * k, y1 * H * k); g.stroke();
+  }
+}
+{
+  container.addEventListener("pointerdown", e => {
+    const p = R.toolPrefs.pen;
+    if (R.tool !== "pen" || e.pointerType !== "pen" || p?.pressure === false || p?.straight || !R.viewer) return;
+    const pg = e.target.closest?.(".page[data-page-number]"); if (!pg) return;
+    e.preventDefault(); e.stopImmediatePropagation();
+    const pageIndex = +pg.dataset.pageNumber - 1, b = pg.getBoundingClientRect();
+    const ptsW = R.viewer.getPageView(pageIndex)?.pdfPage?.view?.[2] || 595;
+    const st = { color: p.color, base: p.size / ptsW, pts: [] };
+    const dpr = Math.min(3, devicePixelRatio || 1);
+    const cv = el("canvas", { class: "graffiti-live" }); cv.width = Math.round(b.width * dpr); cv.height = Math.round(b.height * dpr); pg.append(cv);
+    const g = cv.getContext("2d");
+    const add = ev => {
+      const q = ev.pressure > 0 ? ev.pressure : 0.5;
+      st.pts.push([(ev.clientX - b.left) / b.width, (ev.clientY - b.top) / b.height, q]);
+    };
+    const redraw = () => { g.clearRect(0, 0, cv.width, cv.height); pressPaint(g, st, b.width, b.height, dpr); };
+    add(e); redraw();
+    try { pg.setPointerCapture?.(e.pointerId); } catch {}
+    const move = ev => {
+      if (ev.pointerId !== e.pointerId) return; ev.preventDefault(); ev.stopImmediatePropagation();
+      const list = ev.getCoalescedEvents?.();
+      for (const c of list?.length ? list : [ev]) add(c);
+      redraw();
+    };
+    const up = ev => {
+      if (ev.pointerId !== e.pointerId) return; ev.stopImmediatePropagation();
+      removeEventListener("pointermove", move, true); removeEventListener("pointerup", up, true); removeEventListener("pointercancel", up, true);
+      PRESS.chain = PRESS.chain.then(() => pressCommit(pageIndex, st, b.width / b.height)).catch(err => console.warn(err)).finally(() => cv.remove());
+    };
+    addEventListener("pointermove", move, { capture: true, passive: false }); addEventListener("pointerup", up, true); addEventListener("pointercancel", up, true);
+  }, true);
+}
+async function pressCommit(pageIndex, st, aspect) {
+  const now = Date.now();
+  let ses = PRESS.ses;
+  if (!ses || ses.page !== pageIndex || now - ses.t > 2500 || !ses.ed?.div?.isConnected) ses = PRESS.ses = { page: pageIndex, strokes: [], ed: null, hist: H.undo.length };
+  ses.strokes.push(st); ses.t = now;
+  // caja de todos los trazos juntos, en fracciones de la hoja
+  let L = 1, T = 1, Rr = 0, B = 0;
+  for (const s of ses.strokes) { const pad = s.base * 1.9; for (const [x, y] of s.pts) { L = Math.min(L, x - pad); Rr = Math.max(Rr, x + pad); T = Math.min(T, y - pad * aspect); B = Math.max(B, y + pad * aspect); } }
+  L = Math.max(0, L); T = Math.max(0, T); Rr = Math.min(1, Rr); B = Math.min(1, B);
+  const PW = 1800, PH = PW / aspect; // la hoja entera a buena resolución
+  const out = document.createElement("canvas"); out.width = Math.max(1, Math.ceil((Rr - L) * PW)); out.height = Math.max(1, Math.ceil((B - T) * PH));
+  const og = out.getContext("2d"); og.translate(-L * PW, -T * PH);
+  for (const s of ses.strokes) pressPaint(og, s, PW, PH);
+  const file = new File([await new Promise(r => out.toBlob(r, "image/png"))], "trazo.png", { type: "image/png" });
+  if (ses.ed) { await setMode(ED.STAMP); try { R.ui.setSelected(ses.ed); await sleep(40); R.ui.delete(); } catch (err) { console.warn(err); } }
+  ses.ed = await addStampAt(file, pageIndex, L, T, Rr - L, B - T);
+  try { let ed, n = 0; while (R.ui?.hasSelection && (ed = R.ui.firstSelectedEditor) && n++ < 500) R.ui.unselect(ed); } catch {}
+  // la tanda entera cuenta como un solo "deshacer"
+  const added = H.undo.splice(ses.hist);
+  const n = added.reduce((a, e) => a + (e.k === "ed" ? e.n || 1 : 0), 0);
+  if (n) pushHist({ k: "ed", n });
+  ses.hist = H.undo.length - 1;
+  if (R.tool === "pen") { await setMode(ED.INK); applyToolParams(false); }
+  markDirty();
+}
+
 /* ---------- línea recta con el lápiz (como en Kilonotes): se arrastra de un punto a otro ----------
    La línea queda como una imagen fina del color y grosor del lápiz. */
 {
@@ -4101,7 +4176,7 @@ async function eraseStampParts(pageIndex, pageDiv, screen, radPx) {
       const { x, y, width: w, height: h } = ed;
       await setMode(ED.STAMP);
       try { R.ui.setSelected(ed); } catch {}
-      R.ui.delete();
+      await sleep(40); R.ui.delete();
       if (aAfter > aBefore * 0.01) {
         const layer = R.ui.getLayer?.(pageIndex);
         const file = new File([await new Promise(res => cv.toBlob(res, "image/png"))], "imagen.png", { type: "image/png" });
