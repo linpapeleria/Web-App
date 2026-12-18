@@ -2,7 +2,7 @@
 // Motor de PDF: PDF.js (Mozilla, Apache-2.0). Operaciones de páginas: pdf-lib (MIT).
 import * as pdfjsLib from "../vendor/pdfjs/pdf.min.mjs";
 import { createBackup, restoreBackup } from "./backup.js";
-import { editPhoto } from "./photo.js";
+import { editPhoto, shapePath } from "./photo.js";
 import { makeCurl, snapPage } from "./curl.js";
 import { shapesSheet, textSheet, stickersSheet, tapeSheet, lineFile, FONTS, allStickers, shrinkToDataUrl, rasterIfSvg } from "./decorar.js";
 import { cutoutSticker } from "./recorte.js";
@@ -3317,7 +3317,7 @@ function videoInfo(file) {
     setTimeout(fail, 20000);
   });
 }
-async function addVideo(file) {
+async function addVideo(file, at = null) {
   if (file.size > VIDEO_MAX_MB * 1024 * 1024) { toast(`Ese video pesa mucho (más de ${VIDEO_MAX_MB} MB). Recórtalo en la galería y vuelve a probar.`, 5000); return; }
   busy(true, "Preparando el video…");
   try {
@@ -3328,10 +3328,12 @@ async function addVideo(file) {
     const hFrac = Math.min(0.6, w * info.ar / pr);
     const vd = { id: store.newId(), page, name: (file.name || "").replace(/\.[^.]+$/, "").slice(0, 40) || `Video ${n}`, dur: Math.round(info.dur),
       ar: info.ar, poster: info.poster, x: 0.25, y: Math.max(0.04, 0.4 - hFrac / 2), w: hFrac < w * info.ar / pr ? hFrac * pr / info.ar : w };
+    if (at) { Object.assign(vd, { page: at.page, x: at.x, y: at.y, w: at.w, frame: at.frame }); vd.framePoster = await framedPoster(vd); }
     await store.putFile("video:" + vd.id, file);
     (R.meta.videos ||= []).push(vd); await store.putDoc(R.meta);
     store.askPersistence?.();
-    busy(false); refreshVideos(); toast("Video guardado en la hoja " + page + ". Tócalo para verlo.");
+    busy(false); refreshVideos(); toast(at ? "Video en el marco. Tócalo para verlo." : "Video guardado en la hoja " + page + ". Tócalo para verlo.");
+    return vd;
   } catch (e) { busy(false); console.error(e); toast("No pude usar ese video: " + e.message, 4000); }
 }
 function refreshVideos() { document.querySelectorAll("#viewer .page").forEach(p => renderVideos(p, +p.dataset.pageNumber)); }
@@ -3342,8 +3344,9 @@ function renderVideos(div, n) {
   if (!list.length) return;
   const layer = el("div", { class: "video-layer" });
   for (const v of list) {
-    const card = el("div", { class: "video-card", style: `left:${v.x * 100}%;top:${v.y * 100}%;width:${v.w * 100}%;aspect-ratio:${1 / (v.ar || 0.5625)}` },
-      el("img", { src: v.poster, alt: "" }),
+    const framed = !!(v.frame && v.framePoster);
+    const card = el("div", { class: "video-card" + (framed ? " framed" : ""), style: `left:${v.x * 100}%;top:${v.y * 100}%;width:${v.w * 100}%;aspect-ratio:${framed ? v.frameAr : 1 / (v.ar || 0.5625)};transform:rotate(${v.rot || 0}deg)` },
+      el("img", { src: framed ? v.framePoster : v.poster, alt: "" }),
       el("span", { class: "vc-play", "aria-hidden": "true" }, icon("i-play")),
       el("span", { class: "vc-name", text: v.name }),
       el("button", { class: "vc-more", "aria-label": "Opciones de " + v.name, onclick: e => { e.stopPropagation(); videoMenu(v); } }, icon("i-dots")),
@@ -3388,6 +3391,8 @@ function videoMenu(v) {
   const fmt = s => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
   openSheet(v.name, [
     menuItem("i-play", "Ver", () => { closeSheet(); playVideo(v); }, { sub: v.dur ? `Dura ${fmt(v.dur)}` : null, keep: true }),
+    menuItem("i-redo", "Tamaño y giro", () => { closeSheet(); videoTurnPill(v); }, { keep: true, sub: "Agrandarlo, achicarlo o girarlo" }),
+    menuItem("i-image", v.frame ? "Cambiar el marco" : "Poner en un marco", () => videoFrameSheet(v), { keep: true, sub: "Polaroid, círculo, corazón y más" }),
     menuItem("i-note", "Cambiar nombre", async () => {
       const n = await ask("Cambiar nombre", { label: "Nombre del video", value: v.name });
       if (n && n.trim()) { v.name = n.trim().slice(0, 40); await store.putDoc(R.meta); refreshVideos(); }
@@ -3403,6 +3408,57 @@ function videoMenu(v) {
     }, { danger: true }),
   ]);
 }
+/* el video dentro de un marco: la imagen del video recortada a la forma, con el marco y la sombra */
+async function framedPoster(v) {
+  if (!v.frame) { delete v.frameAr; return null; }
+  const img = await new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = v.poster; });
+  const sl = frameSlot(v.frame), W = 600, H = Math.round(W / sl.aspect);
+  const ph = document.createElement("canvas"); ph.width = W; ph.height = H;
+  const g = ph.getContext("2d");
+  shapePath(g, sl.shape, W, H); g.clip();
+  const k = Math.max(W / img.width, H / img.height);
+  g.drawImage(img, (W - img.width * k) / 2, (H - img.height * k) / 2, img.width * k, img.height * k);
+  const cv = frameCanvas(v.frame, ph, 600);
+  v.frameAr = cv.width / cv.height;
+  return cv.toDataURL("image/png");
+}
+function videoFrameSheet(v) {
+  const pick = async id => {
+    closeSheet();
+    v.frame = id || undefined;
+    v.framePoster = id ? await framedPoster(v) : undefined;
+    if (!id) delete v.frameAr;
+    await store.putDoc(R.meta); refreshVideos();
+  };
+  openSheet("Marco del video", [
+    el("div", { class: "frames-grid" }, ...FRAMES.map(([id, name]) => {
+      const cv = frameCanvas(id, null, 160); cv.className = "frame-thumb";
+      return el("button", { class: "frame-pick", "aria-label": name, "aria-pressed": String(v.frame === id), onclick: () => pick(id) }, cv, el("span", { text: name }));
+    })),
+    v.frame ? el("div", { class: "row end" }, el("button", { class: "btn ghost small", onclick: () => pick(null) }, "Sin marco")) : null,
+  ]);
+}
+/* tamaño y giro del video, con vista en vivo */
+function videoTurnPill(v) {
+  hideTurnPill();
+  const card = [...document.querySelectorAll(`#viewer .page[data-page-number="${v.page}"] .video-card`)].find(c => c.querySelector("img")?.getAttribute("src") === (v.frame && v.framePoster ? v.framePoster : v.poster));
+  if (!card) return;
+  const was = { w: v.w, rot: v.rot || 0 };
+  const show = () => { card.style.width = v.w * 100 + "%"; card.style.transform = `rotate(${v.rot || 0}deg)`; val.textContent = (v.rot || 0) + "°"; };
+  const size = el("input", { type: "range", min: "0.12", max: "0.95", step: "0.01", value: String(v.w), "aria-label": "Tamaño" });
+  const turn = el("input", { type: "range", min: "-180", max: "180", step: "1", value: String(v.rot || 0), "aria-label": "Girar" });
+  size.oninput = () => { v.w = +size.value; show(); };
+  turn.oninput = () => { v.rot = +turn.value; show(); };
+  const val = el("span", { class: "turn-val" });
+  const done = async keep => { if (!keep) { v.w = was.w; v.rot = was.rot; show(); } else await store.putDoc(R.meta); pill.remove(); turnPill = null; };
+  const pill = el("div", { class: "turn-pill turn-pill-2", role: "toolbar", "aria-label": "Tamaño y giro del video" },
+    el("label", { class: "tp-row" }, el("small", { text: "Tamaño" }), size),
+    el("label", { class: "tp-row" }, el("small", { text: "Girar" }), turn, val),
+    el("div", { class: "tp-row" }, el("button", { class: "btn ghost small", onclick: () => done(false) }, "Cancelar"), el("button", { class: "btn small", onclick: () => done(true) }, "Listo")));
+  turnPill = { pill, node: null, onScroll: () => {} };
+  document.body.append(pill); show();
+  Object.assign(pill.style, { left: "50%", bottom: "96px", transform: "translateX(-50%)" });
+}
 /* al exportar: la imagen de cada video en su lugar */
 async function withVideoPosters(bytes, first = 1, last = Infinity) {
   const list = (R.meta?.videos || []).filter(v => v.page >= first && v.page <= last && v.poster);
@@ -3410,8 +3466,22 @@ async function withVideoPosters(bytes, first = 1, last = Infinity) {
   const items = [];
   for (const v of list) {
     const pv = R.viewer?.getPageView(v.page - 1), pr = pv ? pv.viewport.height / pv.viewport.width : 1.414;
-    const jpg = Uint8Array.from(atob(v.poster.split(",")[1]), c => c.charCodeAt(0));
-    items.push({ page: v.page - first, x: v.x, y: v.y, w: v.w, h: v.w * (v.ar || 0.5625) / pr, jpg });
+    const framed = !!(v.frame && v.framePoster), ar = framed ? 1 / v.frameAr : (v.ar || 0.5625);
+    const h = v.w * ar / pr;
+    if (!framed && !v.rot) {
+      const jpg = Uint8Array.from(atob(v.poster.split(",")[1]), c => c.charCodeAt(0));
+      items.push({ page: v.page - first, x: v.x, y: v.y, w: v.w, h, jpg });
+      continue;
+    }
+    // con marco o girado: se dibuja tal cual se ve y va como PNG (con transparencia)
+    const img = await new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = framed ? v.framePoster : v.poster; });
+    const a = (v.rot || 0) * Math.PI / 180, c = Math.abs(Math.cos(a)), sn = Math.abs(Math.sin(a));
+    const bw = img.width, bh = img.width * ar, W = Math.ceil(bw * c + bh * sn), H = Math.ceil(bw * sn + bh * c);
+    const cv = document.createElement("canvas"); cv.width = W; cv.height = H;
+    const g = cv.getContext("2d"); g.translate(W / 2, H / 2); g.rotate(a); g.drawImage(img, -bw / 2, -bh / 2, bw, bh);
+    const png = new Uint8Array(await (await new Promise(r => cv.toBlob(r, "image/png"))).arrayBuffer());
+    const nw = v.w * W / bw, nh = h * H / bh;
+    items.push({ page: v.page - first, x: v.x + (v.w - nw) / 2, y: v.y + (h - nh) / 2, w: nw, h: nh, png });
   }
   return (await pageOp("placeImages", bytes, items)).bytes;
 }
@@ -3518,9 +3588,9 @@ function reviewCards(only = null) {
     big.className = "fcard big done"; big.onclick = null;
     big.replaceChildren(el("div", { class: "fcr-end" }, el("p", { class: "fcr-score", text: `${knew} de ${total}` }), el("p", { text: missed.length ? "Te quedaron algunas para repasar." : "¡Las sabías todas!" })));
     count.textContent = "Terminaste";
-    actions.replaceChildren(
+    actions.replaceChildren(...[
       missed.length ? el("button", { class: "btn", onclick: () => { close(); reviewCards(missed); } }, "Repasar las que faltaron") : null,
-      el("button", { class: "btn ghost", onclick: close }, "Cerrar"));
+      el("button", { class: "btn ghost", onclick: close }, "Cerrar")].filter(Boolean));
   };
   ov.append(el("div", { class: "fcr-top" }, count, el("button", { class: "icon-btn", "aria-label": "Cerrar", onclick: close }, icon("i-close"))), big, actions);
   document.body.append(ov);
@@ -4639,7 +4709,21 @@ async function editImage(hit) {
   const { x, y, width: w, height: h0 } = ed, page = hit.page;
   const mark = await readFrameMark(file);
   let out;
-  if (mark && !mark.filled) out = await fillFrame(mark);
+  if (mark && !mark.filled) {
+    const what = await new Promise(res => openSheet("Marco", [
+      menuItem("i-image", "Poner una foto", () => { res("foto"); closeSheet(); }, { keep: true }),
+      menuItem("i-video", "Poner un video", () => { res("video"); closeSheet(); }, { keep: true, sub: "Se ve la imagen del video y al tocarlo se reproduce" }),
+    ], () => res(null)));
+    if (what === "video") {
+      const f = await new Promise(res => { const inp = el("input", { type: "file", accept: "video/*", hidden: true }); inp.onchange = () => { res(inp.files[0] || null); inp.remove(); }; inp.addEventListener("cancel", () => { res(null); inp.remove(); }); document.body.append(inp); inp.click(); });
+      if (f) {
+        const vd = await addVideo(f, { page: page + 1, x, y, w, frame: mark.id });
+        if (vd) { await setMode(ED.STAMP); try { R.ui.setSelected(ed); R.ui.delete(); } catch (e) { console.warn(e); } markDirty(); }
+      }
+      await backToType(); return;
+    }
+    out = what === "foto" ? await fillFrame(mark) : null;
+  }
   else if (mark) {
     const what = await new Promise(res => openSheet("Marco", [
       menuItem("i-image", "Cambiar la foto", () => { res("foto"); closeSheet(); }, { keep: true }),
