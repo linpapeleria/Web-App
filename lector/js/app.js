@@ -3049,7 +3049,7 @@ function dispatchParam(type, value) { R.bus?.dispatch("switchannotationeditorpar
 async function setTool(t) {
   R.tool = t;
   document.querySelectorAll(".tool[data-tool]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.tool === t)));
-  container.classList.toggle("drawing", t === "pen" || t === "eraser" || t === "graffiti");
+  container.classList.toggle("drawing", t === "pen" || t === "eraser" || t === "graffiti" || t === "marker");
   container.classList.toggle("erasing", t === "eraser");
   container.classList.toggle("slots-on", t === "type");
   $("#delSelBtn").hidden = true;
@@ -3152,7 +3152,9 @@ function showToolOpts(force = false) {
   } }));
   sw.append(el("button", { class: "sw sw-drop", "aria-label": "Cuentagotas: tomar un color de la hoja", title: "Cuentagotas",
     onclick: () => { box.hidden = true; R.picking = t; container.classList.add("picking"); toast("Toca la hoja donde está el color que quieres", 3000); } }, icon("i-drop")));
-  const gs = $("#graffitiStyles"); gs.hidden = t !== "graffiti" && t !== "pen";
+  const gs = $("#graffitiStyles"); gs.hidden = t !== "graffiti" && t !== "pen" && t !== "marker";
+  if (t === "marker") gs.replaceChildren(el("button", { class: "chip", text: "Línea recta", "aria-pressed": String(!!p.straight),
+    onclick: () => { p.straight = !p.straight; store.setPref("tools", R.toolPrefs); showToolOpts(); if (p.straight) toast("Arrastra de un punto a otro y el resaltado queda recto", 3000); } }));
   if (t === "pen") gs.replaceChildren(el("button", { class: "chip", text: "Línea recta", "aria-pressed": String(!!p.straight),
     onclick: () => { p.straight = !p.straight; store.setPref("tools", R.toolPrefs); showToolOpts(); if (p.straight) toast("Arrastra de un punto a otro y queda una línea recta", 3000); } }),
     el("button", { class: "chip", text: "Presión", "aria-pressed": String(p.pressure !== false),
@@ -3760,8 +3762,8 @@ async function pressCommit(pageIndex, st, aspect) {
 {
   let st = null;
   container.addEventListener("pointerdown", e => {
-    const p = R.toolPrefs.pen;
-    if (R.tool !== "pen" || !p?.straight || !R.viewer || (e.pointerType === "mouse" && e.button !== 0)) return;
+    const tool = R.tool, p = R.toolPrefs[tool], hl = tool === "marker";
+    if ((tool !== "pen" && tool !== "marker") || !p?.straight || !R.viewer || (e.pointerType === "mouse" && e.button !== 0)) return;
     if (st) { st.stop(); return; }
     const pg = e.target.closest?.(".page"); if (!pg) return;
     e.preventDefault(); e.stopPropagation();
@@ -3771,7 +3773,7 @@ async function pressCommit(pageIndex, st, aspect) {
     const cv = el("canvas", { class: "graffiti-live" }); cv.width = Math.round(b.width * dpr); cv.height = Math.round(b.height * dpr); pg.append(cv);
     const g = cv.getContext("2d"); g.scale(dpr, dpr);
     const a = [e.clientX - b.left, e.clientY - b.top]; let z = a;
-    const draw = (gg, x0, y0, x1, y1) => { gg.strokeStyle = p.color; gg.lineWidth = lw; gg.lineCap = "round"; gg.beginPath(); gg.moveTo(x0, y0); gg.lineTo(x1, y1); gg.stroke(); };
+    const draw = (gg, x0, y0, x1, y1) => { gg.save(); if (hl) gg.globalAlpha = 0.42; gg.strokeStyle = p.color; gg.lineWidth = lw; gg.lineCap = hl ? "butt" : "round"; gg.beginPath(); gg.moveTo(x0, y0); gg.lineTo(x1, y1); gg.stroke(); gg.restore(); };
     const move = ev => {
       if (ev.pointerId !== e.pointerId) return; ev.preventDefault();
       z = [ev.clientX - b.left, ev.clientY - b.top];
@@ -3792,7 +3794,7 @@ async function pressCommit(pageIndex, st, aspect) {
       const file = new File([await new Promise(r => out.toBlob(r, "image/png"))], "linea.png", { type: "image/png" });
       await addStampAt(file, n - 1, L / b.width, T / b.height, (Rr - L) / b.width, (B - T) / b.height);
       R.ui?.unselectAll?.();
-      if (R.tool === "pen") { await setMode(ED.INK); applyToolParams(false); }
+      if (R.tool === tool) { await setMode(TOOL_MODE[tool]); applyToolParams(false); }
       markDirty();
     };
     st = { stop };
@@ -4796,7 +4798,10 @@ function showTurnPill(hit) {
     slider, val,
     el("button", { class: "icon-btn", "aria-label": "Girar a la derecha", onclick: () => set(angle + 15) }, "↻"),
     el("button", { class: "btn small", onclick: async () => { const a = angle; hideTurnPill(true); await commitTurn(hit, a, node); } }, "Listo"),
-    el("button", { class: "icon-btn", "aria-label": "Cancelar", onclick: () => hideTurnPill() }, icon("i-close")));
+    el("button", { class: "icon-btn", "aria-label": "Cancelar", onclick: () => hideTurnPill() }, icon("i-close")),
+    el("div", { class: "turn-layers" },
+      el("button", { class: "btn ghost small", onclick: async () => { hideTurnPill(); await restack(hit, true); } }, "Traer al frente"),
+      el("button", { class: "btn ghost small", onclick: async () => { hideTurnPill(); await restack(hit, false); } }, "Mandar atrás")));
   const t = { pill, node, old: node.style.transform, onScroll: () => hideTurnPill() };
   turnPill = t;
   document.body.append(pill);
@@ -4804,6 +4809,40 @@ function showTurnPill(hit) {
   const top = r.top - pr.height - 12 > 64 ? r.top - pr.height - 12 : Math.min(innerHeight - pr.height - 90, r.bottom + 12);
   Object.assign(pill.style, { top: Math.max(64, top) + "px", left: Math.max(8, Math.min(innerWidth - pr.width - 8, r.left + r.width / 2 - pr.width / 2)) + "px" });
   addEventListener("scroll", t.onScroll, true);
+}
+/* capas: traer al frente o mandar atrás una imagen, sticker, grafiti, marco o forma.
+   PDF.js apila por orden de creación, así que se vuelve a poner lo que tiene que quedar arriba. */
+async function recreateStamp(page, ed) {
+  const blob = await (await fetch(ed.serialize(true)?.bitmapUrl)).blob();
+  const file = new File([blob], "imagen.png", { type: blob.type || "image/png" });
+  const { x, y, width: w, height: h } = ed;
+  try { R.ui.setSelected(ed); } catch {}
+  await sleep(40); R.ui.delete();
+  const layer = R.ui.getLayer?.(page); if (!layer) return null;
+  const ids = new Set([...R.ui.getEditors(page)].map(e => e.id));
+  layer.addNewEditor({ bitmapFile: file });
+  const ned = await waitNewEditor(page, ids);
+  if (ned) placeEditor(ned, x, y, w, h);
+  return ned;
+}
+async function restack(hit, toFront) {
+  const ed = await editorForHit(hit);
+  if (!ed || ed.constructor?._type !== "stamp") { toast("Eso no se puede mover de capa"); await backToType(); return; }
+  const page = hit.page;
+  const all = [...(R.ui.getEditors(page) || [])].filter(e => e.constructor?._type === "stamp");
+  const over = e => e !== ed && e.x < ed.x + ed.width && e.x + e.width > ed.x && e.y < ed.y + ed.height && e.y + e.height > ed.y;
+  const idx = all.indexOf(ed);
+  const list = toFront ? [ed] : all.filter((e, i) => over(e) && i < idx);
+  if (!toFront && !list.length) { toast("Ya está atrás de todo"); await backToType(); return; }
+  if (toFront && !all.some((e, i) => i > idx && over(e))) { toast("Ya está adelante"); await backToType(); return; }
+  const start = H.undo.length;
+  await setMode(ED.STAMP);
+  try { for (const e of list) await recreateStamp(page, e); } catch (err) { console.warn(err); toast("No pude cambiarlo de capa"); }
+  const added = H.undo.splice(start); const n = added.reduce((a, e) => a + (e.k === "ed" ? e.n || 1 : 0), 0);
+  if (n) pushHist({ k: "ed", n });
+  try { R.ui.unselectAll?.(); } catch {}
+  markDirty(); toast(toFront ? "Ahora está adelante" : "Ahora está atrás");
+  await backToType();
 }
 async function commitTurn(hit, angle, node) {
   if (!angle) { if (node) node.style.transform = ""; return; }
