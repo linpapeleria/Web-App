@@ -2144,7 +2144,8 @@ async function loadPdf(bytes, page = 1) {
   bus.on("pagechanging", ({ pageNumber }) => {
     $("#pageNum").textContent = pageNumber;
     tourPage(pageNumber);
-    if (reading && reading.page !== pageNumber) stopReading();
+    // si pasás de hoja mientras lee, sigue leyendo desde esa hoja
+    if (reading && !reading.autoTurn && reading.page !== pageNumber && !(bookMode() && spreadOf(pageNumber, R.viewer.pagesCount).includes(reading.page))) reading.jumpToPage?.(pageNumber);
     updateBookmarkBtn();
     highlightThumb(pageNumber);
     if (R.meta) { R.meta.lastPage = pageNumber; saveMetaSoon(); }
@@ -2582,61 +2583,202 @@ async function translatePage() {
   text = text.replace(/\s+/g, " ").slice(0, 4500);
   window.open("https://translate.google.com/?sl=auto&tl=es&op=translate&text=" + encodeURIComponent(text), "_blank", "noopener");
 }
-async function readAloud() {
+/* frases de una hoja, sacadas del PDF en el orden de la capa de texto (así se puede marcar
+   la frase que se va leyendo). Los cortes de renglón no cortan la frase. */
+async function pageSentences(n) {
+  const page = await R.pdf.getPage(n), tc = await page.getTextContent();
+  let text = "", prev = null;
+  const ranges = [];
+  tc.items.forEach((it, k) => {
+    if (!("str" in it)) return;
+    const [a, b, , , x, y] = it.transform || [10, 0, 0, 10, 0, 0];
+    const size = Math.hypot(a, b) || 10;
+    if (!it.str) { if (it.hasEOL) prev && (prev.eol = true); return; }
+    if (prev) {
+      const gap = prev.y - y, newLine = prev.eol || Math.abs(gap) > Math.max(size, prev.size) * 0.5;
+      if (newLine && (gap > Math.max(size, prev.size) * 1.9 || Math.abs(size - prev.size) > prev.size * 0.25 || gap < -size)) text += "\n";
+      else if (newLine) { if (/[-‐]$/.test(text) && /^[a-záéíóúñü]/.test(it.str)) text = text.slice(0, -1); else if (!/\s$/.test(text)) text += " "; }
+      else if (!/\s$/.test(text) && !/^\s/.test(it.str) && x - prev.x1 > size * 0.15) text += " ";
+    }
+    const start = text.length; text += it.str;
+    ranges.push({ k, start, end: text.length });
+    prev = { y, size, x1: x + (it.width || 0), eol: it.hasEOL };
+  });
+  const out = [];
+  const re = /[^.!?…\n]+(?:[.!?…]+["»”)]*)?/g;
+  let m;
+  while ((m = re.exec(text))) {
+    let t = m[0], s0 = m.index;
+    const lead = t.length - t.trimStart().length; t = t.trim(); s0 += lead;
+    if (!t.replace(/[\s.,;:!?…·•\-–—*]/g, "")) continue;
+    // las frases muy largas se parten en comas (algunas voces se cortan solas)
+    const parts = t.length > 220 ? t.split(/(?<=[,;:])\s+/) : [t];
+    let off = s0;
+    for (const p of parts) {
+      const ps = text.indexOf(p, off), pe = ps + p.length; off = pe;
+      out.push({ text: p, items: ranges.filter(r => r.end > ps && r.start < pe).map(r => ({ k: r.k, a: Math.max(ps, r.start) - r.start, b: Math.min(pe, r.end) - r.start })) });
+    }
+  }
+  // también lo tipeado en las casillas de esta hoja
+  const fields = [...document.querySelectorAll(`.page[data-page-number="${n}"] .annotationLayer input[type=text], .page[data-page-number="${n}"] .annotationLayer textarea`)];
+  for (const f of fields) if (f.value.trim()) out.push({ text: f.value.trim(), field: f });
+  return out;
+}
+const READ_RATES = [0.75, 1, 1.25, 1.5, 2];
+function readMark(st, sen) {
+  document.querySelectorAll(".tts-on").forEach(e => e.classList.remove("tts-on"));
+  document.querySelectorAll(".tts-hl").forEach(e => e.remove());
+  if (!sen) return;
+  if (sen.field) { sen.field.classList.add("tts-on"); return; }
+  const layer = document.querySelector(`.page[data-page-number="${st.page}"] .textLayer`);
+  if (!layer) return;
+  // en la capa de texto, cada pedacito del PDF es un span, en el mismo orden
+  if (!st.spans || st.spans.layer !== layer) {
+    const spans = [...layer.querySelectorAll("span[role=presentation]")].filter(sp => sp.textContent !== "");
+    st.spans = { layer, list: spans, map: null };
+  }
+  if (!st.spans.map) {
+    const map = new Map(); let j = 0;
+    for (const k of st.itemOrder) { if (j < st.spans.list.length) map.set(k, st.spans.list[j++]); }
+    st.spans.map = map;
+  }
+  // se marca justo la frase (no el renglón entero): rectángulos sobre las letras, sin tocar la capa de texto
+  const pageDiv = layer.closest(".page"), pr = pageDiv.getBoundingClientRect();
+  const hl = el("div", { class: "tts-hl" });
+  for (const { k, a, b } of sen.items) {
+    const sp = st.spans.map.get(k), tn = sp?.firstChild;
+    if (!tn || tn.nodeType !== 3) continue;
+    const rg = document.createRange();
+    try { rg.setStart(tn, Math.min(a, tn.length)); rg.setEnd(tn, Math.min(b, tn.length)); } catch { continue; }
+    for (const r of rg.getClientRects()) {
+      if (r.width < 1) continue;
+      hl.append(el("i", { style: `left:${r.left - pr.left}px;top:${r.top - pr.top}px;width:${r.width}px;height:${r.height}px` }));
+    }
+  }
+  pageDiv.append(hl);
+}
+async function readAloud(startPage) {
   const native = nativeTTS();
   if (!native && !("speechSynthesis" in window)) { toast("Este navegador no puede leer en voz alta"); return; }
   stopReading();
   // en el navegador, una frase vacía dentro del toque deja habilitada la voz (Chrome la pide)
   if (!native) { try { speechSynthesis.cancel(); speechSynthesis.speak(new SpeechSynthesisUtterance(" ")); } catch {} }
-  const n = R.viewer.currentPageNumber;
-  const text = await pageTextFor(n);
-  if (!text.replace(/[.\s]/g, "")) { toast("Esta hoja no tiene texto para leer. Si es una imagen o un escaneo, no hay letras para leer."); return; }
-  const chunks = (text.match(/[^.!?;]+[.!?;]*/g) || [text]).map(c => c.trim()).filter(c => c.replace(/[.\s]/g, ""));
   let voice = null, lang = "es-AR";
   if (!native) {
     const voices = await webVoices();
     voice = voices.find(v => /^es[-_](AR|419|US|MX)/i.test(v.lang)) || voices.find(v => /^es/i.test(v.lang)) || null;
     lang = voice?.lang || "es-ES";
   }
-  const pause = el("button", { class: "zp-fit", text: "Pausar" });
-  const pill = el("div", { class: "zoom-pill read-pill", role: "group", "aria-label": "Lectura en voz alta" },
-    pause, el("button", { class: "zp-fit", onclick: () => stopReading(), text: "Detener" }));
-  $("#reader").append(pill);
-  const st = { pill, page: n, idx: 0, paused: false, stopped: false };
+  const N = R.viewer.pagesCount;
+  const rate0 = await store.getPref("readRate", 1);
+  const st = { page: startPage || R.viewer.currentPageNumber, idx: 0, sens: [], paused: false, stopped: false, gen: 0, rate: READ_RATES.includes(rate0) ? rate0 : 1, autoTurn: false, spoke: false };
+  // barra de abajo, como en Acrobat
+  const bar = el("input", { type: "range", min: "0", max: "1000", value: "0", class: "rd-prog", "aria-label": "Avance de la lectura" });
+  const playB = el("button", { class: "rd-btn rd-play", "aria-label": "Pausar" }, "❚❚");
+  const rateB = el("button", { class: "rd-rate", "aria-label": "Velocidad" }, st.rate.toFixed(st.rate % 1 ? 2 : 1).replace(/0$/, "") + "x");
+  const status = el("div", { class: "rd-status" });
+  const box = el("div", { class: "read-bar", role: "group", "aria-label": "Lectura en voz alta" },
+    bar,
+    el("div", { class: "rd-ctl" },
+      el("button", { class: "rd-btn rd-x", "aria-label": "Dejar de leer", onclick: () => stopReading() }, "✕"),
+      el("div", { class: "rd-mid" },
+        el("button", { class: "rd-btn", "aria-label": "Frase anterior", onclick: () => jump(-1) }, "⟲"),
+        playB,
+        el("button", { class: "rd-btn", "aria-label": "Frase siguiente", onclick: () => jump(1) }, "⟳")),
+      rateB),
+    status);
+  $("#reader").append(box);
+  st.box = box;
   reading = st;
+  const showStatus = () => {
+    status.textContent = st.paused ? `En pausa · hoja ${st.page} de ${N}` : `Leyendo la hoja ${st.page} de ${N}`;
+    const f = st.sens.length ? st.idx / st.sens.length : 0;
+    bar.value = String(Math.round(((st.page - 1 + f) / N) * 1000));
+  };
   const speakOne = c => native
-    ? native.speak({ text: c, lang: "es-AR", rate: 1, queueStrategy: 0 }).catch(() => native.speak({ text: c, lang: "es-ES", rate: 1, queueStrategy: 0 }))
+    ? native.speak({ text: c, lang: "es-AR", rate: st.rate, queueStrategy: 0 }).catch(() => native.speak({ text: c, lang: "es-ES", rate: st.rate, queueStrategy: 0 })).catch(() => {})
     : new Promise(res => {
         const u = new SpeechSynthesisUtterance(c);
-        u.lang = lang; if (voice) u.voice = voice; u.rate = 1;
+        u.lang = lang; if (voice) u.voice = voice; u.rate = st.rate;
         u.onend = u.onerror = () => res();
         speechSynthesis.speak(u);
-        // por si el navegador se queda callado sin avisar
-        setTimeout(res, 2000 + c.length * 120);
+        setTimeout(res, 2500 + c.length * 130 / st.rate);   // por si el navegador se queda callado sin avisar
       });
-  const run = async () => {
-    let spoke = false;
-    while (st.idx < chunks.length && !st.paused && !st.stopped && reading === st) {
-      const i = st.idx, t0 = Date.now();
-      await speakOne(chunks[i]);
-      if (st.paused || st.stopped || reading !== st) return;
-      if (Date.now() - t0 > 250) spoke = true;
-      st.idx = i + 1;
+  const hush = () => { try { native ? native.stop().catch(() => {}) : speechSynthesis.cancel(); } catch {} };
+  async function loadPage(p) {
+    st.page = p; st.idx = 0; st.spans = null;
+    st.sens = await pageSentences(p).catch(() => []);
+    const tc = await (await R.pdf.getPage(p)).getTextContent();
+    st.itemOrder = tc.items.map((it, k) => ("str" in it && it.str ? k : -1)).filter(k => k >= 0);
+  }
+  async function goPage(p) {
+    if (R.viewer.currentPageNumber !== p && !(bookMode() && spreadOf(R.viewer.currentPageNumber, N).includes(p))) {
+      st.autoTurn = true; R.viewer.currentPageNumber = p;
+      await waitRendered(p, 1500); setTimeout(() => { st.autoTurn = false; }, 400);
     }
-    if (reading === st && !st.paused) {
-      if (!spoke && !native) toast("Tu navegador no tiene una voz en español disponible. Prueba desde la app de Android o con otro navegador.", 5000);
-      stopReading();
+  }
+  async function run() {
+    const g = ++st.gen;
+    while (!st.stopped && !st.paused && reading === st && g === st.gen) {
+      if (st.idx >= st.sens.length) {
+        // la hoja terminó: sigue en la siguiente que tenga texto
+        let p = st.page + 1;
+        while (p <= N) { await loadPage(p); if (g !== st.gen) return; if (st.sens.length) break; p++; }
+        if (p > N) { if (!st.spoke && !native) toast("Tu navegador no tiene una voz en español disponible. Prueba desde la app de Android o con otro navegador.", 5000); stopReading(); return; }
+        await goPage(p); if (g !== st.gen) return;
+      }
+      const sen = st.sens[st.idx];
+      readMark(st, sen); showStatus();
+      const t0 = Date.now();
+      await speakOne(sen.text);
+      if (g !== st.gen || st.paused || st.stopped || reading !== st) return;
+      if (Date.now() - t0 > 250) st.spoke = true;
+      st.idx++;
     }
+  }
+  const restart = () => { st.gen++; hush(); if (!st.paused) setTimeout(run, 60); else { readMark(st, st.sens[st.idx]); showStatus(); } };
+  async function jump(d) {
+    let i = st.idx + d;
+    if (i < 0 && st.page > 1) {
+      let p = st.page - 1;
+      while (p >= 1) { await loadPage(p); if (st.sens.length) break; p--; }
+      if (p < 1) { await loadPage(1); i = 0; } else { i = st.sens.length - 1; await goPage(p); }
+    } else if (i >= st.sens.length) { st.idx = st.sens.length; restart(); return; }
+    st.idx = Math.max(0, i); restart();
+  }
+  st.jumpToPage = async p => { await loadPage(p); restart(); };
+  playB.onclick = () => {
+    if (!st.paused) { st.paused = true; playB.textContent = "▶"; playB.setAttribute("aria-label", "Seguir"); st.gen++; hush(); showStatus(); }
+    else { st.paused = false; playB.textContent = "❚❚"; playB.setAttribute("aria-label", "Pausar"); run(); }
   };
-  pause.onclick = () => {
-    if (!st.paused) { st.paused = true; pause.textContent = "Seguir"; native ? native.stop().catch(() => {}) : speechSynthesis.cancel(); }
-    else { st.paused = false; pause.textContent = "Pausar"; run(); }
+  rateB.onclick = () => {
+    st.rate = READ_RATES[(READ_RATES.indexOf(st.rate) + 1) % READ_RATES.length];
+    rateB.textContent = (st.rate % 1 ? String(st.rate) : st.rate.toFixed(1)) + "x";
+    store.setPref("readRate", st.rate);
+    if (!st.paused) restart();    // la frase de ahora vuelve a empezar con la velocidad nueva
   };
+  bar.onchange = async () => {
+    const v = Number(bar.value) / 1000 * N, p = Math.min(N, Math.floor(v) + 1);
+    if (p !== st.page) { await loadPage(p); await goPage(p); }
+    st.idx = Math.min(Math.max(0, st.sens.length - 1), Math.floor((v - (p - 1)) * st.sens.length));
+    restart();
+  };
+  rateB.textContent = (st.rate % 1 ? String(st.rate) : st.rate.toFixed(1)) + "x";
+  await loadPage(st.page);
+  if (!st.sens.length) {
+    // si esta hoja no tiene texto, busca la siguiente que tenga
+    let p = st.page + 1;
+    while (p <= N) { await loadPage(p); if (st.sens.length) break; p++; }
+    if (p > N) { stopReading(); toast("Esta hoja no tiene texto para leer. Si es una imagen o un escaneo, no hay letras para leer."); return; }
+    await goPage(p);
+  }
   run();
 }
 function stopReading() {
-  if (reading) { reading.stopped = true; reading.pill.remove(); }
+  if (reading) { reading.stopped = true; reading.gen++; reading.box?.remove(); }
   reading = null;
+  document.querySelectorAll(".tts-on").forEach(e => e.classList.remove("tts-on"));
+  document.querySelectorAll(".tts-hl").forEach(e => e.remove());
   const native = nativeTTS();
   try { native ? native.stop().catch(() => {}) : window.speechSynthesis?.cancel(); } catch {}
 }
@@ -5192,7 +5334,7 @@ $("#moreBtn").onclick = () => {
     menuItem("i-export", "Exportar", () => exportSheet(), { sub: "PDF, compartir, imprimir o como imagen" }),
     menuItem("i-side", "Hojas", () => sheetsMenu(), { sub: "Ordenar, separar, unir, portada y sangrado" }),
     menuItem("i-palette", "Apariencia", () => looksMenu(), { sub: "Color, modo noche, papel y casillas para tipear" }),
-    menuItem("i-type", "Leer en voz alta", () => readAloud(), { sub: "Lee el texto de esta hoja" }),
+    menuItem("i-type", "Leer en voz alta", () => readAloud(), { sub: "Lee desde esta hoja y sigue con las demás" }),
     (R.meta.cards || []).length ? menuItem("i-card", "Repasar tarjetas", () => reviewCards(), { sub: `${R.meta.cards.length} tarjeta${R.meta.cards.length === 1 ? "" : "s"} en este cuaderno` }) : null,
     menuItem("i-search", "Traducir", () => translatePage(), { sub: "Lo que marcaste, o el texto de esta hoja" }),
     menuItem("i-note", "Cambiar nombre", async () => {
