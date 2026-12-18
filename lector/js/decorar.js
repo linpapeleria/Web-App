@@ -204,9 +204,9 @@ export function tapeSheet(ctx) {
   const st = { pattern: "rayas", color: "#E3A6B8", color2: "#FFFFFF", alpha: 0.85, img: null };
   const cv = el("canvas", { class: "deco-preview" });
   const paint = () => drawTape(cv, st);
-  const file = el("input", { type: "file", accept: "image/*", hidden: true });
+  const file = el("input", { type: "file", accept: "image/*,.svg", hidden: true });
   file.onchange = async () => {
-    const f = file.files?.[0]; file.value = ""; if (!f) return;
+    const f = await rasterIfSvg(file.files?.[0]); file.value = ""; if (!f) return;
     try { st.img = await createImageBitmap(f); st.pattern = "propio"; mark(); paint(); } catch { ctx.toast("No pude abrir esa imagen"); }
   };
   const chips = el("div", { class: "chips" }, ...TAPES.map(([k, t]) => el("button", { class: "chip", "data-k": k, text: t, onclick: () => {
@@ -299,7 +299,7 @@ export async function stickersSheet(ctx) {
   let mine = await store.getPref("stickers", []);
   let names = await store.getPref("stickerNames", []); // nombre de cada sticker tuyo (sale del archivo), para buscarlo
   while (names.length < mine.length) names.push("");
-  const input = el("input", { type: "file", accept: "image/png,image/webp,image/jpeg,image/gif", multiple: true, hidden: true });
+  const input = el("input", { type: "file", accept: "image/png,image/webp,image/jpeg,image/gif,image/svg+xml,.svg", multiple: true, hidden: true });
   const use = async url => { ctx.closeSheet(); const b = await (await fetch(url)).blob(); ctx.addImage(new File([b], "sticker.png", { type: b.type || "image/png" })); };
   const norm = t => (t || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
   const search = el("input", { type: "search", placeholder: "Buscar sticker", class: "stk-search", autocomplete: "off" });
@@ -333,12 +333,246 @@ export async function stickersSheet(ctx) {
     grid, input,
   ]);
 }
-async function shrinkToDataUrl(file, max) {
+/* Un SVG se pasa a PNG antes de usarlo (stickers, fotos, portada, hojas): el resto de la app
+   trabaja con imágenes comunes. Se dibuja como imagen, así que no corre nada de lo que traiga adentro. */
+const isSvg = f => !!f && (/svg/i.test(f.type || "") || /\.svg$/i.test(f.name || ""));
+export async function rasterIfSvg(file, max = 1600) {
+  if (!isSvg(file)) return file;
+  const svg = new DOMParser().parseFromString(await file.text(), "image/svg+xml").documentElement;
+  if (!svg || svg.nodeName.toLowerCase() !== "svg") return null;
+  const num = v => /^\s*[\d.]+\s*(px)?\s*$/.test(v || "") ? parseFloat(v) : 0;
+  let w = num(svg.getAttribute("width")), h = num(svg.getAttribute("height"));
+  const vb = (svg.getAttribute("viewBox") || "").trim().split(/[\s,]+/).map(Number);
+  if (!(w > 0 && h > 0) && vb.length === 4 && vb[2] > 0 && vb[3] > 0) { w = vb[2]; h = vb[3]; }
+  if (!(w > 0 && h > 0)) w = h = 512;
+  if (!svg.getAttribute("viewBox")) svg.setAttribute("viewBox", `0 0 ${w} ${h}`);
+  const k = max / Math.max(w, h), W = Math.round(w * k), H = Math.round(h * k);
+  svg.setAttribute("width", W); svg.setAttribute("height", H);
+  const url = URL.createObjectURL(new Blob([new XMLSerializer().serializeToString(svg)], { type: "image/svg+xml" }));
   try {
+    const img = new Image(); img.src = url; await img.decode();
+    const c = document.createElement("canvas"); c.width = W; c.height = H;
+    c.getContext("2d").drawImage(img, 0, 0, W, H);
+    const blob = await new Promise(r => c.toBlob(r, "image/png"));
+    return new File([blob], (file.name || "imagen").replace(/\.svg$/i, "") + ".png", { type: "image/png" });
+  } catch { return null; } finally { URL.revokeObjectURL(url); }
+}
+export async function shrinkToDataUrl(file, max) {
+  try {
+    file = await rasterIfSvg(file, Math.max(max, 1024)); if (!file) return null;
     const bmp = await createImageBitmap(file);
     const s = Math.min(1, max / Math.max(bmp.width, bmp.height));
     const c = document.createElement("canvas"); c.width = Math.round(bmp.width * s); c.height = Math.round(bmp.height * s);
     c.getContext("2d").drawImage(bmp, 0, 0, c.width, c.height); bmp.close?.();
     return c.toDataURL("image/png");
   } catch { return null; }
+}
+
+/* ---------- mis formas: dibujas una forma a mano o uniendo puntos, la rellenas,
+   la guardas en "Mis formas", la bajas como SVG o PNG, o subes un SVG para usarlo y rellenarlo ---------- */
+const SH_BOX = 1000;
+const shEsc = s => String(s).replace(/[<>&"]/g, c => ({ "<": "&lt;", ">": "&gt;", "&": "&amp;", '"': "&quot;" }[c]));
+function shPathD(p) {
+  const pts = p.pts; if (!pts.length) return "";
+  if (pts.length === 1) { const [x, y] = pts[0]; return `M${x} ${y}h0.1`; }
+  let d = `M${pts[0][0].toFixed(1)} ${pts[0][1].toFixed(1)}`;
+  if (p.smooth && pts.length > 2) {
+    for (let i = 1; i < pts.length - 1; i++) {
+      const [x, y] = pts[i], [nx, ny] = pts[i + 1];
+      d += `Q${x.toFixed(1)} ${y.toFixed(1)} ${((x + nx) / 2).toFixed(1)} ${((y + ny) / 2).toFixed(1)}`;
+    }
+    const l = pts[pts.length - 1]; d += `L${l[0].toFixed(1)} ${l[1].toFixed(1)}`;
+  } else for (let i = 1; i < pts.length; i++) d += `L${pts[i][0].toFixed(1)} ${pts[i][1].toFixed(1)}`;
+  return d + (p.closed ? "Z" : "");
+}
+function shSimplify(pts, eps = 3) {
+  if (pts.length < 3) return pts;
+  const d2 = (p, a, b) => { const dx = b[0] - a[0], dy = b[1] - a[1], L = dx * dx + dy * dy; let t = L ? ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / L : 0; t = Math.max(0, Math.min(1, t)); return (a[0] + t * dx - p[0]) ** 2 + (a[1] + t * dy - p[1]) ** 2; };
+  let idx = 0, max = 0;
+  for (let i = 1; i < pts.length - 1; i++) { const v = d2(pts[i], pts[0], pts[pts.length - 1]); if (v > max) { max = v; idx = i; } }
+  if (max <= eps * eps) return [pts[0], pts[pts.length - 1]];
+  return [...shSimplify(pts.slice(0, idx + 1), eps).slice(0, -1), ...shSimplify(pts.slice(idx), eps)];
+}
+/* recolorea un SVG subido: el relleno y el borde nuevos van a todas sus figuras */
+function shRecolor(svgText, fill, stroke) {
+  if (!fill && !stroke) return svgText;
+  const doc = new DOMParser().parseFromString(svgText, "image/svg+xml");
+  for (const n of doc.querySelectorAll("path,rect,circle,ellipse,polygon,polyline,line,text")) {
+    const st = n.getAttribute("style") || "";
+    const curFill = (n.getAttribute("fill") || (st.match(/fill\s*:\s*([^;]+)/) || [])[1] || "").trim();
+    const curStroke = (n.getAttribute("stroke") || (st.match(/stroke\s*:\s*([^;]+)/) || [])[1] || "").trim();
+    if (fill && curFill !== "none" && !/^(line|polyline)$/i.test(n.nodeName)) { n.setAttribute("fill", fill); n.setAttribute("style", st.replace(/fill\s*:[^;]+;?/g, "")); }
+    if (stroke && curStroke && curStroke !== "none") { n.setAttribute("stroke", stroke); n.setAttribute("style", (n.getAttribute("style") || "").replace(/stroke\s*:[^;]+;?/g, "")); }
+  }
+  return new XMLSerializer().serializeToString(doc.documentElement);
+}
+function shInner(svgText) {
+  // el SVG subido, como imagen anidada que ocupa la caja de dibujo
+  const doc = new DOMParser().parseFromString(svgText, "image/svg+xml").documentElement;
+  if (!doc || doc.nodeName.toLowerCase() !== "svg") return "";
+  doc.removeAttribute("width"); doc.removeAttribute("height");
+  if (!doc.getAttribute("viewBox")) doc.setAttribute("viewBox", "0 0 512 512");
+  doc.setAttribute("x", "0"); doc.setAttribute("y", "0"); doc.setAttribute("width", SH_BOX); doc.setAttribute("height", SH_BOX);
+  for (const s of doc.querySelectorAll("script,foreignObject")) s.remove();
+  return new XMLSerializer().serializeToString(doc);
+}
+export function shapeSvg(st, { forStage = false } = {}) {
+  const w = st.width || 0, pad = w / 2 + 14;
+  let L = Infinity, T = Infinity, Rr = -Infinity, B = -Infinity;
+  for (const p of st.paths) { const e = p.brush && !p.inside ? (p.w || 20) / 2 - w / 2 : 0; for (const [x, y] of p.pts) { L = Math.min(L, x - e); T = Math.min(T, y - e); Rr = Math.max(Rr, x + e); B = Math.max(B, y + e); } }
+  if (st.svg) { L = Math.min(L, 0); T = Math.min(T, 0); Rr = Math.max(Rr, SH_BOX); B = Math.max(B, SH_BOX); }
+  if (forStage || !isFinite(L)) { L = 0; T = 0; Rr = SH_BOX; B = SH_BOX; }
+  else { L -= pad; T -= pad; Rr += pad; B += pad; }
+  const fill = st.fill || "none", stroke = w > 0 ? st.stroke : "none";
+  const shapes = st.paths.filter(p => !p.brush), brush = st.paths.filter(p => p.brush);
+  const closed = shapes.filter(p => p.closed && p.pts.length > 2);
+  // primero el relleno, encima lo pintado con el pincel (adentro de la forma si se pidió) y arriba de todo el borde
+  const fills = closed.map(p => `<path d="${shPathD(p)}" fill="${shEsc(fill)}" stroke="none" fill-rule="nonzero"/>`).join("");
+  const lines = shapes.map(p => `<path d="${shPathD(p)}" fill="none" stroke="${shEsc(stroke)}" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round"/>`).join("");
+  const bpath = p => `<path d="${shPathD(p)}" fill="none" stroke="${shEsc(p.color || "#2F2A36")}" stroke-width="${p.w || 20}" stroke-linecap="round" stroke-linejoin="round" ${p.alpha ? `stroke-opacity="${p.alpha}"` : ""}/>`;
+  const clip = closed.length ? `<clipPath id="shclip">${closed.map(p => `<path d="${shPathD(p)}"/>`).join("")}</clipPath>` : "";
+  const inside = brush.filter(p => p.inside && clip), free = brush.filter(p => !(p.inside && clip));
+  const brushes = (inside.length ? `<g clip-path="url(#shclip)">${inside.map(bpath).join("")}</g>` : "") + free.map(bpath).join("");
+  const inner = st.svg ? shInner(shRecolor(st.svg, st.svgFill, st.svgStroke)) : "";
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${L.toFixed(1)} ${T.toFixed(1)} ${(Rr - L).toFixed(1)} ${(B - T).toFixed(1)}" width="${Math.round(Rr - L)}" height="${Math.round(B - T)}">${clip ? `<defs>${clip}</defs>` : ""}${inner}${fills}${brushes}${lines}</svg>`;
+}
+const shDataUrl = svg => "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
+async function shPng(svg, max = 1400) {
+  return rasterIfSvg(new File([svg], "forma.svg", { type: "image/svg+xml" }), max);
+}
+async function myShapes(ctx) { const v = await ctx.store.getPref("myShapes", []); return Array.isArray(v) ? v : []; }
+
+export async function myShapesSheet(ctx) {
+  const { el } = ctx;
+  const list = await myShapes(ctx);
+  const svgIn = el("input", { type: "file", accept: ".svg,image/svg+xml", hidden: true });
+  svgIn.onchange = async () => {
+    const f = svgIn.files?.[0]; svgIn.value = ""; if (!f) return;
+    const text = await f.text();
+    if (!/<svg[\s>]/i.test(text)) { ctx.toast("Ese archivo no es un SVG"); return; }
+    drawShapeSheet(ctx, { paths: [], fill: null, stroke: "#2F2A36", width: 0, svg: text, name: f.name.replace(/\.svg$/i, "") });
+  };
+  const grid = el("div", { class: "frames-grid" }, ...list.map(s => el("button", { class: "frame-pick", "aria-label": s.name, onclick: () => shapeMenu(ctx, s) },
+    el("img", { class: "frame-thumb", src: shDataUrl(s.svg), alt: "" }), el("span", { text: s.name }))));
+  ctx.openSheet("Mis formas", [
+    el("div", { class: "row" },
+      el("button", { class: "btn small", onclick: () => drawShapeSheet(ctx) }, "Dibujar una forma"),
+      el("button", { class: "btn ghost small", onclick: () => svgIn.click() }, "Subir SVG"), svgIn),
+    list.length ? grid : el("p", { class: "muted", text: "Las formas que dibujes o subas quedan acá." }),
+  ]);
+}
+function shapeMenu(ctx, s) {
+  const { el } = ctx;
+  const item = (t, fn) => el("button", { class: "btn ghost", style: "width:100%;margin-bottom:6px", onclick: fn }, t);
+  ctx.openSheet(s.name, [
+    el("div", { class: "deco-stage" }, el("img", { class: "deco-preview", src: shDataUrl(s.svg), alt: "" })),
+    item("Poner en la hoja", async () => { ctx.closeSheet(); ctx.addImage(await shPng(s.svg), { width: 0.35 }); }),
+    item("Editar", () => drawShapeSheet(ctx, { ...s.data, id: s.id, name: s.name })),
+    item("Bajar SVG", () => ctx.downloadBlob(new Blob([s.svg], { type: "image/svg+xml" }), s.name + ".svg")),
+    item("Bajar PNG", async () => { const f = await shPng(s.svg, 2000); if (f) ctx.downloadBlob(f, s.name + ".png"); }),
+    item("Borrar", async () => {
+      const list = (await myShapes(ctx)).filter(x => x.id !== s.id);
+      await ctx.store.setPref("myShapes", list); ctx.toast("Forma borrada"); myShapesSheet(ctx);
+    }),
+  ]);
+}
+export function drawShapeSheet(ctx, init = null) {
+  const { el } = ctx;
+  const st = { mode: "mano", paths: [], fill: "#E3A6B8", stroke: "#2F2A36", width: 6, close: true, svg: null, svgFill: null, svgStroke: null,
+    brushColor: "#9A72B5", brushW: 24, brushAlpha: 1, inside: true, ...(init || {}) };
+  st.paths = (st.paths || []).map(p => ({ ...p, pts: p.pts.map(q => [...q]) }));
+  let open = null; // trazo en curso con puntos
+  const NS = "http://www.w3.org/2000/svg";
+  const stage = document.createElementNS(NS, "svg");
+  stage.setAttribute("viewBox", `0 0 ${SH_BOX} ${SH_BOX}`); stage.setAttribute("class", "shape-stage");
+  const paint = () => {
+    const inner = shapeSvg({ ...st, paths: open ? [...st.paths, open] : st.paths }, { forStage: true });
+    stage.innerHTML = new DOMParser().parseFromString(inner, "image/svg+xml").documentElement.innerHTML;
+    if (st.mode === "puntos" && open) for (const [i, [x, y]] of open.pts.entries()) {
+      const c = document.createElementNS(NS, "circle"); c.setAttribute("cx", x); c.setAttribute("cy", y); c.setAttribute("r", i === 0 ? 16 : 10);
+      c.setAttribute("fill", i === 0 ? "#9A72B5" : "#fff"); c.setAttribute("stroke", "#6B4D84"); c.setAttribute("stroke-width", "4"); stage.append(c);
+    }
+  };
+  const toBox = e => { const r = stage.getBoundingClientRect(); return [(e.clientX - r.left) / r.width * SH_BOX, (e.clientY - r.top) / r.height * SH_BOX]; };
+  let drawing = null;
+  stage.addEventListener("pointerdown", e => {
+    e.preventDefault(); stage.setPointerCapture(e.pointerId);
+    const p = toBox(e);
+    if (st.mode === "mano") { drawing = { pts: [p], closed: false, smooth: true }; open = drawing; paint(); return; }
+    if (st.mode === "pincel") { drawing = { pts: [p], closed: false, smooth: true, brush: true, color: st.brushColor, w: st.brushW, alpha: st.brushAlpha < 1 ? st.brushAlpha : 0, inside: st.inside }; open = drawing; paint(); return; }
+    if (!open) open = { pts: [], closed: false, smooth: false };
+    const f = open.pts[0];
+    if (f && open.pts.length >= 3 && Math.hypot(p[0] - f[0], p[1] - f[1]) < 40) { open.closed = true; st.paths.push(open); open = null; }
+    else open.pts.push(p);
+    paint();
+  });
+  stage.addEventListener("pointermove", e => {
+    if (!drawing) return;
+    const p = toBox(e), l = drawing.pts[drawing.pts.length - 1];
+    if (Math.hypot(p[0] - l[0], p[1] - l[1]) > 4) { drawing.pts.push(p); paint(); }
+  });
+  const end = () => {
+    if (!drawing) return;
+    drawing.pts = shSimplify(drawing.pts, 2.5);
+    if (drawing.brush) { st.paths.push(drawing); drawing = null; open = null; paint(); return; }
+    const a = drawing.pts[0], z = drawing.pts[drawing.pts.length - 1];
+    drawing.closed = st.close && drawing.pts.length > 2 && (Math.hypot(a[0] - z[0], a[1] - z[1]) < 120 || st.close);
+    st.paths.push(drawing); drawing = null; open = null; paint();
+  };
+  stage.addEventListener("pointerup", end); stage.addEventListener("pointercancel", end);
+  const modeChips = el("div", { class: "chips" },
+    ...[["mano", "A mano"], ["puntos", "Uniendo puntos"], ["pincel", "Pincel"]].map(([k, t]) => el("button", { class: "chip", "data-k": k, text: t, onclick: () => {
+      if (open && st.mode === "puntos" && open.pts.length > 1) st.paths.push(open);
+      open = null; st.mode = k; markMode(); paint(); brushBox.hidden = k !== "pincel";
+      if (k === "pincel") ctx.toast("Pinta encima del relleno o agrega detalles", 2600);
+      if (k === "puntos") ctx.toast("Toca para poner puntos. Toca el primero para cerrar la forma.", 3200);
+    } })));
+  const markMode = () => { for (const b of modeChips.children) b.setAttribute("aria-pressed", String(b.dataset.k === st.mode)); };
+  const width = el("input", { type: "range", min: "0", max: "40", step: "1", value: String(st.width), "aria-label": "Grosor del borde" });
+  width.oninput = () => { st.width = +width.value; paint(); };
+  const noFill = el("input", { type: "checkbox" }); noFill.checked = !st.fill;
+  const fillRow = colorRow(ctx, () => st.fill || "#E3A6B8", c => { st.fill = c; noFill.checked = false; if (st.svg) st.svgFill = c; paint(); });
+  noFill.onchange = () => { st.fill = noFill.checked ? null : "#E3A6B8"; if (st.svg && noFill.checked) st.svgFill = null; paint(); };
+  const bw = el("input", { type: "range", min: "2", max: "120", step: "1", value: String(st.brushW), "aria-label": "Grosor del pincel" });
+  bw.oninput = () => { st.brushW = +bw.value; };
+  const ba = el("input", { type: "range", min: "0.15", max: "1", step: "0.05", value: String(st.brushAlpha), "aria-label": "Transparencia del pincel" });
+  ba.oninput = () => { st.brushAlpha = +ba.value; };
+  const inChk = el("input", { type: "checkbox" }); inChk.checked = st.inside; inChk.onchange = () => { st.inside = inChk.checked; };
+  const brushBox = el("div", { class: "field", hidden: st.mode !== "pincel" }, "Pincel",
+    colorRow(ctx, () => st.brushColor, c => { st.brushColor = c; }),
+    el("label", { class: "size-row" }, "Grosor", bw),
+    el("label", { class: "size-row" }, "Transparencia", ba),
+    el("label", { class: "check-row" }, inChk, el("span", { text: "Pintar solo adentro de la forma" })));
+  const closeChk = el("input", { type: "checkbox" }); closeChk.checked = st.close; closeChk.onchange = () => { st.close = closeChk.checked; };
+  const name = el("input", { type: "text", value: st.name || "Mi forma", "aria-label": "Nombre" });
+  const finish = () => { if (open && open.pts.length > 1) { st.paths.push(open); } open = null; };
+  const empty = () => !st.paths.length && !st.svg;
+  const data = () => ({ paths: st.paths, fill: st.fill, stroke: st.stroke, width: st.width, close: st.close, svg: st.svg, svgFill: st.svgFill, svgStroke: st.svgStroke,
+    brushColor: st.brushColor, brushW: st.brushW, brushAlpha: st.brushAlpha, inside: st.inside });
+  const save = async () => {
+    finish(); if (empty()) { ctx.toast("Dibuja algo primero"); return null; }
+    const list = await myShapes(ctx);
+    const item = { id: st.id || "f" + Date.now().toString(36), name: name.value.trim() || "Mi forma", svg: shapeSvg(st), data: data() };
+    const i = list.findIndex(x => x.id === item.id); if (i >= 0) list[i] = item; else list.unshift(item);
+    await ctx.store.setPref("myShapes", list); st.id = item.id;
+    return item;
+  };
+  markMode(); paint();
+  ctx.openSheet(st.svg ? "Forma subida" : "Dibujar una forma", [
+    el("div", { class: "shape-wrap" }, stage),
+    st.svg ? el("p", { class: "muted", text: "Puedes dibujar encima. El relleno y el borde cambian los colores del SVG." }) : modeChips,
+    st.svg ? modeChips : null,
+    el("div", { class: "row" },
+      el("button", { class: "btn ghost small", onclick: () => { if (open?.pts.length) open.pts.pop(); else st.paths.pop(); paint(); } }, "Deshacer"),
+      el("button", { class: "btn ghost small", onclick: () => { st.paths = []; open = null; paint(); } }, "Borrar todo")),
+    brushBox,
+    el("label", { class: "check-row" }, closeChk, el("span", { text: "Cerrar la forma al soltar" })),
+    el("div", { class: "field" }, "Relleno", fillRow, el("label", { class: "check-row" }, noFill, el("span", { text: "Sin relleno" }))),
+    el("div", { class: "field" }, "Borde", colorRow(ctx, () => st.stroke, c => { st.stroke = c; if (st.svg) st.svgStroke = c; paint(); })),
+    el("label", { class: "field" }, "Grosor del borde", width),
+    el("label", { class: "field" }, "Nombre", name),
+    el("div", { class: "row end" },
+      el("button", { class: "btn ghost small", onclick: async () => { const it = await save(); if (it) { ctx.toast("Guardada en Mis formas"); myShapesSheet(ctx); } } }, "Guardar"),
+      el("button", { class: "btn small", onclick: async () => { const it = await save(); if (!it) return; ctx.closeSheet(); ctx.addImage(await shPng(it.svg), { width: 0.35 }); } }, "Poner en la hoja")),
+  ].filter(Boolean));
 }
