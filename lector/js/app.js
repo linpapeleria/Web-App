@@ -4485,11 +4485,13 @@ container.addEventListener("pointerdown", e => {
   if (!hit) return;
   const now = Date.now(), lt = IMG.lastTap;
   if (hit.kind?.type === "stamp" && lt && now - lt.t < 350 && Math.hypot(e.clientX - lt.x, e.clientY - lt.y) < 30) {
-    IMG.lastTap = null; clearTimeout(IMG.press?.timer); IMG.press = null;
+    IMG.lastTap = null; clearTimeout(IMG.press?.timer); IMG.press = null; clearTimeout(IMG.single);
     e.preventDefault(); editImage(hit);
     return;
   }
   IMG.lastTap = { t: now, x: e.clientX, y: e.clientY };
+  clearTimeout(IMG.single);
+  if (hit.kind?.type === "stamp") IMG.tap = { hit, t: now, x: e.clientX, y: e.clientY, id: e.pointerId };
   const press = { hit, x: e.clientX, y: e.clientY, lx: e.clientX, ly: e.clientY, id: e.pointerId };
   press.timer = setTimeout(() => startImageDrag(press), 450);
   IMG.press = press;
@@ -4506,6 +4508,10 @@ container.addEventListener("pointermove", e => {
 container.addEventListener("touchmove", e => { if (IMG.drag) e.preventDefault(); }, { passive: false, capture: true });
 container.addEventListener("contextmenu", e => { if (IMG.drag || imageHit(e.clientX, e.clientY)) e.preventDefault(); }, true);
 const endPress = e => {
+  // un toque corto en una imagen (sin otro enseguida): aparece la barrita para girarla
+  const tp = IMG.tap; IMG.tap = null;
+  if (tp && tp.id === e.pointerId && e.type === "pointerup" && !IMG.drag && Date.now() - tp.t < 350 && Math.hypot(e.clientX - tp.x, e.clientY - tp.y) < 10)
+    IMG.single = setTimeout(() => { if (IMG.lastTap?.t === tp.t) showTurnPill(tp.hit); }, 360);
   const pr = IMG.press; if (pr && pr.id === e.pointerId) { clearTimeout(pr.timer); IMG.press = null; }
   const d = IMG.drag; if (d && d.id === e.pointerId) finishDrag();
 };
@@ -4557,7 +4563,71 @@ async function finishDrag() {
   R.ui.unselectAll?.();
   await backToType();
 }
+/* girar una imagen (sticker, cinta, recorte, foto) sin abrir el editor: se ve girar en vivo y al
+   terminar se guarda la imagen girada, del mismo tamaño y en el mismo lugar */
+let turnPill = null;
+function hideTurnPill(keep = false) {
+  if (!turnPill) return;
+  const t = turnPill; turnPill = null;
+  if (!keep && t.node) t.node.style.transform = t.old || "";
+  t.pill.remove(); removeEventListener("scroll", t.onScroll, true);
+}
+function showTurnPill(hit) {
+  hideTurnPill();
+  const node = hit.edId ? document.getElementById(hit.edId) : hit.pageEl.querySelector(`.annotationLayer [data-annotation-id="${hit.annotId}"]`);
+  if (!node) return;
+  let angle = 0;
+  const show = () => { node.style.transform = (t.old ? t.old + " " : "") + `rotate(${angle}deg)`; val.textContent = angle + "°"; slider.value = String(angle); };
+  const set = a => { angle = ((Math.round(a) + 540) % 360) - 180; show(); };
+  const slider = el("input", { type: "range", min: "-180", max: "180", step: "1", value: "0", "aria-label": "Girar" });
+  slider.oninput = () => set(+slider.value);
+  const val = el("span", { class: "turn-val", text: "0°" });
+  const pill = el("div", { class: "turn-pill", role: "toolbar", "aria-label": "Girar imagen" },
+    el("button", { class: "icon-btn", "aria-label": "Girar a la izquierda", onclick: () => set(angle - 15) }, "↺"),
+    slider, val,
+    el("button", { class: "icon-btn", "aria-label": "Girar a la derecha", onclick: () => set(angle + 15) }, "↻"),
+    el("button", { class: "btn small", onclick: async () => { const a = angle; hideTurnPill(true); await commitTurn(hit, a, node); } }, "Listo"),
+    el("button", { class: "icon-btn", "aria-label": "Cancelar", onclick: () => hideTurnPill() }, icon("i-close")));
+  const t = { pill, node, old: node.style.transform, onScroll: () => hideTurnPill() };
+  turnPill = t;
+  document.body.append(pill);
+  const r = node.getBoundingClientRect(), pr = pill.getBoundingClientRect();
+  const top = r.top - pr.height - 12 > 64 ? r.top - pr.height - 12 : Math.min(innerHeight - pr.height - 90, r.bottom + 12);
+  Object.assign(pill.style, { top: Math.max(64, top) + "px", left: Math.max(8, Math.min(innerWidth - pr.width - 8, r.left + r.width / 2 - pr.width / 2)) + "px" });
+  addEventListener("scroll", t.onScroll, true);
+}
+async function commitTurn(hit, angle, node) {
+  if (!angle) { if (node) node.style.transform = ""; return; }
+  const ed = await editorForHit(hit);
+  if (node) node.style.transform = "";
+  if (!ed) { await backToType(); return; }
+  try {
+    const url = ed.serialize(true)?.bitmapUrl;
+    const bmp = await createImageBitmap(await (await fetch(url)).blob());
+    const a = angle * Math.PI / 180, c = Math.abs(Math.cos(a)), sn = Math.abs(Math.sin(a));
+    const W = Math.ceil(bmp.width * c + bmp.height * sn), H = Math.ceil(bmp.width * sn + bmp.height * c);
+    const cv = document.createElement("canvas"); cv.width = W; cv.height = H;
+    const g = cv.getContext("2d"); g.translate(W / 2, H / 2); g.rotate(a); g.drawImage(bmp, -bmp.width / 2, -bmp.height / 2);
+    const out = new File([await new Promise(r => cv.toBlob(r, "image/png"))], "imagen.png", { type: "image/png" });
+    const { x, y, width: w, height: h0 } = ed, page = hit.page, k0 = W / bmp.width;
+    const layer = R.ui?.getLayer?.(page);
+    if (!layer) { await backToType(); return; }
+    try { R.ui.setSelected(ed); } catch (e) { console.warn(e); }
+    R.ui.delete();
+    const before = new Set([...R.ui.getEditors(page)].map(e => e.id));
+    layer.addNewEditor({ bitmapFile: out });
+    const ned = await waitNewEditor(page, before);
+    if (ned && !ned.parentRotation && ned.width > 0) {
+      const nw = w * k0, k = nw / ned.width, nh = ned.height * k;
+      placeEditor(ned, x + (w - nw) / 2, y + (h0 - nh) / 2, nw, nh);
+    }
+    R.ui.unselectAll?.();
+    markDirty();
+  } catch (e) { console.warn(e); toast("No pude girar esta imagen"); }
+  await backToType();
+}
 async function editImage(hit) {
+  hideTurnPill();
   const ed = await editorForHit(hit);
   if (!ed) { await backToType(); return; }
   let file;
