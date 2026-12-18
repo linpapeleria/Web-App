@@ -579,6 +579,32 @@ async function coverPicker({ initial = null, initialOwn = null, title, reopen, a
     el("button", { class: "cs-item cs-up", "aria-label": "Subir un sticker tuyo", onclick: () => upInput.click() }, icon("i-plus")),
     ...stickerList.map(src => el("button", { class: "cs-item", "aria-label": "Poner este sticker", onclick: () => addSticker(src) }, el("img", { src, alt: "" }))));
   const loadTray = () => allStickers(store).then(list => { stickerList = list; fillTray(stickerPick); if (zoom) fillTray(zoom.tray); }).catch(() => {});
+  // texto extra: va como un sticker más (se mueve, se agranda, se gira, se deshace), con la letra de la portada
+  const textRow = () => {
+    const inp = el("input", { type: "text", placeholder: st.back ? "Ej.: Este cuaderno es de…" : "Ej.: 2027 · Materia · tu nombre", "aria-label": "Texto extra" });
+    let color = null;
+    const sw = el("div", { class: "ct-sw" }, ...[null, "#FFFFFF", "#2F2A36", "#6B4D84", "#E06C5A", "#E3C157"].map(c => el("button", {
+      class: "cv", "data-c": c || "", "aria-label": c ? "Color " + c : "Como el título", style: c ? `background:${c}` : "background:linear-gradient(135deg,#fff 50%,#2F2A36 50%)",
+      "aria-pressed": String(c === color), onclick: () => { color = c; for (const b of sw.children) b.setAttribute("aria-pressed", String(b.dataset.c === (c || ""))); } })));
+    const add = async () => {
+      const t = inp.value.trim(); if (!t) { inp.focus(); return; }
+      const f = FONTS.find(x => x.name === st.font) || FONTS[0], ink = color || st.titleColor || (st.kind === "color" ? st.color?.ink : "#FFFFFF") || "#2F2A36";
+      const css = f.css.replace("{s}", 140);
+      try { await document.fonts.load(css); } catch {}
+      const c = document.createElement("canvas"), g = c.getContext("2d"); g.font = css;
+      const lines = t.split(/\n/), wMax = Math.max(...lines.map(l => g.measureText(l).width));
+      c.width = Math.ceil(wMax + 40); c.height = Math.ceil(lines.length * 170 + 30);
+      g.font = css; g.fillStyle = ink; g.textAlign = "center"; g.textBaseline = "middle";
+      lines.forEach((l, i) => g.fillText(l, c.width / 2, 15 + 85 + i * 170));
+      const w = Math.min(0.8, Math.max(0.2, c.width / 1240 * 0.9));
+      const nText = st.stickers.filter(x => x.text).length; // cada texto nuevo va un poco más abajo, para que no se encimen
+      st.stickers.push({ src: c.toDataURL("image/png"), x: 0.5, y: Math.min(0.94, (st.back ? 0.45 : 0.76) + nText * 0.08), w, rot: 0, text: t });
+      target = "s:" + (st.stickers.length - 1); inp.value = ""; paint();
+    };
+    inp.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); add(); } });
+    return el("div", { class: "cover-text" }, el("div", { class: "cover-sub" }, "Texto extra"),
+      el("div", { class: "row" }, inp, el("button", { class: "btn small", onclick: add }, "Agregar")), sw);
+  };
   loadTray();
   upInput.onchange = async () => {
     const files = [...upInput.files]; upInput.value = "";
@@ -803,7 +829,7 @@ async function coverPicker({ initial = null, initialOwn = null, title, reopen, a
     const ov = el("div", { class: "cz-overlay", role: "dialog", "aria-label": st.back ? "Contratapa en grande" : "Portada en grande" },
       el("div", { class: "cz-top" }, el("div", { class: "cp-hist" }, zUndo, zRedo), el("b", { text: st.back ? "Contratapa" : "Portada" }),
         el("button", { class: "btn small", onclick: () => closeZoom() }, "Listo")),
-      stage, hintZ, ctl, el("div", { class: "cover-sub" }, "Stickers", tray));
+      stage, hintZ, ctl, el("div", { class: "cover-sub" }, "Stickers", tray), textRow());
     document.body.append(ov);
     // tamaño: lo más grande que entra dejando lugar abajo para los controles
     const fit = () => {
@@ -907,7 +933,7 @@ async function coverPicker({ initial = null, initialOwn = null, title, reopen, a
   const node = el("div", { class: "field" }, st.back ? "Contratapa" : "Portada",
     el("div", { class: "cover-row" }, el("div", { class: "cover-left" }, preview, histRow, editBtn),
       el("div", { class: "cover-opts" }, others, el("div", { class: "cover-sub" }, "Color de", targets), colors, fadeRow, decos,
-        el("div", { class: "cover-sub" }, "Stickers", stickerPick), stickerCtl)),
+        el("div", { class: "cover-sub" }, "Stickers", stickerPick), stickerCtl, textRow())),
     titleRow, fontRow, customPanel, hint, ownInput, upInput);
   paint();
   return { node, paint, state: () => {
