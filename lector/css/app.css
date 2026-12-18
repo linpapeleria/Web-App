@@ -772,3 +772,22 @@ svg.shape-stage{display:block;width:100%;height:auto;aspect-ratio:1;touch-action
 .scan-h{position:absolute;width:30px;height:30px;margin:-15px 0 0 -15px;border-radius:50%;background:rgba(255,255,255,.92);border:3px solid #9A72B5;box-shadow:0 2px 8px rgba(0,0,0,.4);touch-action:none;cursor:grab}
 .scan-bar{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;padding-top:10px}
 .scan-bar .btn.ghost{color:#fff;border-color:rgba(255,255,255,.4)}
+/* ---------- texto adaptado ---------- */
+.liquid{position:fixed;inset:0;z-index:70;display:flex;flex-direction:column;background:#fffdf9;color:#2a2530}
+.liquid-sepia{background:#f4ecd8;color:#3b2f22}
+.liquid-oscuro{background:#1c1a20;color:#e6e1ea}
+.liquid-top{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:calc(8px + env(safe-area-inset-top)) 10px 8px;border-bottom:1px solid rgba(127,127,127,.2)}
+.liquid-top .btn.ghost,.liquid-panel .btn.ghost{color:inherit;border-color:rgba(127,127,127,.35)}
+.liquid-page{font-size:.85rem;opacity:.7}
+.liquid-panel{padding:10px 14px;border-bottom:1px solid rgba(127,127,127,.2);display:flex;flex-direction:column;gap:8px}
+.liquid-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.liquid-row>span:first-child{min-width:82px;font-size:.88rem;opacity:.8}
+.liquid-val{min-width:26px;text-align:center}
+.liquid-th{width:30px;height:30px;border-radius:50%;border:2px solid rgba(127,127,127,.5);cursor:pointer}
+.liquid-th-claro{background:#fffdf9}.liquid-th-sepia{background:#f4ecd8}.liquid-th-oscuro{background:#1c1a20}
+.liquid-body{flex:1;overflow-y:auto;padding:12px 20px calc(40px + env(safe-area-inset-bottom));font-family:Georgia,"Times New Roman",serif;-webkit-overflow-scrolling:touch}
+.liquid-body p{margin:0 0 .9em;max-width:40em;text-wrap:pretty;hyphens:auto}
+.liquid-body h2,.liquid-body h3{font-family:inherit;max-width:40em;margin:1.1em 0 .5em;line-height:1.25}
+.liquid-body h2{font-size:1.45em}.liquid-body h3{font-size:1.15em}
+.liquid-sep{font:600 .72rem system-ui,sans-serif;letter-spacing:.06em;text-transform:uppercase;opacity:.45;margin:18px 0 10px;border-top:1px solid rgba(127,127,127,.25);padding-top:8px}
+.liquid-empty{opacity:.6;font-style:italic}
