@@ -4536,6 +4536,7 @@ async function startMultiSelect() {
     el("button", { class: "zp-fit", onclick: msCopy, text: "Copiar" }),
     el("button", { class: "zp-fit", onclick: msPaste, text: "Pegar" }),
     el("button", { class: "zp-fit", onclick: msDelete, text: "Borrar" }),
+    el("button", { class: "zp-fit", onclick: msSticker, text: "Sticker" }),
     el("button", { class: "zp-fit msel-done", onclick: stopMultiSelect, text: "Listo" }));
   $("#reader").append(MS.overlay, MS.pill);
   MS.overlay.addEventListener("pointerdown", msDown);
@@ -4605,6 +4606,64 @@ function msUp(e) {
   });
   msMark();
   if (!MS.items.length && !tap) toast("No quedó nada adentro. Prueba rodeando un poco más grande.");
+}
+/* lo rodeado se guarda como sticker; los trazos de lápiz y resaltador quedan como trazado (SVG) */
+const blobToDataUrl = b => new Promise(r => { const fr = new FileReader(); fr.onload = () => r(fr.result); fr.readAsDataURL(b); });
+async function msToSvg() {
+  const items = MS.items.filter(ed => ed.div?.isConnected);
+  if (!items.length) return null;
+  const pageEl = items[0].div.closest(".page");
+  const draws = [...(pageEl?.querySelectorAll("svg.draw") || [])];
+  const parts = []; let L = Infinity, T = Infinity, Rr = -Infinity, B = -Infinity, skipped = 0, vector = 0, k = 0;
+  for (const ed of items) {
+    if (ed.div.closest(".page") !== pageEl) { skipped++; continue; }
+    const r = ed.div.getBoundingClientRect();
+    if (ed.constructor?._type === "stamp") {
+      const url = await blobToDataUrl(await (await fetch(ed.serialize(true)?.bitmapUrl)).blob());
+      parts.push({ r, svg: (x, y) => `<image href="${url}" x="${x}" y="${y}" width="${r.width}" height="${r.height}" preserveAspectRatio="none"/>` });
+    } else {
+      // el trazo vive en la capa de dibujo de PDF.js: se busca el que coincide con el recuadro del editor
+      const ov = d => { const q = d.getBoundingClientRect(); const ix = Math.max(0, Math.min(q.right, r.right) - Math.max(q.left, r.left)), iy = Math.max(0, Math.min(q.bottom, r.bottom) - Math.max(q.top, r.top)); return ix * iy / Math.max(1, Math.max(q.width * q.height, r.width * r.height)); };
+      const d = draws.filter(x => !x.classList.contains("highlightOutline") && !x.dataset.used).sort((a, b) => ov(b) - ov(a))[0];
+      if (!d || ov(d) < 0.5) { skipped++; continue; }
+      d.dataset.used = "1"; const q = d.getBoundingClientRect(); const n = ++k;
+      const attrs = [...d.attributes].filter(a => !/^(class|style|aria-hidden|x|y|width|height)$/.test(a.name)).map(a => `${a.name}="${a.value}"`).join(" ");
+      const inner = d.innerHTML.replace(/\bid="([^"]+)"/g, `id="$1_${n}"`).replace(/href="#([^"]+)"/g, `href="#$1_${n}"`).replace(/<(\/?)svg:/g, "<$1");
+      parts.push({ r: q, svg: (x, y) => `<svg x="${x}" y="${y}" width="${q.width}" height="${q.height}" ${attrs}>${inner}</svg>` });
+      vector++;
+    }
+    const pr = parts[parts.length - 1].r;
+    L = Math.min(L, pr.left); T = Math.min(T, pr.top); Rr = Math.max(Rr, pr.right); B = Math.max(B, pr.bottom);
+  }
+  draws.forEach(d => delete d.dataset.used);
+  if (!parts.length) return null;
+  const pad = 6, W = Rr - L + 2 * pad, H = B - T + 2 * pad;
+  const body = parts.map(p => p.svg((p.r.left - L + pad).toFixed(2), (p.r.top - T + pad).toFixed(2))).join("");
+  return { svg: `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 ${W.toFixed(1)} ${H.toFixed(1)}" width="${Math.round(W)}" height="${Math.round(H)}">${body}</svg>`, skipped, vector };
+}
+async function msSticker() {
+  if (!MS.items.length) { toast("Primero rodea lo que quieras guardar"); return; }
+  busy(true, "Guardando el sticker…");
+  let res = null, png = null;
+  try {
+    res = await msToSvg();
+    if (res) png = await rasterIfSvg(new File([res.svg], "sticker.svg", { type: "image/svg+xml" }), 1024);
+  } catch (e) { console.warn(e); } finally { busy(false); }
+  if (!res || !png) { toast("No pude guardar eso como sticker"); return; }
+  const url = await shrinkToDataUrl(png, 512);
+  let mine = await store.getPref("stickers", []), names = await store.getPref("stickerNames", []);
+  while (names.length < mine.length) names.push("");
+  mine.unshift(url); names.unshift("mi dibujo");
+  await store.setPref("stickers", mine.slice(0, 60)); await store.setPref("stickerNames", names.slice(0, 60));
+  const name = "mi-dibujo-" + new Date().toISOString().slice(0, 10);
+  openSheet("Guardado como sticker", [
+    el("div", { class: "deco-stage" }, el("img", { class: "deco-preview", src: "data:image/svg+xml;charset=utf-8," + encodeURIComponent(res.svg), alt: "" })),
+    el("p", { class: "muted", text: (res.skipped ? "Las notas de texto no entran en el sticker. " : "") + (res.vector ? "Los trazos quedan como trazado: puedes bajarlo en SVG." : "Está en Stickers, con los tuyos.") }),
+    el("div", { class: "row" },
+      el("button", { class: "btn ghost small", onclick: () => downloadBlob(new Blob([res.svg], { type: "image/svg+xml" }), name + ".svg") }, "Bajar SVG"),
+      el("button", { class: "btn ghost small", onclick: () => downloadBlob(png, name + ".png") }, "Bajar PNG"),
+      el("button", { class: "btn small", onclick: () => closeSheet() }, "Listo")),
+  ]);
 }
 function msSelectInUi() {
   R.ui.unselectAll?.();
