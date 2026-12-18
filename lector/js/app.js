@@ -390,6 +390,9 @@ async function createDoc(name, bytes) {
 
 $("#importBtn").onclick = () => $("#importInput").click();
 $("#scanBtn").onclick = () => openScan();
+$("#liquidBtn").onclick = () => { if (!R.pdf || !R.viewer) return;
+  openLiquid({ pdf: R.pdf, startPage: R.viewer.currentPageNumber, ui: { el, store, toast },
+    onClose: p => { if (R.viewer && p) R.viewer.currentPageNumber = p; } }); };
 function openScan(start = null) {
   scanSheet({ el, openSheet, closeSheet, toast, busy, pageOp,
     save: async (bytes, name) => {
@@ -5168,8 +5171,6 @@ function viewMenu() {
     menuItem("i-v-pagina", "Página por página", () => setView({ scroll: 3, spread: 0, scale: "page-fit" }), { on: v.scroll === 3 && v.spread === 0, sub: "Desliza a los costados para pasar de hoja" }),
     menuItem("i-v-revista", "Revista o libro", async () => { await setView({ scroll: 3, spread: 2, scale: "page-fit" }); checkBleed(); }, { on: v.scroll === 3 && v.spread === 2, sub: "A doble página, la hoja pasa como en una revista" }),
     menuItem("i-v-doble", "Doble página", () => setView({ scroll: 0, spread: 1, scale: "page-fit" }), { on: v.scroll === 0 && v.spread === 1 }),
-    menuItem("i-read", "Texto adaptado", () => { closeSheet(); openLiquid({ pdf: R.pdf, startPage: R.viewer.currentPageNumber, ui: { el, store, toast },
-      onClose: p => { if (R.viewer && p) R.viewer.currentPageNumber = p; } }); }, { sub: "El texto en letra grande, como un libro electrónico" }),
     menuItem("i-sound", R.sound ? "Sin sonido al pasar hoja" : "Sonido al pasar hoja", () => toggleSound(), { sub: "En Página por página y Revista o libro" }),
     menuItem("i-v-pagina", R.flat ? "Hojas que se doblan (3D)" : "Hojas planas, sin 3D", async () => {
       R.flat = !R.flat; await store.setPref("flatPages", R.flat);

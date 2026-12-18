@@ -791,3 +791,4 @@ svg.shape-stage{display:block;width:100%;height:auto;aspect-ratio:1;touch-action
 .liquid-body h2{font-size:1.45em}.liquid-body h3{font-size:1.15em}
 .liquid-sep{font:600 .72rem system-ui,sans-serif;letter-spacing:.06em;text-transform:uppercase;opacity:.45;margin:18px 0 10px;border-top:1px solid rgba(127,127,127,.25);padding-top:8px}
 .liquid-empty{opacity:.6;font-style:italic}
+#reader:not(.lectura) #liquidBtn{display:none}
