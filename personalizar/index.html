@@ -32,7 +32,9 @@ header p{color:var(--muted);max-width:34em}
 .layout{display:grid;gap:22px}
 @media(min-width:860px){.layout{grid-template-columns:minmax(0,5fr) minmax(0,6fr);align-items:start}.preview{position:sticky;top:16px}}
 .preview{background:var(--l);border-radius:26px;padding:16px;display:grid;gap:10px;transition:background .25s}
-.pages{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;align-items:start}
+.pages{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;align-items:start}
+.pages.withSample{grid-template-columns:repeat(3,minmax(0,1fr))}
+.sampleFig[hidden]{display:none}
 .pages .sample[hidden]{display:none}
 .pages figure{margin:0;display:grid;gap:6px;justify-items:center}
 .pages figcaption{font-size:13px;color:var(--d)}
@@ -314,7 +316,7 @@ footer{margin-top:28px;text-align:center;color:var(--muted);font-size:13px}
 <g id="cvHeart"><path style="fill:var(--a);stroke:var(--a)" fill-rule="evenodd" fill-opacity="1" stroke-width="0.8" stroke-linecap="round" stroke-linejoin="round" stroke-opacity="1" stroke-miterlimit="10" d="M 391.576153 422.958308 C 390.614046 423.760064 387.895898 425.598235 387.895898 427.119616 C 387.895898 428.719216 389.174796 429.360621 389.976552 429.360621 C 390.774397 429.360621 391.415801 428.879567 391.576153 428.081723 C 391.736504 428.879567 392.373997 429.360621 393.175753 429.360621 C 393.977509 429.360621 395.256407 428.719216 395.256407 427.119616 C 395.256407 425.598235 392.534348 423.760064 391.576153 422.958308 Z M 391.576153 422.958308 " transform="matrix(0.998785, 0, 0, -0.998785, 12.62244, 841.323135)"/></g><g id="cvExtra"></g></svg>
 <figcaption>Portada</figcaption></figure>
         <figure class="menuFig"><svg class="menu" id="menu" viewBox="0 0 595.2756 841.8898" role="img" aria-label="Menú de categorías"></svg><figcaption>Menú de categorías</figcaption></figure>
-        <figure class="sampleFig"><svg class="sample" data-t="pro" role="img" aria-label="Página de muestra" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 595.28 841.89">
+        <figure class="sampleFig" id="sampleFig" hidden><svg class="sample" data-t="pro" role="img" aria-label="Página de muestra" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 595.28 841.89">
 <defs>
 <g>
 <g id="im-glyph-0-0">
@@ -660,7 +662,7 @@ footer{margin-top:28px;text-align:center;color:var(--muted);font-size:13px}
 </clipPath>
 </defs>
 <g clip-path="url(#im-clip-0)">
-<path fill-rule="evenodd" fill="rgb(100%, 100%, 100%)" fill-opacity="1" d="M 0 841.328 L 594.555 841.328 L 594.555 0.453 L 0 0.453 Z M 0 841.328 "/>
+<path fill-rule="evenodd" fill="rgb(98.038%, 96.469%, 94.901%)" fill-opacity="1" d="M 0 841.328 L 594.555 841.328 L 594.555 0.453 L 0 0.453 Z M 0 841.328 "/>
 </g>
 <g style="fill:var(--im1)" fill-opacity="1">
 <use xlink:href="#im-glyph-0-0" x="52.574" y="64.376"/>
@@ -1776,7 +1778,7 @@ footer{margin-top:28px;text-align:center;color:var(--muted);font-size:13px}
 </clipPath>
 </defs>
 <g clip-path="url(#ct-clip-0)">
-<path fill-rule="evenodd" fill="rgb(100%, 100%, 100%)" fill-opacity="1" d="M 0 841.328 L 594.555 841.328 L 594.555 0.453 L 0 0.453 Z M 0 841.328 "/>
+<path fill-rule="evenodd" fill="rgb(98.038%, 96.469%, 94.901%)" fill-opacity="1" d="M 0 841.328 L 594.555 841.328 L 594.555 0.453 L 0 0.453 Z M 0 841.328 "/>
 </g>
 <g style="fill:var(--ct1)" fill-opacity="1">
 <use xlink:href="#ct-glyph-0-0" x="52.574" y="64.376"/>
@@ -2392,7 +2394,7 @@ footer{margin-top:28px;text-align:center;color:var(--muted);font-size:13px}
 </clipPath>
 </defs>
 <g clip-path="url(#en-clip-0)">
-<path fill-rule="evenodd" fill="rgb(100%, 100%, 100%)" fill-opacity="1" d="M 0 841.328 L 594.555 841.328 L 594.555 0.453 L 0 0.453 Z M 0 841.328 "/>
+<path fill-rule="evenodd" fill="rgb(98.038%, 96.469%, 94.901%)" fill-opacity="1" d="M 0 841.328 L 594.555 841.328 L 594.555 0.453 L 0 0.453 Z M 0 841.328 "/>
 </g>
 <g style="fill:var(--en1)" fill-opacity="1">
 <use xlink:href="#en-glyph-0-0" x="52.574" y="64.376"/>
@@ -3405,13 +3407,14 @@ function simSize() { $("simA4").classList.toggle("on", S.size === "A4"); $("simA
 simSize();
 function redraw() { drawCover(); drawMenu(); showSample(); update(); }
 
-const SAMPLE = {"pro": [["--im4", "t", 0.77, "#EBDCE7"], ["--im0", "s", 0.33, "#63427C"], ["--im5", "t", 0.89, "#F7EDF6"], ["--im2", "t", 0.64, "#DCCBD8"], ["--im3", "t", 0.65, "#DFC5E6"], ["--im1", "t", 0.0, "#9A61B7"]], "plus": [["--ct1", "t", 0.0, "#9A61B7"], ["--ct3", "t", 0.77, "#EBDCE7"], ["--ct4", "t", 0.89, "#F7EDF6"], ["--ct0", "s", 0.33, "#63427C"], ["--ct5", "t", 0.92, "#FAF1F6"], ["--ct2", "t", 0.65, "#DFC5E6"]], "ultra": [["--en2", "t", 0.77, "#EBDCE7"], ["--en1", "t", 0.0, "#9A61B7"], ["--en3", "t", 0.89, "#F7EDF6"], ["--en0", "s", 0.33, "#63427C"]]};
+const SAMPLE = {"pro": [["--im1", "t", 0.0, "#9A61B7"], ["--im3", "t", 0.65, "#DFC5E6"], ["--im4", "t", 0.77, "#EBDCE7"], ["--im0", "s", 0.33, "#63427C"], ["--im5", "t", 0.89, "#F7EDF6"], ["--im2", "t", 0.64, "#DCCBD8"]], "plus": [["--ct4", "t", 0.89, "#F7EDF6"], ["--ct3", "t", 0.77, "#EBDCE7"], ["--ct5", "t", 0.92, "#FAF1F6"], ["--ct1", "t", 0.0, "#9A61B7"], ["--ct0", "s", 0.33, "#63427C"], ["--ct2", "t", 0.65, "#DFC5E6"]], "ultra": [["--en0", "s", 0.33, "#63427C"], ["--en3", "t", 0.89, "#F7EDF6"], ["--en2", "t", 0.77, "#EBDCE7"], ["--en1", "t", 0.0, "#9A61B7"]]};
 const SAMPLE_NAME = { pro: "Impulse Box", plus: "Control de Tiempos", ultra: "Mi Energía" };
 function sampleColors(h) {
   const r = document.documentElement.style;
-  Object.values(SAMPLE).forEach(L => L.forEach(([v, kind, k, orig]) => r.setProperty(v, h === ORIG ? orig : kind === "t" ? tint(h, k) : shade(h, k))));
+  Object.values(SAMPLE).forEach(L => L.forEach(([v, kind, k, orig]) => r.setProperty(v, kind === "t" ? tint(h, k) : shade(h, k))));
 }
 function showSample() {
+  $("sampleFig").hidden = !hasKit(); $("pages").classList.toggle("withSample", hasKit() && !isKit());
   document.querySelectorAll("svg.sample").forEach(g => g.toggleAttribute("hidden", g.dataset.t !== T()));
   $("sampleCap").textContent = SAMPLE_NAME[T()];
 }
