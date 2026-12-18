@@ -570,7 +570,7 @@ public class TecladoService extends InputMethodService implements TecladoView.Oy
         rec.remove(e);
         rec.add(0, e);
         while (rec.size() > 32) rec.remove(rec.size() - 1);
-        prefs.edit().putString(Prefs.RECIENTES, TextUtils.join(" ", rec)).apply();
+        prefs.edit().putString(Prefs.RECIENTES, TextUtils.join("\n", rec) + "\n").apply();
     }
 
     // ---------- Frase como imagen ----------

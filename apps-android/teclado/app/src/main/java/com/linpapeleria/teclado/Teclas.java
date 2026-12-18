@@ -52,7 +52,11 @@ final class Teclas {
             case ",": return new String[]{";", ":", "'", "\"", "-", "_"};
             case "?": return new String[]{"¿", "‽"};
             case "!": return new String[]{"¡"};
-            case "-": return new String[]{"–", "—", "·", "•"};
+            case "-": return new String[]{"¬", "–", "—", "·", "•"};
+            case "¬": return new String[]{"¬¬", "¬_¬", "¬.¬"};
+            case "|": return new String[]{"¦", "‖"};
+            case "°": return new String[]{"•", "√", "π", "∆", "✓", "%"};
+            case "=": return new String[]{"≠", "≈", "±", "∞"};
             case "\"": return new String[]{"“", "”", "«", "»"};
             case "'": return new String[]{"‘", "’"};
             case "$": return new String[]{"€", "£", "¥", "¢"};
@@ -127,11 +131,11 @@ final class Teclas {
 
     static List<List<Tecla>> simbolos2(boolean cambiar) {
         List<List<Tecla>> filas = new ArrayList<>();
-        filas.add(fila("~ ` | • √ π ÷ × ¶ ∆"));
-        filas.add(fila("£ € ¥ ^ ° = { } \\ %"));
+        filas.add(fila("£ € ¥ ¢ © ® ™ ~ ¿ ¡"));
+        filas.add(fila("[ ] { } < > ^ ¬ | \\"));
         List<Tecla> f3 = new ArrayList<>();
         f3.add(esp("?123", SIMBOLOS, 1.5f));
-        f3.addAll(fila("© ® ™ ✓ [ ] < >"));
+        f3.addAll(fila("` ÷ × = § ¶ °"));
         f3.add(esp("⌫", BORRAR, 1.5f));
         filas.add(f3);
         filas.add(filaAbajo("simbolos", "ABC"));

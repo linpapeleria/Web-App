@@ -28,6 +28,7 @@ class EmojiPanel extends LinearLayout {
     private final GridView grilla;
     private String[] actuales = new String[0];
     private int grupo;
+    private boolean anchos; // emoticones armados: menos columnas y letra más chica
 
     EmojiPanel(Context c, int alto, TecladoView.Tema tema, String recientes, Oyente o) {
         super(c);
@@ -46,10 +47,13 @@ class EmojiPanel extends LinearLayout {
             final int n = i;
             TextView t = new TextView(c);
             t.setText(Emojis.PESTANAS[i]);
-            t.setTextSize(20);
+            boolean texto = i == Emojis.KAOMOJI || i == Emojis.KAWAII || i == Emojis.ASCII;
+            t.setTextSize(texto ? 15 : 20);
+            t.setTextColor(tema.letra);
             t.setGravity(Gravity.CENTER);
+            t.setPadding(texto ? (int) (10 * d) : 0, 0, texto ? (int) (10 * d) : 0, 0);
             t.setOnClickListener(v -> elegir(n));
-            pestanas.addView(t, new LinearLayout.LayoutParams((int) (46 * d), LayoutParams.MATCH_PARENT));
+            pestanas.addView(t, new LinearLayout.LayoutParams(texto ? LayoutParams.WRAP_CONTENT : (int) (46 * d), LayoutParams.MATCH_PARENT));
         }
 
         grilla = new GridView(c);
@@ -97,6 +101,9 @@ class EmojiPanel extends LinearLayout {
     private void elegir(int n) {
         grupo = n;
         actuales = Emojis.lista(n == 0 ? recientes : Emojis.GRUPOS[n]);
+        anchos = n == Emojis.KAOMOJI;
+        if (n == 0) for (String a : actuales) if (a.codePointCount(0, a.length()) > 4) anchos = true;
+        grilla.setNumColumns(anchos ? 3 : 8);
         for (int i = 0; i < pestanas.getChildCount(); i++) {
             View v = pestanas.getChildAt(i);
             if (i == n) {
@@ -121,7 +128,9 @@ class EmojiPanel extends LinearLayout {
         public View getView(int i, View v, ViewGroup p) {
             TextView t = v instanceof TextView ? (TextView) v : new TextView(getContext());
             t.setText(actuales[i]);
-            t.setTextSize(26);
+            t.setTextSize(anchos ? 15 : 26);
+            t.setTextColor(tema.letra);
+            t.setSingleLine(true);
             t.setGravity(Gravity.CENTER);
             t.setMinHeight((int) (44 * d));
             return t;
