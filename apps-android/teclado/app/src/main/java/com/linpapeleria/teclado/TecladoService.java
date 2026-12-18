@@ -27,7 +27,11 @@ import android.view.View;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
 import android.view.inputmethod.InputContentInfo;
+import android.view.inputmethod.InputMethodInfo;
 import android.view.inputmethod.InputMethodManager;
+import android.view.inputmethod.InputMethodSubtype;
+import android.os.Build;
+import android.os.IBinder;
 import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
@@ -39,6 +43,7 @@ import java.io.FileOutputStream;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 
 public class TecladoService extends InputMethodService implements TecladoView.Oyente {
 
@@ -72,6 +77,14 @@ public class TecladoService extends InputMethodService implements TecladoView.Oy
     private LinearLayout filaSugerencias;
     private boolean espacioAuto;
     private String[] ultimaCorreccion; // original, corregida, separador
+
+    // Búsqueda de emojis
+    private boolean buscando;
+    private final StringBuilder consulta = new StringBuilder();
+    private LinearLayout filaBusqueda;
+    private TextView vistaConsulta;
+    private LinearLayout resultados;
+    private Map<String, String> atajos;
 
     @Override
     public void onCreate() {
@@ -138,6 +151,9 @@ public class TecladoService extends InputMethodService implements TecladoView.Oy
 
         raiz.addView(armarBarra(), new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, (int) (44 * d)));
         raiz.addView(armarFilaFrase(), new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, (int) (46 * d)));
+        raiz.addView(armarFilaBusqueda(), new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, (int) (46 * d)));
+        buscando = false;
+        consulta.setLength(0);
 
         contenedor = new FrameLayout(this);
         teclado = new TecladoView(this);
@@ -149,6 +165,7 @@ public class TecladoService extends InputMethodService implements TecladoView.Oy
         portapapeles = null;
         aplicarUnaMano();
         dicc.recargarPropias();
+        atajos = Atajos.leer(this);
         aplicarModo();
         actualizarChips();
         actualizarFrase();
@@ -183,6 +200,10 @@ public class TecladoService extends InputMethodService implements TecladoView.Oy
             aplicarUnaMano();
         });
         barra.addView(mano, new LinearLayout.LayoutParams((int) (42 * d), LinearLayout.LayoutParams.MATCH_PARENT));
+
+        TextView mic = botonBarra("🎤");
+        mic.setOnClickListener(v -> { tocar(v); dictar(); });
+        barra.addView(mic, new LinearLayout.LayoutParams((int) (42 * d), LinearLayout.LayoutParams.MATCH_PARENT));
 
         TextView ajustes = botonBarra("⚙");
         ajustes.setOnClickListener(v -> {
@@ -242,6 +263,40 @@ public class TecladoService extends InputMethodService implements TecladoView.Oy
         lp.leftMargin = (int) (6 * d);
         filaFrase.addView(mandar, lp);
         return filaFrase;
+    }
+
+    private View armarFilaBusqueda() {
+        filaBusqueda = new LinearLayout(this);
+        filaBusqueda.setGravity(Gravity.CENTER_VERTICAL);
+        filaBusqueda.setPadding((int) (6 * d), (int) (3 * d), (int) (6 * d), (int) (3 * d));
+        filaBusqueda.setVisibility(View.GONE);
+
+        vistaConsulta = new TextView(this);
+        vistaConsulta.setTextSize(17);
+        vistaConsulta.setTextColor(tema.letra);
+        vistaConsulta.setHintTextColor(conOpacidad(tema.letra, 45));
+        vistaConsulta.setHint("🔍 Buscar emoji");
+        vistaConsulta.setSingleLine(true);
+        vistaConsulta.setEllipsize(TextUtils.TruncateAt.START);
+        vistaConsulta.setGravity(Gravity.CENTER_VERTICAL);
+        vistaConsulta.setPadding((int) (10 * d), 0, (int) (10 * d), 0);
+        GradientDrawable g = new GradientDrawable();
+        g.setColor(tema.tecla);
+        g.setCornerRadius(tema.bordesDp * d);
+        vistaConsulta.setBackground(g);
+        filaBusqueda.addView(vistaConsulta, new LinearLayout.LayoutParams((int) (130 * d), LinearLayout.LayoutParams.MATCH_PARENT));
+
+        HorizontalScrollView hs = new HorizontalScrollView(this);
+        hs.setHorizontalScrollBarEnabled(false);
+        resultados = new LinearLayout(this);
+        resultados.setGravity(Gravity.CENTER_VERTICAL);
+        hs.addView(resultados);
+        filaBusqueda.addView(hs, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f));
+
+        TextView cerrar = botonBarra("✕");
+        cerrar.setOnClickListener(v -> { tocar(v); terminarBusqueda(true); });
+        filaBusqueda.addView(cerrar, new LinearLayout.LayoutParams((int) (40 * d), LinearLayout.LayoutParams.MATCH_PARENT));
+        return filaBusqueda;
     }
 
     private void actualizarChips() {
@@ -325,7 +380,7 @@ public class TecladoService extends InputMethodService implements TecladoView.Oy
 
     private void actualizarFrase() {
         if (filaFrase == null) return;
-        filaFrase.setVisibility(modoFrase() ? View.VISIBLE : View.GONE);
+        filaFrase.setVisibility(modoFrase() && !buscando ? View.VISIBLE : View.GONE);
         if (modoFrase()) {
             vistaFrase.setTypeface(Letras.cargar(this, fuente));
             vistaFrase.setText(frase);
@@ -362,6 +417,7 @@ public class TecladoService extends InputMethodService implements TecladoView.Oy
             mayus = 0;
         }
         if (emojis != null || portapapeles != null) ocultarEmojis();
+        if (buscando) terminarBusqueda(false);
         aplicarModo();
         actualizarFrase();
         actualizarEspacio();
@@ -457,6 +513,7 @@ public class TecladoService extends InputMethodService implements TecladoView.Oy
 
     @Override
     public void onTecla(Teclas.Tecla t) {
+        if (buscando && teclaEnBusqueda(t)) return;
         if (t.codigo != Teclas.BORRAR && t.codigo != Teclas.SHIFT) ultimaCorreccion = null;
         if (t.codigo == Teclas.BORRAR && deshacerCorreccion()) return;
         switch (t.codigo) {
@@ -504,6 +561,7 @@ public class TecladoService extends InputMethodService implements TecladoView.Oy
 
     @Override
     public void onTexto(String s) {
+        if (buscando) { consulta.append(s); actualizarBusqueda(); return; }
         ultimaCorreccion = null;
         espacioAuto = false;
         if (mayus > 0 && modo == LETRAS) s = s.toUpperCase();
@@ -603,6 +661,7 @@ public class TecladoService extends InputMethodService implements TecladoView.Oy
             @Override public void onEmoji(String e) { escribirEmoji(e); }
             @Override public void onVolver() { ocultarEmojis(); }
             @Override public void onBorrar() { borrar(); }
+            @Override public void onBuscar() { empezarBusqueda(); }
         });
         teclado.setVisibility(View.GONE);
         contenedor.addView(emojis, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, alto));
@@ -630,6 +689,104 @@ public class TecladoService extends InputMethodService implements TecladoView.Oy
         rec.add(0, e);
         while (rec.size() > 32) rec.remove(rec.size() - 1);
         prefs.edit().putString(Prefs.RECIENTES, TextUtils.join("\n", rec) + "\n").apply();
+    }
+
+    // ---------- Búsqueda de emojis ----------
+
+    private void empezarBusqueda() {
+        ocultarEmojis();
+        buscando = true;
+        consulta.setLength(0);
+        modo = LETRAS;
+        mayus = 0;
+        aplicarModo();
+        teclado.setMayus(0);
+        filaFrase.setVisibility(View.GONE);
+        filaBusqueda.setVisibility(View.VISIBLE);
+        mostrarChips();
+        actualizarBusqueda();
+    }
+
+    private void terminarBusqueda(boolean volverAEmojis) {
+        buscando = false;
+        consulta.setLength(0);
+        if (filaBusqueda != null) filaBusqueda.setVisibility(View.GONE);
+        actualizarFrase();
+        actualizarMayus();
+        if (volverAEmojis) mostrarEmojis();
+    }
+
+    /** Mientras buscás, lo que tipeás va a la búsqueda y no a la app. */
+    private boolean teclaEnBusqueda(Teclas.Tecla t) {
+        switch (t.codigo) {
+            case Teclas.SHIFT: return false;
+            case Teclas.SIMBOLOS: case Teclas.SIMBOLOS2: case Teclas.LETRAS: return false;
+            case Teclas.BORRAR:
+                if (consulta.length() > 0) consulta.delete(inicioUltimo(consulta.toString()), consulta.length());
+                actualizarBusqueda();
+                return true;
+            case Teclas.ENTER: terminarBusqueda(false); return true;
+            case Teclas.EMOJI: terminarBusqueda(true); return true;
+            case Teclas.CAMBIAR: terminarBusqueda(false); return false;
+        }
+        if (t.texto != null) {
+            consulta.append(t.texto);
+            actualizarBusqueda();
+            return true;
+        }
+        return false;
+    }
+
+    private void actualizarBusqueda() {
+        if (vistaConsulta == null) return;
+        vistaConsulta.setText(consulta);
+        resultados.removeAllViews();
+        String q = consulta.toString().trim();
+        List<String> lista = q.isEmpty() ? new ArrayList<>() : EmojiBuscador.de(this).buscar(q, 60);
+        if (!q.isEmpty() && lista.isEmpty()) {
+            TextView nada = new TextView(this);
+            nada.setText("Sin resultados");
+            nada.setTextColor(conOpacidad(tema.letra, 60));
+            nada.setTextSize(14);
+            nada.setPadding((int) (10 * d), 0, 0, 0);
+            resultados.addView(nada);
+            return;
+        }
+        for (String e : lista) {
+            TextView t = new TextView(this);
+            t.setText(e);
+            t.setTextSize(24);
+            t.setGravity(Gravity.CENTER);
+            t.setOnClickListener(v -> { tocar(v); escribirEmoji(e); });
+            resultados.addView(t, new LinearLayout.LayoutParams((int) (44 * d), LinearLayout.LayoutParams.MATCH_PARENT));
+        }
+    }
+
+    // ---------- Dictado por voz ----------
+
+    /** Pasa al dictado por voz (el de Google u otro instalado) y después vuelve solo. */
+    private void dictar() {
+        InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+        if (imm == null) return;
+        for (InputMethodInfo info : imm.getEnabledInputMethodList()) {
+            if (info.getPackageName().equals(getPackageName())) continue;
+            List<InputMethodSubtype> subs = new ArrayList<>(imm.getEnabledInputMethodSubtypeList(info, true));
+            if (subs.isEmpty()) for (int i = 0; i < info.getSubtypeCount(); i++) subs.add(info.getSubtypeAt(i));
+            for (InputMethodSubtype st : subs) {
+                if (!"voice".equals(st.getMode())) continue;
+                try {
+                    if (Build.VERSION.SDK_INT >= 28) {
+                        switchInputMethod(info.getId(), st);
+                    } else {
+                        IBinder token = getWindow().getWindow() != null ? getWindow().getWindow().getAttributes().token : null;
+                        if (token == null) continue;
+                        imm.setInputMethodAndSubtype(token, info.getId(), st);
+                    }
+                    return;
+                } catch (Exception ignored) {}
+            }
+        }
+        Toast.makeText(this, "Activá el dictado por voz de Google en los teclados del celu", Toast.LENGTH_LONG).show();
     }
 
     // ---------- Frase como imagen ----------
@@ -738,7 +895,12 @@ public class TecladoService extends InputMethodService implements TecladoView.Oy
     // ---------- Sugerencias, corrector y diccionario personal ----------
 
     private boolean sugerenciasActivas() {
-        if (!prefs.getBoolean(Prefs.SUGERENCIAS, true) || campoSecreto || estilo > 0 || modoFrase()) return false;
+        return prefs.getBoolean(Prefs.SUGERENCIAS, true) && campoApto();
+    }
+
+    /** Un campo de texto común, donde tiene sentido sugerir (no contraseñas, mails ni direcciones). */
+    private boolean campoApto() {
+        if (campoSecreto || estilo > 0 || modoFrase() || buscando) return false;
         EditorInfo info = getCurrentInputEditorInfo();
         if (info == null) return false;
         int clase = info.inputType & InputType.TYPE_MASK_CLASS;
@@ -836,22 +998,29 @@ public class TecladoService extends InputMethodService implements TecladoView.Oy
 
     private void actualizarSugerencias() {
         if (filaSugerencias == null) return;
-        if (!sugerenciasActivas() || emojis != null || portapapeles != null) { mostrarChips(); return; }
+        if (!campoApto() || emojis != null || portapapeles != null) { mostrarChips(); return; }
         String w = leerPalabra();
         if (w.isEmpty()) { mostrarChips(); return; }
-        List<String> sug = dicc.sugerir(w);
+        boolean conSugerencias = sugerenciasActivas();
+        String atajo = atajos == null ? null : Atajos.buscar(atajos, w);
         List<String> mostrar = new ArrayList<>();
-        boolean conocida = dicc.conoce(w);
-        if (!conocida) mostrar.add("\u201C" + w + "\u201D");
-        for (String x : sug) {
-            if (mostrar.size() >= 3) break;
-            if (!mostrar.contains(x)) mostrar.add(x);
+        if (atajo != null) mostrar.add(atajo);
+        if (conSugerencias) {
+            List<String> sug = dicc.sugerir(w);
+            boolean conocida = dicc.conoce(w);
+            if (!conocida && atajo == null) mostrar.add("\u201C" + w + "\u201D");
+            for (String x : sug) {
+                if (mostrar.size() >= 3) break;
+                if (!mostrar.contains(x)) mostrar.add(x);
+            }
         }
-        if (mostrar.isEmpty()) { mostrarChips(); return; }
+        String emoji = conSugerencias ? EmojiBuscador.de(this).exacto(w) : null;
+        if (mostrar.isEmpty() && emoji == null) { mostrarChips(); return; }
         filaSugerencias.removeAllViews();
         for (int i = 0; i < mostrar.size(); i++) {
             final String texto = mostrar.get(i);
             final boolean literal = texto.startsWith("\u201C");
+            final boolean esAtajo = atajo != null && i == 0;
             final String palabra = literal ? w : texto;
             TextView t = new TextView(this);
             t.setText(texto);
@@ -860,9 +1029,10 @@ public class TecladoService extends InputMethodService implements TecladoView.Oy
             t.setGravity(Gravity.CENTER);
             t.setSingleLine(true);
             t.setEllipsize(TextUtils.TruncateAt.END);
-            if (i == (mostrar.size() > 1 && literal ? 1 : 0)) t.setTypeface(Typeface.DEFAULT_BOLD);
+            if (esAtajo || (atajo == null && i == (mostrar.size() > 1 && mostrar.get(0).startsWith("\u201C") ? 1 : 0))) t.setTypeface(Typeface.DEFAULT_BOLD);
             t.setOnClickListener(v -> { tocar(v); elegirSugerencia(palabra, literal); });
             t.setOnLongClickListener(v -> {
+                if (esAtajo) return true;
                 if (dicc.esPropia(palabra)) {
                     dicc.quitar(palabra);
                     Toast.makeText(this, "Quitada de tus palabras", Toast.LENGTH_SHORT).show();
@@ -871,6 +1041,14 @@ public class TecladoService extends InputMethodService implements TecladoView.Oy
                 return true;
             });
             filaSugerencias.addView(t, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f));
+        }
+        if (emoji != null) {
+            TextView te = new TextView(this);
+            te.setText(emoji);
+            te.setTextSize(20);
+            te.setGravity(Gravity.CENTER);
+            te.setOnClickListener(v -> { tocar(v); ponerEmojiDespues(emoji); });
+            filaSugerencias.addView(te, new LinearLayout.LayoutParams((int) (44 * d), LinearLayout.LayoutParams.MATCH_PARENT));
         }
         chipsScroll.setVisibility(View.GONE);
         filaSugerencias.setVisibility(View.VISIBLE);
@@ -889,6 +1067,20 @@ public class TecladoService extends InputMethodService implements TecladoView.Oy
         ultimaCorreccion = null;
         if (mayus == 1) mayus = 0;
         actualizarMayus();
+    }
+
+    /** Deja la palabra y le agrega el emoji al lado: "gato 🐱". */
+    private void ponerEmojiDespues(String emoji) {
+        InputConnection ic = getCurrentInputConnection();
+        if (ic == null) return;
+        ic.commitText(" " + emoji + " ", 1);
+        espacioAuto = true;
+        ultimaCorreccion = null;
+        List<String> rec = new ArrayList<>(Arrays.asList(Emojis.lista(prefs.getString(Prefs.RECIENTES, ""))));
+        rec.remove(emoji);
+        rec.add(0, emoji);
+        while (rec.size() > 32) rec.remove(rec.size() - 1);
+        prefs.edit().putString(Prefs.RECIENTES, TextUtils.join("\n", rec) + "\n").apply();
     }
 
     // ---------- Portapapeles y modo a una mano ----------

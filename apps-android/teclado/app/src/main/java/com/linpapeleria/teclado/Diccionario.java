@@ -164,6 +164,18 @@ final class Diccionario {
         if (propias.add(w)) { guardarPropias(); reindexar(); }
     }
 
+    /** Suma varias de una vez (al cargar una copia). Devuelve cuántas eran nuevas. */
+    synchronized int agregarVarias(List<String> ws) {
+        int n = 0;
+        for (String w : ws) {
+            w = w.trim();
+            if (w.isEmpty() || w.length() > 40) continue;
+            if (propias.add(w)) n++;
+        }
+        if (n > 0) { guardarPropias(); reindexar(); }
+        return n;
+    }
+
     synchronized void quitar(String w) {
         boolean cambio = propias.remove(w) | propias.remove(w.toLowerCase(Locale.ROOT));
         if (cambio) { guardarPropias(); reindexar(); }

@@ -18,6 +18,7 @@ class EmojiPanel extends LinearLayout {
         void onEmoji(String e);
         void onVolver();
         void onBorrar();
+        void onBuscar();
     }
 
     private final float d;
@@ -71,8 +72,11 @@ class EmojiPanel extends LinearLayout {
         LinearLayout abajo = new LinearLayout(c);
         abajo.setGravity(Gravity.CENTER_VERTICAL);
         abajo.addView(boton("ABC", v -> oyente.onVolver()), new LayoutParams(0, (int) (40 * d), 1.5f));
-        View hueco = new View(c);
-        abajo.addView(hueco, new LayoutParams(0, 1, 5f));
+        View h1 = new View(c);
+        abajo.addView(h1, new LayoutParams(0, 1, 0.3f));
+        abajo.addView(boton("🔍 Buscar", v -> oyente.onBuscar()), new LayoutParams(0, (int) (40 * d), 4.4f));
+        View h2 = new View(c);
+        abajo.addView(h2, new LayoutParams(0, 1, 0.3f));
         TextView borrar = boton("⌫", null);
         borrar.setOnClickListener(v -> oyente.onBorrar());
         borrar.setOnLongClickListener(v -> { for (int i = 0; i < 6; i++) oyente.onBorrar(); return true; });

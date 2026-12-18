@@ -29,16 +29,22 @@ import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 
 /** Pantalla de la app: activar el teclado, subir letras y elegir el diseño. */
 public class Ajustes extends Activity {
 
-    private static final int PEDIR_LETRA = 1, PEDIR_FOTO = 2;
+    private static final int PEDIR_LETRA = 1, PEDIR_FOTO = 2, GUARDAR_COPIA = 3, CARGAR_COPIA = 4;
 
     private static final int[] PALETA = {
             0xFFFFFFFF, 0xFFF3EEF5, 0xFFEDE7F6, 0xFFDCD3E3, 0xFFF8BBD0, 0xFFF48FB1, 0xFFE1BEE7, 0xFFCE93D8,
@@ -150,7 +156,22 @@ public class Ajustes extends Activity {
         interruptor("Sugerencias", Prefs.SUGERENCIAS, true);
         interruptor("Corrector automático", Prefs.AUTOCORRECCION, false);
         filaOpcion("Tus palabras", "", v -> verPalabras());
-        TextView creditos = texto("Diccionario de español e inglés: FrequencyWords, de Hermit Dave (CC BY-SA 4.0).", 12);
+        filaOpcion("Atajos de texto", "", v -> verAtajos());
+        filaOpcion("Guardar copia", "", v -> {
+            Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+            i.addCategory(Intent.CATEGORY_OPENABLE);
+            i.setType("text/plain");
+            i.putExtra(Intent.EXTRA_TITLE, "teclado-copia.txt");
+            startActivityForResult(i, GUARDAR_COPIA);
+        });
+        filaOpcion("Cargar copia", "", v -> {
+            Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            i.addCategory(Intent.CATEGORY_OPENABLE);
+            i.setType("*/*");
+            i.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"text/plain", "application/octet-stream"});
+            startActivityForResult(i, CARGAR_COPIA);
+        });
+        TextView creditos = texto("Diccionario de español e inglés: FrequencyWords, de Hermit Dave (CC BY-SA 4.0). Nombres de emojis: Unicode CLDR.", 12);
         creditos.setTextColor(0xFF8A8090);
 
         // Al tocar
@@ -428,6 +449,21 @@ public class Ajustes extends Activity {
             else Toast.makeText(this, n == 1 ? "Letra agregada" : n + " letras agregadas", Toast.LENGTH_SHORT).show();
             Prefs.cambio(this);
             cargarLetras();
+        } else if (pedido == GUARDAR_COPIA) {
+            try {
+                guardarCopia(uri);
+                Toast.makeText(this, "Copia guardada", Toast.LENGTH_SHORT).show();
+            } catch (Exception e) {
+                Toast.makeText(this, "No se pudo guardar la copia", Toast.LENGTH_LONG).show();
+            }
+        } else if (pedido == CARGAR_COPIA) {
+            try {
+                String r = cargarCopia(uri);
+                Prefs.cambio(this);
+                Toast.makeText(this, r, Toast.LENGTH_LONG).show();
+            } catch (Exception e) {
+                Toast.makeText(this, "No se pudo leer esa copia", Toast.LENGTH_LONG).show();
+            }
         } else if (pedido == PEDIR_FOTO) {
             try {
                 guardarFoto(uri);
@@ -509,5 +545,106 @@ public class Ajustes extends Activity {
                     }
                 })
                 .show();
+    }
+
+    // ---------- Atajos de texto ----------
+
+    private void verAtajos() {
+        Map<String, String> lista = Atajos.leer(this);
+        LinearLayout caja = new LinearLayout(this);
+        caja.setOrientation(LinearLayout.VERTICAL);
+        caja.setPadding(px(20), px(8), px(20), 0);
+        EditText atajo = new EditText(this);
+        atajo.setHint("Atajo (ej: lpd)");
+        atajo.setSingleLine(true);
+        caja.addView(atajo);
+        EditText texto = new EditText(this);
+        texto.setHint("Texto (ej: Lin Papelería Digital)");
+        caja.addView(texto);
+        ScrollView sv = new ScrollView(this);
+        LinearLayout filas = new LinearLayout(this);
+        filas.setOrientation(LinearLayout.VERTICAL);
+        sv.addView(filas);
+        caja.addView(sv, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, px(220)));
+        for (Map.Entry<String, String> e : lista.entrySet()) {
+            LinearLayout fila = new LinearLayout(this);
+            fila.setGravity(Gravity.CENTER_VERTICAL);
+            TextView t = new TextView(this);
+            t.setText(e.getKey() + " → " + e.getValue());
+            t.setTextSize(16);
+            t.setMaxLines(2);
+            fila.addView(t, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+            TextView x = new TextView(this);
+            x.setText("✕");
+            x.setTextSize(18);
+            x.setPadding(px(14), px(8), px(6), px(8));
+            final String clave = e.getKey();
+            x.setOnClickListener(v -> { Atajos.quitar(this, clave); filas.removeView(fila); Prefs.cambio(this); });
+            fila.addView(x);
+            filas.addView(fila);
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("Atajos de texto")
+                .setView(caja)
+                .setPositiveButton("Listo", (dlg, n) -> {
+                    String a = Atajos.limpiarAtajo(atajo.getText().toString());
+                    String t = texto.getText().toString().trim();
+                    if (!a.isEmpty() && !t.isEmpty()) {
+                        Atajos.agregar(this, a, t);
+                        Prefs.cambio(this);
+                    } else if (!atajo.getText().toString().trim().isEmpty() || !t.isEmpty()) {
+                        Toast.makeText(this, "El atajo va solo con letras, y con su texto", Toast.LENGTH_LONG).show();
+                    }
+                })
+                .show();
+    }
+
+    // ---------- Copia de tus palabras y atajos ----------
+
+    private void guardarCopia(Uri uri) throws Exception {
+        StringBuilder sb = new StringBuilder();
+        sb.append("[palabras]\n");
+        for (String w : Diccionario.de(this).propias()) sb.append(w).append('\n');
+        sb.append("[atajos]\n");
+        for (Map.Entry<String, String> e : Atajos.leer(this).entrySet()) {
+            sb.append(e.getKey()).append('\t').append(e.getValue().replace("\n", "\\n")).append('\n');
+        }
+        try (OutputStream out = getContentResolver().openOutputStream(uri, "wt")) {
+            if (out == null) throw new Exception("copia");
+            out.write(sb.toString().getBytes(StandardCharsets.UTF_8));
+        }
+    }
+
+    private String cargarCopia(Uri uri) throws Exception {
+        Diccionario dicc = Diccionario.de(this);
+        if (!dicc.listo()) return "Cargando el diccionario, probá en un momento";
+        List<String> palabras = new ArrayList<>();
+        Map<String, String> atajos = Atajos.leer(this);
+        int atajosNuevos = 0;
+        String seccion = "";
+        int leidas = 0;
+        try (BufferedReader r = new BufferedReader(new InputStreamReader(getContentResolver().openInputStream(uri), StandardCharsets.UTF_8))) {
+            String l;
+            while ((l = r.readLine()) != null && leidas++ < 20000) {
+                String t = l.trim();
+                if (t.equals("[palabras]") || t.equals("[atajos]")) { seccion = t; continue; }
+                if (t.isEmpty()) continue;
+                if (seccion.equals("[atajos]")) {
+                    int tab = l.indexOf('\t');
+                    if (tab <= 0) continue;
+                    String a = Atajos.limpiarAtajo(l.substring(0, tab));
+                    String v = l.substring(tab + 1).replace("\\n", "\n").trim();
+                    if (a.isEmpty() || v.isEmpty()) continue;
+                    if (!v.equals(atajos.get(a))) atajosNuevos++;
+                    atajos.put(a, v);
+                } else if (seccion.equals("[palabras]")) {
+                    palabras.add(t);
+                }
+            }
+        }
+        if (seccion.isEmpty()) return "Ese archivo no es una copia del teclado";
+        int nuevas = dicc.agregarVarias(palabras);
+        Atajos.guardar(this, atajos);
+        return "Listo: " + nuevas + (nuevas == 1 ? " palabra" : " palabras") + " y " + atajosNuevos + (atajosNuevos == 1 ? " atajo" : " atajos");
     }
 }
