@@ -145,6 +145,14 @@ public class Ajustes extends Activity {
         filaColor("Color de la letra", Prefs.IMG_LETRA);
         filaColor("Fondo", Prefs.IMG_FONDO, true);
 
+        // Escritura
+        titulo("Escritura");
+        interruptor("Sugerencias", Prefs.SUGERENCIAS, true);
+        interruptor("Corrector automático", Prefs.AUTOCORRECCION, true);
+        filaOpcion("Tus palabras", "", v -> verPalabras());
+        TextView creditos = texto("Diccionario de español e inglés: FrequencyWords, de Hermit Dave (CC BY-SA 4.0).", 12);
+        creditos.setTextColor(0xFF8A8090);
+
         // Al tocar
         titulo("Al tocar");
         interruptor("Vibrar", Prefs.VIBRAR, true);
@@ -446,5 +454,60 @@ public class Ajustes extends Activity {
             bmp.compress(Bitmap.CompressFormat.JPEG, 88, out);
         }
         bmp.recycle();
+    }
+
+    // ---------- Tus palabras ----------
+
+    private void verPalabras() {
+        Diccionario dicc = Diccionario.de(this);
+        if (!dicc.listo()) {
+            Toast.makeText(this, "Cargando el diccionario, probá en un momento", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        List<String> lista = dicc.propias();
+        LinearLayout caja = new LinearLayout(this);
+        caja.setOrientation(LinearLayout.VERTICAL);
+        caja.setPadding(px(20), px(8), px(20), 0);
+        EditText nueva = new EditText(this);
+        nueva.setHint("Agregar palabra");
+        nueva.setSingleLine(true);
+        caja.addView(nueva);
+        ScrollView sv = new ScrollView(this);
+        LinearLayout filas = new LinearLayout(this);
+        filas.setOrientation(LinearLayout.VERTICAL);
+        sv.addView(filas);
+        caja.addView(sv, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, px(260)));
+        if (lista.isEmpty()) {
+            TextView t = new TextView(this);
+            t.setText("Todavía no hay palabras. Se suman solas cuando escribís una dos veces.");
+            t.setPadding(0, px(10), 0, px(10));
+            filas.addView(t);
+        }
+        for (String w : lista) {
+            LinearLayout fila = new LinearLayout(this);
+            fila.setGravity(Gravity.CENTER_VERTICAL);
+            TextView t = new TextView(this);
+            t.setText(w);
+            t.setTextSize(17);
+            fila.addView(t, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+            TextView x = new TextView(this);
+            x.setText("✕");
+            x.setTextSize(18);
+            x.setPadding(px(14), px(8), px(6), px(8));
+            x.setOnClickListener(v -> { dicc.quitar(w); filas.removeView(fila); Prefs.cambio(this); });
+            fila.addView(x);
+            filas.addView(fila);
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("Tus palabras")
+                .setView(caja)
+                .setPositiveButton("Listo", (dlg, n) -> {
+                    String w = nueva.getText().toString().trim();
+                    if (!w.isEmpty()) {
+                        for (String p : w.split("[\\s,]+")) dicc.agregar(p);
+                        Prefs.cambio(this);
+                    }
+                })
+                .show();
     }
 }

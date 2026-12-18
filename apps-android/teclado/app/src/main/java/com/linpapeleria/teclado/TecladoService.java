@@ -65,11 +65,19 @@ public class TecladoService extends InputMethodService implements TecladoView.Oy
     private final StringBuilder frase = new StringBuilder();
     private boolean campoSecreto;
 
+    // Sugerencias y corrector
+    private Diccionario dicc;
+    private HorizontalScrollView chipsScroll;
+    private LinearLayout filaSugerencias;
+    private boolean espacioAuto;
+    private String[] ultimaCorreccion; // original, corregida, separador
+
     @Override
     public void onCreate() {
         super.onCreate();
         prefs = Prefs.de(this);
         d = getResources().getDisplayMetrics().density;
+        dicc = Diccionario.de(this);
     }
 
     @Override
@@ -112,6 +120,7 @@ public class TecladoService extends InputMethodService implements TecladoView.Oy
         contenedor.addView(teclado);
         raiz.addView(contenedor, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
         emojis = null;
+        dicc.recargarPropias();
         aplicarModo();
         actualizarChips();
         actualizarFrase();
@@ -153,6 +162,12 @@ public class TecladoService extends InputMethodService implements TecladoView.Oy
         chips.setGravity(Gravity.CENTER_VERTICAL);
         hs.addView(chips);
         barra.addView(hs, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f));
+        chipsScroll = hs;
+
+        filaSugerencias = new LinearLayout(this);
+        filaSugerencias.setGravity(Gravity.CENTER_VERTICAL);
+        filaSugerencias.setVisibility(View.GONE);
+        barra.addView(filaSugerencias, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f));
         return barra;
     }
 
@@ -317,12 +332,16 @@ public class TecladoService extends InputMethodService implements TecladoView.Oy
         aplicarLetraTeclas();
         actualizarEnter(info);
         actualizarMayus();
+        espacioAuto = false;
+        ultimaCorreccion = null;
+        actualizarSugerencias();
     }
 
     @Override
     public void onUpdateSelection(int oldSelStart, int oldSelEnd, int newSelStart, int newSelEnd, int cStart, int cEnd) {
         super.onUpdateSelection(oldSelStart, oldSelEnd, newSelStart, newSelEnd, cStart, cEnd);
         actualizarMayus();
+        actualizarSugerencias();
     }
 
     private void aplicarModo() {
@@ -402,6 +421,8 @@ public class TecladoService extends InputMethodService implements TecladoView.Oy
 
     @Override
     public void onTecla(Teclas.Tecla t) {
+        if (t.codigo != Teclas.BORRAR && t.codigo != Teclas.SHIFT) ultimaCorreccion = null;
+        if (t.codigo == Teclas.BORRAR && deshacerCorreccion()) return;
         switch (t.codigo) {
             case Teclas.SHIFT: {
                 long ahora = System.currentTimeMillis();
@@ -423,6 +444,17 @@ public class TecladoService extends InputMethodService implements TecladoView.Oy
         if (t.texto != null) {
             String s = t.texto;
             if (mayus > 0 && modo == LETRAS) s = s.toUpperCase();
+            if (esSeparador(s)) {
+                if (espacioAuto && esPuntuacion(s) && quitarEspacioAntes()) {
+                    escribir(s + " ");
+                    espacioAuto = true;
+                    if (mayus == 1) mayus = 0;
+                    actualizarMayus();
+                    return;
+                }
+                corregirPalabra(s);
+            }
+            espacioAuto = false;
             escribir(s);
             if (mayus == 1) mayus = 0;
             // después de escribir un espacio tras un símbolo, vuelve a las letras
@@ -436,6 +468,8 @@ public class TecladoService extends InputMethodService implements TecladoView.Oy
 
     @Override
     public void onTexto(String s) {
+        ultimaCorreccion = null;
+        espacioAuto = false;
         if (mayus > 0 && modo == LETRAS) s = s.toUpperCase();
         escribir(s);
         if (mayus == 1) mayus = 0;
@@ -489,6 +523,8 @@ public class TecladoService extends InputMethodService implements TecladoView.Oy
     }
 
     private void enter() {
+        ultimaCorreccion = null;
+        espacioAuto = false;
         if (modoFrase()) {
             frase.append('\n');
             actualizarFrase();
@@ -674,5 +710,161 @@ public class TecladoService extends InputMethodService implements TecladoView.Oy
         }
         bmp.recycle();
         return f;
+    }
+
+    // ---------- Sugerencias, corrector y diccionario personal ----------
+
+    private boolean sugerenciasActivas() {
+        if (!prefs.getBoolean(Prefs.SUGERENCIAS, true) || campoSecreto || estilo > 0 || modoFrase()) return false;
+        EditorInfo info = getCurrentInputEditorInfo();
+        if (info == null) return false;
+        int clase = info.inputType & InputType.TYPE_MASK_CLASS;
+        int variacion = info.inputType & InputType.TYPE_MASK_VARIATION;
+        if (clase != InputType.TYPE_CLASS_TEXT) return false;
+        if ((info.inputType & InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS) != 0) return false;
+        return variacion != InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS
+                && variacion != InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS
+                && variacion != InputType.TYPE_TEXT_VARIATION_URI
+                && variacion != InputType.TYPE_TEXT_VARIATION_FILTER;
+    }
+
+    private static boolean esLetraDePalabra(int c) {
+        return Character.isLetter(c) || c == '\'';
+    }
+
+    /** La palabra que está justo antes del cursor, o "" si el cursor está en el medio de una palabra. */
+    private String leerPalabra() {
+        InputConnection ic = getCurrentInputConnection();
+        if (ic == null) return "";
+        CharSequence despues = ic.getTextAfterCursor(1, 0);
+        if (despues != null && despues.length() > 0 && esLetraDePalabra(despues.charAt(0))) return "";
+        CharSequence antes = ic.getTextBeforeCursor(48, 0);
+        if (antes == null) return "";
+        String s = antes.toString();
+        int i = s.length();
+        while (i > 0) {
+            int c = s.codePointBefore(i);
+            if (!esLetraDePalabra(c)) break;
+            i -= Character.charCount(c);
+        }
+        String w = s.substring(i);
+        while (w.startsWith("'")) w = w.substring(1);
+        return w;
+    }
+
+    private static boolean esSeparador(String s) {
+        return s.equals(" ") || esPuntuacion(s);
+    }
+
+    private static boolean esPuntuacion(String s) {
+        return s.length() == 1 && ".,;:!?".contains(s);
+    }
+
+    private boolean quitarEspacioAntes() {
+        InputConnection ic = getCurrentInputConnection();
+        if (ic == null) return false;
+        CharSequence a = ic.getTextBeforeCursor(1, 0);
+        if (a == null || !a.toString().equals(" ")) return false;
+        ic.deleteSurroundingText(1, 0);
+        return true;
+    }
+
+    /** Al terminar una palabra: la corrige si hace falta, o la cuenta para aprenderla. */
+    private void corregirPalabra(String separador) {
+        if (!sugerenciasActivas()) return;
+        String w = leerPalabra();
+        if (w.isEmpty()) return;
+        String c = prefs.getBoolean(Prefs.AUTOCORRECCION, true) ? dicc.corregir(w) : null;
+        InputConnection ic = getCurrentInputConnection();
+        if (c != null && !c.equals(w) && ic != null) {
+            ic.beginBatchEdit();
+            ic.deleteSurroundingText(w.length(), 0);
+            ic.commitText(c, 1);
+            ic.endBatchEdit();
+            ultimaCorreccion = new String[]{w, c, separador};
+        } else if (dicc.listo()) {
+            dicc.contar(w, prefs);
+        }
+    }
+
+    /** Borrar justo después de una corrección vuelve a lo que habías escrito, y aprende esa palabra. */
+    private boolean deshacerCorreccion() {
+        String[] u = ultimaCorreccion;
+        ultimaCorreccion = null;
+        if (u == null || modoFrase()) return false;
+        InputConnection ic = getCurrentInputConnection();
+        if (ic == null) return false;
+        String esperado = u[1] + u[2];
+        CharSequence antes = ic.getTextBeforeCursor(esperado.length(), 0);
+        if (antes == null || !antes.toString().equals(esperado)) return false;
+        ic.beginBatchEdit();
+        ic.deleteSurroundingText(esperado.length(), 0);
+        ic.commitText(u[0], 1);
+        ic.endBatchEdit();
+        dicc.agregar(u[0]);
+        return true;
+    }
+
+    private void mostrarChips() {
+        if (chipsScroll == null) return;
+        chipsScroll.setVisibility(View.VISIBLE);
+        filaSugerencias.setVisibility(View.GONE);
+    }
+
+    private void actualizarSugerencias() {
+        if (filaSugerencias == null) return;
+        if (!sugerenciasActivas() || emojis != null) { mostrarChips(); return; }
+        String w = leerPalabra();
+        if (w.isEmpty()) { mostrarChips(); return; }
+        List<String> sug = dicc.sugerir(w);
+        List<String> mostrar = new ArrayList<>();
+        boolean conocida = dicc.conoce(w);
+        if (!conocida) mostrar.add("\u201C" + w + "\u201D");
+        for (String x : sug) {
+            if (mostrar.size() >= 3) break;
+            if (!mostrar.contains(x)) mostrar.add(x);
+        }
+        if (mostrar.isEmpty()) { mostrarChips(); return; }
+        filaSugerencias.removeAllViews();
+        for (int i = 0; i < mostrar.size(); i++) {
+            final String texto = mostrar.get(i);
+            final boolean literal = texto.startsWith("\u201C");
+            final String palabra = literal ? w : texto;
+            TextView t = new TextView(this);
+            t.setText(texto);
+            t.setTextSize(17);
+            t.setTextColor(tema.letra);
+            t.setGravity(Gravity.CENTER);
+            t.setSingleLine(true);
+            t.setEllipsize(TextUtils.TruncateAt.END);
+            if (i == (mostrar.size() > 1 && literal ? 1 : 0)) t.setTypeface(Typeface.DEFAULT_BOLD);
+            t.setOnClickListener(v -> { tocar(v); elegirSugerencia(palabra, literal); });
+            t.setOnLongClickListener(v -> {
+                if (dicc.esPropia(palabra)) {
+                    dicc.quitar(palabra);
+                    Toast.makeText(this, "Quitada de tus palabras", Toast.LENGTH_SHORT).show();
+                    actualizarSugerencias();
+                }
+                return true;
+            });
+            filaSugerencias.addView(t, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f));
+        }
+        chipsScroll.setVisibility(View.GONE);
+        filaSugerencias.setVisibility(View.VISIBLE);
+    }
+
+    private void elegirSugerencia(String palabra, boolean literal) {
+        InputConnection ic = getCurrentInputConnection();
+        if (ic == null) return;
+        String w = leerPalabra();
+        ic.beginBatchEdit();
+        if (!w.isEmpty()) ic.deleteSurroundingText(w.length(), 0);
+        ic.commitText(palabra + " ", 1);
+        ic.endBatchEdit();
+        if (literal) dicc.agregar(palabra);
+        espacioAuto = true;
+        ultimaCorreccion = null;
+        if (mayus == 1) mayus = 0;
+        actualizarMayus();
     }
 }

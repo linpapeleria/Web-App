@@ -24,6 +24,8 @@ final class Prefs {
     static final String FUENTE = "fuente";        // archivo de letra elegido para frases, "" = ninguna
     static final String RECIENTES = "emojis_recientes";
     static final String VERSION = "version";
+    static final String SUGERENCIAS = "sugerencias";
+    static final String AUTOCORRECCION = "autocorreccion";
 
     static SharedPreferences de(Context c) {
         return c.getSharedPreferences("teclado", Context.MODE_PRIVATE);
