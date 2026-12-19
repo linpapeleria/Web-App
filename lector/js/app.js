@@ -5704,10 +5704,20 @@ async function exportFlipbook(a, b, nm) {
 }
 
 /* ---------- video: las hojas pasando, o el recorrido que se grabó ---------- */
-const VIDEO_SIZES = [["vertical", "Vertical (reels)", 1080, 1920], ["cuadrado", "Cuadrado", 1080, 1080], ["horizontal", "Horizontal", 1920, 1080]];
+const VIDEO_SIZES = [["cuaderno", "Solo el cuaderno", 0, 0], ["vertical", "Vertical (reels)", 1080, 1920], ["cuadrado", "Cuadrado", 1080, 1080], ["horizontal", "Horizontal", 1920, 1080]];
+// "Solo el cuaderno": el cuadro mide lo mismo que el cuaderno abierto, en alta resolución y sin fondo de color
+const VIDEO_PAGE_W = 1100;
+function videoDims(size, cvs, scale = 1) {
+  const v = VIDEO_SIZES.find(x => x[0] === size) || VIDEO_SIZES[1];
+  if (v[0] !== "cuaderno") return { VW: v[2], VH: v[3], bg: "#EFEAF0", margin: 0.05, pageW: Math.min(1400, Math.round(Math.min(v[2] * 0.45, v[3] * 0.9 / 1.3) * 2)) };
+  const p = cvs?.[0], a = p ? p.height / p.width : 1.414, pw = VIDEO_PAGE_W * scale, m = 0.025;
+  const even = x => Math.round(x / 2) * 2;
+  const VW = even(2 * pw / (1 - 2 * m)), VH = even(pw * a + 2 * m * VW);
+  return { VW, VH, bg: "#FFFFFF", margin: m, pageW: VIDEO_PAGE_W };
+}
 async function videoSheet({ from, to, name, tour = null }) {
   const pref = (await store.getPref("videoOpts", null)) || {};
-  let size = pref.size || "vertical";
+  let size = VIDEO_SIZES.some(x => x[0] === pref.size) ? pref.size : "cuaderno";
   const snd = el("input", { type: "checkbox" }); snd.checked = pref.sound !== false;
   const chips = el("div", { class: "chips" }, ...VIDEO_SIZES.map(([k, t]) => el("button", { class: "chip", "data-k": k, "aria-pressed": String(k === size), text: t, onclick: () => {
     size = k; chips.querySelectorAll(".chip").forEach(c => c.setAttribute("aria-pressed", String(c.dataset.k === k))); } })));
@@ -5751,21 +5761,29 @@ function videoTimeline(fb, tour, first, count) {
   return seg;
 }
 async function buildVideoOffline({ from, to, name, size, sound, tour }) {
-  const [, , VW, VH] = VIDEO_SIZES.find(x => x[0] === size) || VIDEO_SIZES[0];
-  const vcodecs = ["avc1.640028", "avc1.4d0028", "avc1.420028", "avc1.640032", "avc1.42e01f"];
-  let vcfg = null;
-  for (const codec of vcodecs) {
-    const c = { codec, width: VW, height: VH, bitrate: 6e6, framerate: 30 };
-    try { if ((await VideoEncoder.isConfigSupported(c)).supported) { vcfg = c; break; } } catch {}
-  }
-  if (!vcfg) return false;
+  const vcodecs = ["avc1.640033", "avc1.4d0033", "avc1.420033", "avc1.640028", "avc1.4d0028", "avc1.420028", "avc1.42e01f"];
+  const findCfg = async (w, h) => {
+    for (const codec of vcodecs) {
+      const c = { codec, width: w, height: h, bitrate: Math.round(Math.min(20e6, w * h * 30 * 0.2)), framerate: 30 };
+      try { if ((await VideoEncoder.isConfigSupported(c)).supported) return c; } catch {}
+    }
+    return null;
+  };
+  if (size !== "cuaderno") { const d = videoDims(size); if (!(await findCfg(d.VW, d.VH))) return false; }
   const { Muxer, ArrayBufferTarget } = await import("../vendor/mp4-muxer.mjs");
   busy(true, "Preparando las hojas…");
-  const maxW = Math.min(1000, Math.round(Math.min(VW * 0.45, VH * 0.9 / 1.3) * 1.4));
-  const cvs = await exportPageImages(from, to, maxW, (i, n) => busy(true, `Preparando las hojas… ${i} de ${n}`));
+  const cvs = await exportPageImages(from, to, videoDims(size).pageW, (i, n) => busy(true, `Preparando las hojas… ${i} de ${n}`));
+  // si el celu no puede codificar tan grande, se achica hasta que entre
+  let dims = null, vcfg = null;
+  for (const sc of [1, 0.85, 0.7, 0.55]) {
+    dims = videoDims(size, cvs, sc); vcfg = await findCfg(dims.VW, dims.VH);
+    if (vcfg || size !== "cuaderno") break;
+  }
+  if (!vcfg) { busy(false); return false; }
+  const { VW, VH } = dims;
   const canvas = document.createElement("canvas");
   let clock = 0;
-  const fb = FlipBook(canvas, cvs, { bg: "#EFEAF0", margin: 0.05, clock: () => clock });
+  const fb = FlipBook(canvas, cvs, { bg: dims.bg, margin: dims.margin, clock: () => clock });
   fb.resize(VW, VH, 1);
   const seg = videoTimeline(fb, tour, from, cvs.length);
   const total = seg.reduce((t, x) => t + (x.hold || 0) + (x.ms || 0), 0);
@@ -5839,11 +5857,11 @@ async function buildVideoOffline({ from, to, name, size, sound, tour }) {
 }
 async function recordVideoLive({ from, to, name, size, sound, tour }) {
   if (!window.MediaRecorder || !HTMLCanvasElement.prototype.captureStream) { toast("Este navegador no puede grabar video", 4000); return; }
-  const [, , VW, VH] = VIDEO_SIZES.find(x => x[0] === size) || VIDEO_SIZES[0];
   busy(true, "Preparando las hojas…");
   let cvs;
-  try { cvs = await exportPageImages(from, to, 1000, (i, n) => busy(true, `Preparando las hojas… ${i} de ${n}`)); }
+  try { cvs = await exportPageImages(from, to, Math.min(1000, videoDims(size).pageW), (i, n) => busy(true, `Preparando las hojas… ${i} de ${n}`)); }
   catch (e) { busy(false); toast("No se pudo: " + e.message, 4000); return; }
+  const dims = videoDims(size, cvs, size === "cuaderno" ? 0.8 : 1), { VW, VH } = dims;
   const canvas = el("canvas", { class: "rec-canvas" });
   document.body.append(canvas);
   let ac = null, buf = null, dest = null;
@@ -5854,7 +5872,7 @@ async function recordVideoLive({ from, to, name, size, sound, tour }) {
     } catch { buf = null; }
   }
   const ding = () => { if (!buf) return; const src = ac.createBufferSource(); src.buffer = buf; const g = ac.createGain(); g.gain.value = 0.7; src.connect(g).connect(dest); src.start(); };
-  const fb = FlipBook(canvas, cvs, { bg: "#EFEAF0", margin: 0.05, onTurn: ding });
+  const fb = FlipBook(canvas, cvs, { bg: dims.bg, margin: dims.margin, onTurn: ding });
   fb.resize(VW, VH, 1);
   const stream = canvas.captureStream(30);
   if (dest) for (const t of dest.stream.getAudioTracks()) stream.addTrack(t);
