@@ -2501,7 +2501,7 @@ function pageTurnBuffer(a) {
 }
 /* Sonido grabado de una hoja real (sonidos/pasar-hoja.mp3). Se carga una vez; mientras no está,
    o si no se puede abrir, suena el que se arma con ruido. */
-let pageClip = null, pageClipLoading = null;
+let pageClip = null, pageClipLoading = null, audioWatch = null;
 function loadPageClip(a) {
   pageClipLoading ||= fetch("sonidos/pasar-hoja.mp3").then(r => r.ok ? r.arrayBuffer() : Promise.reject())
     .then(b => new Promise((ok, no) => a.decodeAudioData(b, ok, no))).then(buf => { pageClip = buf; }).catch(() => {});
@@ -2513,7 +2513,14 @@ function loadPageClip(a) {
 function wakeAudio() {
   if (!R.sound) return;
   try {
-    if (!audioCtx || audioCtx.state === "closed") { audioCtx = new (window.AudioContext || window.webkitAudioContext)(); pageClipLoading = null; pageClip = null; }
+    // después de un trabajo pesado (un cuaderno con muchas hojas) Android a veces deja el audio
+    // "andando" pero mudo: el reloj del sonido no avanza. Si pasa eso, se arma uno nuevo.
+    if (audioCtx && audioCtx.state === "running") {
+      const now = performance.now(), ct = audioCtx.currentTime;
+      if (audioWatch && now - audioWatch.t > 800 && ct === audioWatch.ct) { audioCtx.close().catch(() => {}); audioCtx = null; }
+      audioWatch = { t: now, ct };
+    }
+    if (!audioCtx || audioCtx.state === "closed") { audioCtx = new (window.AudioContext || window.webkitAudioContext)(); pageClipLoading = null; pageClip = null; audioWatch = null; }
     if (audioCtx.state !== "running") audioCtx.resume().catch(() => {});
     loadPageClip(audioCtx);
   } catch {}
@@ -4683,7 +4690,7 @@ async function addStamp(file, msg, width = 0.5) {
     placeEditor(ed, ed.x + (ed.width - w) / 2, ed.y + (ed.height - h) / 2, w, h);
   }
   markDirty();
-  toast(msg || "Mueve o agranda la imagen. Toca Tipear para terminar. Después: mantenla apretada para moverla y tócala dos veces para editarla.", 5000);
+  toast(msg || "Mueve o agranda la imagen. Toca Tipear para terminar. Después: tócala para girarla, cambiarle el tamaño o borrarla, y mantenla apretada para moverla.", 5000);
 }
 /* pone una imagen en un lugar exacto de la hoja (x, y, ancho y alto, de 0 a 1) */
 async function addStampAt(file, pageIndex, x, y, w, h) {
@@ -4992,7 +4999,7 @@ container.addEventListener("pointerdown", e => {
   }
   IMG.lastTap = { t: now, x: e.clientX, y: e.clientY };
   clearTimeout(IMG.single);
-  if (hit.kind?.type === "stamp") IMG.tap = { hit, t: now, x: e.clientX, y: e.clientY, id: e.pointerId };
+  if (hit.kind?.type === "stamp" || !e.target.closest?.("input, textarea, [contenteditable]")) IMG.tap = { hit, t: now, x: e.clientX, y: e.clientY, id: e.pointerId };
   const press = { hit, x: e.clientX, y: e.clientY, lx: e.clientX, ly: e.clientY, id: e.pointerId };
   press.timer = setTimeout(() => startImageDrag(press), 450);
   IMG.press = press;
@@ -5077,21 +5084,42 @@ function showTurnPill(hit) {
   hideTurnPill();
   const node = hit.edId ? document.getElementById(hit.edId) : hit.pageEl.querySelector(`.annotationLayer [data-annotation-id="${hit.annotId}"]`);
   if (!node) return;
-  let angle = 0;
-  const show = () => { node.style.transform = (t.old ? t.old + " " : "") + `rotate(${angle}deg)`; val.textContent = angle + "°"; slider.value = String(angle); };
-  const set = a => { angle = ((Math.round(a) + 540) % 360) - 180; show(); };
-  const slider = el("input", { type: "range", min: "-180", max: "180", step: "1", value: "0", "aria-label": "Girar" });
-  slider.oninput = () => set(+slider.value);
+  if (hit.kind?.type !== "stamp") {
+    // un trazo, una nota o un resaltado: solo se puede borrar (se mueve manteniéndolo apretado)
+    const pill = el("div", { class: "turn-pill", role: "toolbar", "aria-label": "Lo que tocaste" },
+      el("button", { class: "btn ghost small danger", onclick: async () => { hideTurnPill(); await deleteHit(hit); } }, "Borrar"),
+      el("button", { class: "icon-btn", "aria-label": "Cerrar", onclick: () => hideTurnPill() }, icon("i-close")));
+    const t = { pill, node, old: node.style.transform, onScroll: () => hideTurnPill() };
+    turnPill = t; document.body.append(pill);
+    const r = node.getBoundingClientRect(), pr = pill.getBoundingClientRect();
+    Object.assign(pill.style, { top: Math.max(64, r.top - pr.height - 10) + "px", left: Math.max(8, Math.min(innerWidth - pr.width - 8, r.left + r.width / 2 - pr.width / 2)) + "px" });
+    addEventListener("scroll", t.onScroll, true);
+    return;
+  }
+  // se ve en vivo (girar, agrandar, achicar o estirar) y al tocar Listo se guarda de verdad
+  const v = { a: 0, k: 1, sx: 1, sy: 1 };
+  const show = () => { node.style.transform = (t.old ? t.old + " " : "") + `rotate(${v.a}deg) scale(${(v.k * v.sx).toFixed(3)}, ${(v.k * v.sy).toFixed(3)})`; val.textContent = v.a + "°"; };
+  const range = (min, max, step, get, set, label) => { const r = el("input", { type: "range", min, max, step, value: String(get()), "aria-label": label }); r.oninput = () => { set(+r.value); show(); }; return r; };
+  const slider = range(-180, 180, 1, () => v.a, x => { v.a = x; }, "Girar");
+  const turn = a => { v.a = ((Math.round(a) + 540) % 360) - 180; slider.value = String(v.a); show(); };
   const val = el("span", { class: "turn-val", text: "0°" });
-  const pill = el("div", { class: "turn-pill", role: "toolbar", "aria-label": "Girar imagen" },
-    el("button", { class: "icon-btn", "aria-label": "Girar a la izquierda", onclick: () => set(angle - 15) }, "↺"),
-    slider, val,
-    el("button", { class: "icon-btn", "aria-label": "Girar a la derecha", onclick: () => set(angle + 15) }, "↻"),
-    el("button", { class: "btn small", onclick: async () => { const a = angle; hideTurnPill(true); await commitTurn(hit, a, node); } }, "Listo"),
-    el("button", { class: "icon-btn", "aria-label": "Cancelar", onclick: () => hideTurnPill() }, icon("i-close")),
+  const row = (label, ...kids) => el("label", { class: "tp-row" }, el("small", { text: label }), ...kids);
+  const stretch = el("div", { class: "tp-stretch", hidden: true },
+    row("Ancho", range(0.4, 2.5, 0.01, () => v.sx, x => { v.sx = x; }, "Ancho")),
+    row("Alto", range(0.4, 2.5, 0.01, () => v.sy, x => { v.sy = x; }, "Alto")));
+  const pill = el("div", { class: "turn-pill turn-pill-2", role: "toolbar", "aria-label": "Acomodar imagen" },
+    row("Girar", el("button", { class: "icon-btn", "aria-label": "Girar a la izquierda", onclick: e => { e.preventDefault(); turn(v.a - 15); } }, "↺"), slider, val,
+      el("button", { class: "icon-btn", "aria-label": "Girar a la derecha", onclick: e => { e.preventDefault(); turn(v.a + 15); } }, "↻")),
+    row("Tamaño", range(0.3, 3, 0.01, () => v.k, x => { v.k = x; }, "Tamaño"),
+      el("button", { class: "btn ghost small", onclick: e => { e.preventDefault(); stretch.hidden = !stretch.hidden; } }, "Estirar")),
+    stretch,
     el("div", { class: "turn-layers" },
-      el("button", { class: "btn ghost small", onclick: async () => { hideTurnPill(); await restack(hit, true); } }, "Traer al frente"),
-      el("button", { class: "btn ghost small", onclick: async () => { hideTurnPill(); await restack(hit, false); } }, "Mandar atrás")));
+      el("button", { class: "btn ghost small", onclick: async () => { hideTurnPill(); await restack(hit, true); } }, "Al frente"),
+      el("button", { class: "btn ghost small", onclick: async () => { hideTurnPill(); await restack(hit, false); } }, "Atrás"),
+      el("button", { class: "btn ghost small danger", onclick: async () => { hideTurnPill(); await deleteHit(hit); } }, "Borrar")),
+    el("div", { class: "row end" },
+      el("button", { class: "btn ghost small", onclick: () => hideTurnPill() }, "Cancelar"),
+      el("button", { class: "btn small", onclick: async () => { const o = { ...v }; hideTurnPill(true); await commitEdit(hit, o, node); } }, "Listo")));
   const t = { pill, node, old: node.style.transform, onScroll: () => hideTurnPill() };
   turnPill = t;
   document.body.append(pill);
@@ -5099,6 +5127,61 @@ function showTurnPill(hit) {
   const top = r.top - pr.height - 12 > 64 ? r.top - pr.height - 12 : Math.min(innerHeight - pr.height - 90, r.bottom + 12);
   Object.assign(pill.style, { top: Math.max(64, top) + "px", left: Math.max(8, Math.min(innerWidth - pr.width - 8, r.left + r.width / 2 - pr.width / 2)) + "px" });
   addEventListener("scroll", t.onScroll, true);
+}
+async function deleteHit(hit) {
+  const ed = await editorForHit(hit);
+  if (!ed) { await backToType(); return; }
+  try { R.ui.setSelected(ed); R.ui.delete(); markDirty(); } catch (e) { console.warn(e); toast("No pude borrarlo"); }
+  R.ui.unselectAll?.();
+  await backToType();
+}
+// guarda lo que se hizo en la barrita: tamaño y estirado en el mismo recuadro; si gira, la imagen se rehace girada
+async function commitEdit(hit, v, node) {
+  const sx = v.k * v.sx, sy = v.k * v.sy;
+  const sizeChanged = Math.abs(sx - 1) > 0.005 || Math.abs(sy - 1) > 0.005, stretched = Math.abs(v.sx - v.sy) > 0.005;
+  if (!v.a && !sizeChanged) { if (node) node.style.transform = ""; return; }
+  if (!v.a && !stretched) {
+    const ed = await editorForHit(hit);
+    if (node) node.style.transform = "";
+    if (!ed) { await backToType(); return; }
+    const { x, y, width: w, height: h } = ed, nw = Math.min(1, w * sx), nh = Math.min(1, h * sy);
+    const nx = Math.max(0, Math.min(1 - nw, x + (w - nw) / 2)), ny = Math.max(0, Math.min(1 - nh, y + (h - nh) / 2));
+    placeEditor(ed, nx, ny, nw, nh);
+    R.ui.addCommands({ cmd: () => placeEditor(ed, nx, ny, nw, nh), undo: () => placeEditor(ed, x, y, w, h), mustExec: false });
+    R.ui.unselectAll?.(); markDirty(); await backToType(); return;
+  }
+  const ed = await editorForHit(hit);
+  if (node) node.style.transform = "";
+  if (!ed) { await backToType(); return; }
+  try {
+    const bmp = await createImageBitmap(await (await fetch(ed.serialize(true)?.bitmapUrl)).blob());
+    const { x, y, width: w, height: h } = ed, page = hit.page;
+    // primero se estira la imagen como se pidió, después se gira
+    const m = Math.max(v.sx, v.sy), bw = Math.max(1, Math.round(bmp.width * v.sx / m)), bh = Math.max(1, Math.round(bmp.height * v.sy / m));
+    const a = v.a * Math.PI / 180, c = Math.abs(Math.cos(a)), sn = Math.abs(Math.sin(a));
+    const W = Math.ceil(bw * c + bh * sn), H = Math.ceil(bw * sn + bh * c);
+    const cv = document.createElement("canvas"); cv.width = W; cv.height = H;
+    const g = cv.getContext("2d"); g.translate(W / 2, H / 2); g.rotate(a); g.drawImage(bmp, -bw / 2, -bh / 2, bw, bh);
+    const out = new File([await new Promise(r => cv.toBlob(r, "image/png"))], "imagen.png", { type: "image/png" });
+    const layer = R.ui?.getLayer?.(page);
+    if (!layer) { await backToType(); return; }
+    try { R.ui.setSelected(ed); } catch (e) { console.warn(e); }
+    R.ui.delete();
+    const before = new Set([...R.ui.getEditors(page)].map(e => e.id));
+    layer.addNewEditor({ bitmapFile: out });
+    const ned = await waitNewEditor(page, before);
+    if (ned && !ned.parentRotation && ned.width > 0) {
+      const bx = w * sx, by = h * sy; // el recuadro sin girar, en la hoja
+      const nw = Math.min(1, bx * c + by * sn), nh0 = bx * sn + by * c;
+      // se respeta la proporción del editor nuevo (la hoja no es cuadrada)
+      const k = nw / ned.width, nh = Math.min(1, ned.height * k);
+      placeEditor(ned, Math.max(0, Math.min(1 - nw, x + (w - nw) / 2)), Math.max(0, Math.min(1 - nh, y + (h - nh) / 2)), nw, nh);
+      void nh0;
+    }
+    R.ui.unselectAll?.();
+    markDirty();
+  } catch (e) { console.warn(e); toast("No pude guardar el cambio"); }
+  await backToType();
 }
 /* capas: traer al frente o mandar atrás una imagen, sticker, grafiti, marco o forma.
    PDF.js apila por orden de creación, así que se vuelve a poner lo que tiene que quedar arriba. */
