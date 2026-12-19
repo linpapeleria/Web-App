@@ -41,17 +41,9 @@ const swap = (from, to, what) => {
   if (!s.includes(from)) { console.error("No encontré en lector/js/app.js: " + what); process.exit(1); }
   s = s.replace(from, to);
 };
-swap("function downloadBlob(blob, name) {\n", `// En la app de Android (Capacitor) no se pueden descargar blobs: se guarda y se abre "Compartir".
-const NATIVE = !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
-async function nativeSave(blob, name) {
-  const { Filesystem, Share } = window.Capacitor.Plugins;
-  const data = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(",")[1]); r.onerror = () => rej(r.error); r.readAsDataURL(blob); });
-  const saved = await Filesystem.writeFile({ path: name, data, directory: "CACHE" });
-  try { await Share.share({ title: name, files: [saved.uri], dialogTitle: "Guardar o enviar tu archivo" }); }
-  catch (e) { if (!/cancel/i.test(String(e && e.message))) throw e; }
-}
+// El Cuaderno ya guarda solo en la app (galería o Descargas, o "Compartir" si no se puede): acá solo se marca que es la app.
+swap("function downloadBlob(blob, name) {\n", `const NATIVE = !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
 function downloadBlob(blob, name) {
-  if (NATIVE) { nativeSave(blob, name).catch(e => toast("No se pudo guardar: " + e.message, 4000)); return; }
 `, "la función downloadBlob");
 swap('menuItem("i-file", "Imprimir", () => { closeSheet(); printDialog(); }, { keep: true }),', 'NATIVE ? null : menuItem("i-file", "Imprimir", () => { closeSheet(); printDialog(); }, { keep: true }),', "el botón Imprimir");
 swap('if ("serviceWorker" in navigator && location.protocol === "https:") {', 'if (!NATIVE && "serviceWorker" in navigator && location.protocol === "https:") {', "el registro del service worker");
