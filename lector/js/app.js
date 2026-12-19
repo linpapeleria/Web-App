@@ -49,6 +49,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 /* ---------------- avisos, ocupado, hojas ---------------- */
 let toastTimer;
 function toast(msg, ms = 2600) {
+  if (!msg) return;
   const t = $("#toast");
   t.textContent = msg; t.hidden = false;
   clearTimeout(toastTimer); toastTimer = setTimeout(() => { t.hidden = true; }, ms);
@@ -3142,7 +3143,7 @@ async function buildSidebar() {
   }, { root: box, rootMargin: "300px" });
   for (let i = 1; i <= pdf.numPages; i++) {
     const b = el("button", { class: "thumb", "data-page": i, onclick: e => {
-      if (box.classList.contains("reordering")) return;
+      if (box.classList.contains("reordering")) { if (!box.dataset.justDragged) toggleThumbPick(b); return; }
       if (e.target.closest(".th-menu")) { e.stopPropagation(); pageMenu(+b.querySelector(".n").textContent); return; }
       goTo(i);
     } }, el("div", { class: "ph" }), el("span", { class: "n", text: String(i) }), el("span", { class: "th-menu", role: "button", "aria-label": "Opciones de la hoja " + i }, icon("i-dots")));
@@ -3152,7 +3153,8 @@ async function buildSidebar() {
   if (!box.dataset.sortable) {
     box.dataset.sortable = "1";
     sortable(box, ".thumb", () => box, { hold: 380, mouseHold: 450,
-      onStart: () => { startThumbReorder(); },
+      onStart: card => { const was = box.classList.contains("reordering"); startThumbReorder(); if (!was && card) toggleThumbPick(card, true); },
+      onEnd: () => { box.dataset.justDragged = "1"; setTimeout(() => delete box.dataset.justDragged, 350); },
       onMove: () => [...box.querySelectorAll(".thumb")].forEach((t, i) => { t.querySelector(".n").textContent = String(i + 1); }) });
   }
   // índice del PDF
@@ -3170,11 +3172,41 @@ function startThumbReorder() {
   if (box.classList.contains("reordering")) return;
   box.classList.add("reordering");
   const bar = el("div", { class: "reorder-bar" },
-    el("span", { text: "Arrastra las hojas a su lugar" }),
+    el("span", { class: "rb-msg", text: "Arrastra las hojas o tócalas para elegirlas" }),
     el("div", { class: "row" },
+      el("button", { class: "btn ghost small danger rb-del", hidden: true, onclick: () => deletePickedThumbs() }, "Borrar"),
       el("button", { class: "btn ghost small", onclick: () => stopThumbReorder(false) }, "Deshacer"),
       el("button", { class: "btn small", onclick: () => stopThumbReorder(true) }, "Guardar")));
   box.prepend(bar);
+}
+// en el modo de ordenar, tocar una hoja la elige: así se pueden borrar varias juntas
+function toggleThumbPick(card, on) {
+  const box = $("#tab-thumbs");
+  card.classList.toggle("picked", on ?? !card.classList.contains("picked"));
+  const n = box.querySelectorAll(".thumb.picked").length, del = box.querySelector(".rb-del");
+  if (del) { del.hidden = !n; del.textContent = n > 1 ? `Borrar ${n}` : "Borrar"; }
+}
+async function deletePickedThumbs() {
+  const box = $("#tab-thumbs");
+  const picked = [...box.querySelectorAll(".thumb.picked")].map(t => +t.dataset.page - 1);
+  if (!picked.length) return;
+  const total = R.viewer.pagesCount;
+  if (picked.length >= total) { toast("Tiene que quedar al menos una hoja"); return; }
+  const n = picked.length;
+  if (!await confirmBox(n > 1 ? `¿Borrar ${n} hojas?` : "¿Borrar esta hoja?", "Se quitan del cuaderno con lo que tengan escrito.", "Borrar", true)) return;
+  // si además se movieron hojas, primero se guarda ese orden
+  const thumbs = [...box.querySelectorAll(".thumb")], order = thumbs.map(t => +t.dataset.page - 1);
+  const moved = !order.every((v, i) => v === i);
+  box.querySelector(".reorder-bar")?.remove(); box.classList.remove("reordering");
+  thumbs.forEach(t => t.classList.remove("picked"));
+  if (moved) await runPageOp("reorderPages", [order], 1, null);
+  const idx = moved ? picked.map(p => order.indexOf(p)) : picked;
+  if (R.meta.bookmarks?.length) {
+    R.meta.bookmarks = R.meta.bookmarks.filter(b => !idx.includes(b.page - 1)).map(b => ({ ...b, page: b.page - idx.filter(i => i < b.page - 1).length }));
+    await store.putDoc(R.meta);
+  }
+  const cur = R.viewer.currentPageNumber - 1, left = cur - idx.filter(i => i < cur).length;
+  runPageOp("deletePages", [idx], Math.max(1, Math.min(total - n, left + 1)), n > 1 ? `${n} hojas borradas` : "Hoja borrada");
 }
 async function stopThumbReorder(save) {
   const box = $("#tab-thumbs");
@@ -5948,7 +5980,7 @@ async function runPageOp(op, extra, gotoPage, okMsg, at = null) {
       : op === "insertBlank" ? [bytes, index, extra[0], extra[1] || 1]
       : op === "rotatePage" ? [bytes, index, extra[0]]
       : op === "movePage" ? [bytes, index, extra[0]]
-      : op === "reorderPages" ? [bytes, extra[0]]
+      : op === "reorderPages" || op === "deletePages" ? [bytes, extra[0]]
       : op === "trimBleed" ? [bytes, extra[0]]
       : op === "restoreBleed" ? [bytes]
       : op === "setFieldFont" ? [bytes, extra[0], extra[1]]

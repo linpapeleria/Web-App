@@ -857,6 +857,17 @@ export async function insertPdf(bytes, otherBytes, index) {
   return { bytes: await save(doc), count: copied.length };
 }
 
+/** Borra varias hojas de una vez (índices), con sus campos. */
+export async function deletePages(bytes, indices) {
+  const doc = await load(bytes);
+  const set = [...new Set(indices)].filter(i => i >= 0 && i < doc.getPageCount()).sort((a, b) => b - a);
+  if (set.length >= doc.getPageCount()) throw new Error("Tiene que quedar al menos una hoja.");
+  const gone = new Set();
+  for (const i of set) { for (const r of annotRefs(doc.getPage(i).node)) gone.add(r.toString()); doc.removePage(i); }
+  const fields = acroFields(doc);
+  for (let i = fields.size() - 1; i >= 0; i--) if (gone.has(fields.get(i).toString())) fields.remove(i);
+  return save(doc);
+}
 export async function deletePage(bytes, index) {
   const doc = await load(bytes);
   if (doc.getPageCount() <= 1) throw new Error("No se puede borrar la única página.");
