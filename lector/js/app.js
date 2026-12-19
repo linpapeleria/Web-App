@@ -350,7 +350,47 @@ function docMenu(d) {
 }
 
 function safeName(name) { return (name.replace(/[\\/:*?"<>|\s]+/g, " ").trim() || "cuaderno") + ".pdf"; }
+// en la app de Android un enlace de descarga no hace nada: el archivo se guarda en el celu
+// (videos e imágenes en la galería, lo demás en Descargas, en una carpeta Cuaderno)
+const nativeSave = () => (globalThis.Capacitor?.isNativePlatform?.() && globalThis.Capacitor.Plugins?.Guardar && globalThis.Capacitor.Plugins?.Filesystem) || null;
+const b64 = blob => new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(String(fr.result).split(",")[1] || ""); fr.onerror = rej; fr.readAsDataURL(blob); });
+async function saveOnPhone(blob, name) {
+  const { Filesystem, Guardar } = globalThis.Capacitor.Plugins;
+  const path = "guardar/" + Date.now() + "-" + name.replace(/[\\/:*?"<>|]/g, "_");
+  const big = blob.size > 4e6;
+  if (big) busy(true, "Guardando…");
+  try {
+    await Filesystem.mkdir({ path: "guardar", directory: "CACHE", recursive: true }).catch(() => {});
+    const CH = 3 * 1024 * 1024;
+    for (let off = 0; off < Math.max(1, blob.size); off += CH) {
+      const data = await b64(blob.slice(off, off + CH));
+      if (off === 0) await Filesystem.writeFile({ path, data, directory: "CACHE" });
+      else await Filesystem.appendFile({ path, data, directory: "CACHE" });
+    }
+    const mime = blob.type || (/\.mp4$/i.test(name) ? "video/mp4" : /\.pdf$/i.test(name) ? "application/pdf" : "application/octet-stream");
+    const r = await Guardar.guardar({ path, name, mime });
+    if (big) busy(false);
+    toast(r.lugar === "galeria" ? `Guardado en la galería (${/video/.test(mime) ? "Películas" : "Imágenes"} › Cuaderno)` : "Guardado en Descargas › Cuaderno", 3500);
+    return true;
+  } catch (e) {
+    if (big) busy(false);
+    Filesystem.deleteFile({ path, directory: "CACHE" }).catch(() => {});
+    console.warn("guardar en el celu", e);
+    const f = blob instanceof File ? blob : new File([blob], name, { type: blob.type });
+    if (navigator.canShare?.({ files: [f] })) navigator.share({ files: [f], title: name }).catch(() => {});
+    else toast("No se pudo guardar: " + (e.message || e), 4000);
+    return false;
+  }
+}
+async function shareOnPhone(blob, name) {
+  const { Filesystem, Share } = globalThis.Capacitor.Plugins;
+  const saved = await Filesystem.writeFile({ path: name, data: await b64(blob), directory: "CACHE" });
+  try { await Share.share({ title: name, files: [saved.uri], dialogTitle: "Guardar o enviar tu archivo" }); }
+  catch (e) { if (!/cancel/i.test(String(e && e.message))) throw e; }
+}
 function downloadBlob(blob, name) {
+  if (nativeSave()) { saveOnPhone(blob, name); return; }
+  if (globalThis.Capacitor?.isNativePlatform?.() && globalThis.Capacitor.Plugins?.Share) { shareOnPhone(blob, name).catch(e => toast("No se pudo guardar: " + e.message, 4000)); return; }
   const a = el("a", { href: URL.createObjectURL(blob), download: name });
   document.body.append(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 30000);
@@ -5684,10 +5724,10 @@ async function shareOrDownload(file, title) {
     openSheet(title, [
       el("p", { class: "muted", text: file.name }),
       el("div", { class: "row end" },
-        el("button", { class: "btn ghost small", onclick: () => { closeSheet(); downloadBlob(file, file.name); } }, "Descargar"),
+        el("button", { class: "btn ghost small", onclick: () => { closeSheet(); downloadBlob(file, file.name); } }, nativeSave() ? "Guardar en el celu" : "Descargar"),
         el("button", { class: "btn small", onclick: () => { closeSheet(); navigator.share({ files: [file], title: R.meta.name }).catch(() => {}); } }, "Compartir")),
     ]);
-  } else { downloadBlob(file, file.name); toast("Descargado: " + file.name); }
+  } else { downloadBlob(file, file.name); if (!nativeSave()) toast("Descargado: " + file.name); }
 }
 async function exportFlipbook(a, b, nm) {
   busy(true, "Preparando el flipbook…");
@@ -6207,7 +6247,7 @@ async function pageAsImage(n) {
       openSheet("Hoja " + n + " como imagen", [
         el("img", { src: URL.createObjectURL(blob), alt: "Vista de la hoja", class: "page-img-prev" }),
         el("div", { class: "row end" },
-          el("button", { class: "btn ghost small", onclick: () => { closeSheet(); downloadBlob(file, fname); } }, "Descargar"),
+          el("button", { class: "btn ghost small", onclick: () => { closeSheet(); downloadBlob(file, fname); } }, nativeSave() ? "Guardar en el celu" : "Descargar"),
           el("button", { class: "btn small", onclick: () => { closeSheet(); navigator.share({ files: [file], title: R.meta.name }).catch(() => {}); } }, "Compartir")),
       ]);
     } else { downloadBlob(file, fname); toast("Imagen descargada"); }
