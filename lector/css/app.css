@@ -330,6 +330,8 @@ svg:not(.pdfViewer *){width:22px;height:22px;fill:none;stroke:currentColor;strok
 #reader.lectura .annotationLayer :is(.textWidgetAnnotation,.choiceWidgetAnnotation,.buttonWidgetAnnotation:not(.pushButton)){pointer-events:none}
 /* ---------- hoja que pasa como en un libro ---------- */
 .curl{position:fixed;z-index:24;pointer-events:none;overflow:hidden}
+.closed-back{position:fixed;z-index:23;pointer-events:none;overflow:hidden;box-shadow:0 10px 30px rgba(40,30,50,.28)}
+.closed-back>.page{box-shadow:none!important}
 .curl-box{position:absolute;left:0;width:100%}
 .curl-under,.curl-front,.curl-castbox{position:absolute;inset:0}
 /* cada capa de la hoja que se dobla queda en su lugar: lo escrito en la hoja de abajo no se cuela por encima de la de adelante */
@@ -810,3 +812,5 @@ svg.shape-stage{display:block;width:100%;height:auto;aspect-ratio:1;touch-action
 .annotationLayer .tts-on{outline:3px solid rgba(255,214,0,.8)!important}
 .tts-hl{position:absolute;inset:0;pointer-events:none;z-index:3}
 .tts-hl i{position:absolute;background:rgba(255,230,70,.5);border-radius:2px;mix-blend-mode:multiply}
+
+.cover-text textarea.ct-text{flex:1;min-width:0;resize:vertical;font:inherit;border:1.5px solid var(--line);border-radius:12px;padding:8px 10px;background:var(--card);color:var(--ink)}

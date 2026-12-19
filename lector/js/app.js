@@ -608,13 +608,15 @@ async function coverPicker({ initial = null, initialOwn = null, title, reopen, a
       onclick: () => { Object.assign(st, { kind: "lin", design: d, i }); paint(); } })),
     swatch("own", { class: "cv cv-img", "aria-label": "Subir una imagen o un PDF mío", onclick: () => ownInput.click() }, icon("i-image")),
     swatch("none", { class: "cv cv-none", "aria-label": "Sin portada", onclick: () => { st.kind = "none"; paint(); } }, icon("i-close")));
+  const starOff = () => st.back ? !st.starOn : !!st.noStar;
+  const setStar = on => { if (st.back) { if (on) st.starOn = true; else delete st.starOn; } else if (on) delete st.noStar; else st.noStar = true; };
   // transparencia de lo elegido en "Color de" (recuadro del nombre o un adorno)
   const fadeInput = el("input", { type: "range", min: "0", max: "1", step: "0.05", value: "0", "aria-label": "Transparencia" });
   const fadeRow = el("label", { class: "size-row cover-fade", hidden: true }, "Transparencia", fadeInput);
   const fadeTarget = () => {
     const onImg = st.kind === "own" || st.kind === "lin";
     if (target === "box" || (target === "bg" && onImg)) return "box";
-    if (target === "star") return st.noStar ? null : "star";
+    if (target === "star") return starOff() ? null : "star";
     return decoOf(target) ? target : null;
   };
   fadeInput.oninput = () => {
@@ -637,7 +639,8 @@ async function coverPicker({ initial = null, initialOwn = null, title, reopen, a
   const loadTray = () => allStickers(store).then(list => { stickerList = list; fillTray(stickerPick); if (zoom) fillTray(zoom.tray); }).catch(() => {});
   // texto extra: va como un sticker más (se mueve, se agranda, se gira, se deshace), con la letra de la portada
   const textRow = () => {
-    const inp = el("input", { type: "text", placeholder: st.back ? "Ej.: Este cuaderno es de…" : "Ej.: 2027 · Materia · tu nombre", "aria-label": "Texto extra" });
+    // puede tener varias líneas: Enter baja a la siguiente y cada línea queda centrada
+    const inp = el("textarea", { rows: "2", class: "ct-text", placeholder: st.back ? "Ej.: Este cuaderno es de…" : "Ej.: 2027\nMateria · tu nombre", "aria-label": "Texto extra" });
     let color = null;
     const sw = el("div", { class: "ct-sw" }, ...[null, "#FFFFFF", "#2F2A36", "#6B4D84", "#E06C5A", "#E3C157"].map(c => el("button", {
       class: "cv", "data-c": c || "", "aria-label": c ? "Color " + c : "Como el título", style: c ? `background:${c}` : "background:linear-gradient(135deg,#fff 50%,#2F2A36 50%)",
@@ -648,7 +651,7 @@ async function coverPicker({ initial = null, initialOwn = null, title, reopen, a
       const css = f.css.replace("{s}", 140);
       try { await document.fonts.load(css); } catch {}
       const c = document.createElement("canvas"), g = c.getContext("2d"); g.font = css;
-      const lines = t.split(/\n/), wMax = Math.max(...lines.map(l => g.measureText(l).width));
+      const lines = t.split(/\n/).map(l => l.trim()), wMax = Math.max(...lines.map(l => g.measureText(l).width));
       c.width = Math.ceil(wMax + 40); c.height = Math.ceil(lines.length * 170 + 30);
       g.font = css; g.fillStyle = ink; g.textAlign = "center"; g.textBaseline = "middle";
       lines.forEach((l, i) => g.fillText(l, c.width / 2, 15 + 85 + i * 170));
@@ -657,7 +660,6 @@ async function coverPicker({ initial = null, initialOwn = null, title, reopen, a
       st.stickers.push({ src: c.toDataURL("image/png"), x: 0.5, y: Math.min(0.94, (st.back ? 0.45 : 0.76) + nText * 0.08), w, rot: 0, text: t });
       target = "s:" + (st.stickers.length - 1); inp.value = ""; paint();
     };
-    inp.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); add(); } });
     return el("div", { class: "cover-text" }, el("div", { class: "cover-sub" }, "Texto extra"),
       el("div", { class: "row" }, inp, el("button", { class: "btn small", onclick: add }, "Agregar")), sw);
   };
@@ -756,21 +758,22 @@ async function coverPicker({ initial = null, initialOwn = null, title, reopen, a
     for (const b of others.children) b.setAttribute("aria-pressed", String(b.dataset.k === key));
     const onImg = st.kind === "own" || st.kind === "lin";
     if (target === "box" && onImg) target = "bg";
-    const hasStar = !st.back && (!onImg || st.title !== false); // la estrella va debajo del nombre (la contratapa no lleva)
-    if (target === "star" && (!hasStar || st.noStar)) target = "bg";
-    if (target === "title" && !hasStar) target = "bg";
+    // en la portada la estrella va debajo del nombre; en la contratapa es opcional (empieza sin)
+    const hasStar = st.back || !onImg || st.title !== false;
+    if (target === "star" && (!hasStar || starOff())) target = "bg";
+    if (target === "title" && (!hasStar || st.back)) target = "bg";
     if (target !== "bg" && target !== "box" && target !== "star" && target !== "title" && !decoOf(target) && !stickerOf(target)) target = "bg";
     titleRow.hidden = !onImg || !!st.back; titleChk.checked = st.title !== false;
     const tlist = [["bg", onImg && !st.back ? "Recuadro del nombre" : "Fondo"], ...(onImg || st.back ? [] : [["box", "Recuadro del nombre"]]),
-      ...(hasStar ? [["title", "Título"], ["star", st.noStar ? "+ Estrella" : "Estrella"]] : []), ...st.decos.map(d => [d.k, d.k]),
+      ...(hasStar ? [...(st.back ? [] : [["title", "Título"]]), ["star", starOff() ? "+ Estrella" : "Estrella"]] : []), ...st.decos.map(d => [d.k, d.k]),
       ...st.stickers.map((s, i) => ["s:" + i, "Sticker " + (i + 1)])];
-    const withX = k => (k === "box" && st.box) || (k === "star" && !st.noStar) || !!stickerOf(k);
+    const withX = k => (k === "box" && st.box) || (k === "star" && !starOff()) || !!stickerOf(k);
     targets.replaceChildren(...tlist.map(([k, t]) => el("button", { class: "chip", "data-k": k, "aria-pressed": String(k === target),
       onclick: e => {
         if (k === "box" && e.target.closest(".chip-x")) { delete st.box; target = "bg"; paint(); return; }
-        if (k === "star" && e.target.closest(".chip-x")) { st.noStar = true; target = "bg"; paint(); return; }
+        if (k === "star" && e.target.closest(".chip-x")) { setStar(false); target = "bg"; paint(); return; }
         if (stickerOf(k) && e.target.closest(".chip-x")) { st.stickers.splice(+k.slice(2), 1); target = "bg"; paint(); return; }
-        if (k === "star" && st.noStar) delete st.noStar;
+        if (k === "star" && starOff()) setStar(true);
         target = k; paint();
       } }, el("span", { text: t }), ...(withX(k) ? [el("span", { class: "chip-x", role: "button", "aria-label": k === "star" ? "Quitar estrella" : stickerOf(k) ? "Quitar sticker" : "Quitar recuadro", text: "✕" })] : []))));
     for (const b of fontChips.children) b.setAttribute("aria-pressed", String(b.dataset.k === (st.font || FONTS[0].name)));
@@ -1024,7 +1027,7 @@ async function loadCoverImage(id) {
 }
 const coverMeta = c => ({ kind: c.kind, ...(c.kind === "color" ? { color: c.color } : c.kind === "lin" ? { i: c.i, color: c.color } : { color: c.color }), decos: decoList(c).map(d => ({ ...d })), title: c.title !== false,
   ...(c.font ? { font: c.font } : {}), ...(c.kind === "color" && c.box ? { box: c.box } : {}), ...(c.boxFade ? { boxFade: c.boxFade } : {}),
-  ...(c.starColor ? { starColor: c.starColor } : {}), ...(c.starFade ? { starFade: c.starFade } : {}), ...(c.noStar ? { noStar: true } : {}), ...(c.titleColor ? { titleColor: c.titleColor } : {}), ...(c.baked ? { baked: true } : {}), ...(c.kind === "own" && c.photo ? { photo: c.photo } : {}),
+  ...(c.starColor ? { starColor: c.starColor } : {}), ...(c.starFade ? { starFade: c.starFade } : {}), ...(c.noStar ? { noStar: true } : {}), ...(c.starOn ? { starOn: true } : {}), ...(c.titleColor ? { titleColor: c.titleColor } : {}), ...(c.baked ? { baked: true } : {}), ...(c.kind === "own" && c.photo ? { photo: c.photo } : {}),
   ...(c.stickers?.length ? { stickers: c.stickers.map(s => ({ ...s })) } : {}) });
 /** Adornos de una portada, también de las guardadas antes (un solo adorno en "deco"). */
 function decoList(c) {
@@ -1566,7 +1569,14 @@ async function drawCoverTop(g, W, H, cover, text) {
   for (const d of list) drawDeco(g, W, H, d.k, d.color || (onColor ? cover.color.ink : "#FFFFFF"), d.color ? 0.9 : onColor ? 0.16 : 0.85, d.fade);
   const font = cover.font;
   const sk = { starColor: cover.starColor, starFade: cover.starFade, noStar: cover.noStar, titleColor: cover.titleColor };
-  if (cover.back) { await drawCoverStickers(g, W, H, cover.stickers); return; } // contratapa: sin nombre
+  if (cover.back) { // contratapa: sin nombre; la estrella solo si se eligió
+    if (cover.starOn) {
+      g.save(); g.globalAlpha = 1 - (cover.starFade || 0);
+      g.fillStyle = cover.starColor || (onColor ? cover.color.ink : "#FFFFFF");
+      star(g, W / 2, H * 0.62, 46 * W / 1240); g.restore();
+    }
+    await drawCoverStickers(g, W, H, cover.stickers); return;
+  }
   if (onColor) {
     // con un color elegido para el recuadro se dibuja siempre; si no, solo cuando hay adornos (para que se lea)
     const fade = cover.boxFade || 0;
@@ -2142,6 +2152,9 @@ async function loadPdf(bytes, page = 1) {
   });
   for (const ev of ["pagesloaded", "scalechanging", "pagechanging", "rotationchanging", "scrollmodechanged", "spreadmodechanged"])
     bus.on(ev, () => requestAnimationFrame(() => requestAnimationFrame(fitPad)));
+  // cerrado por detrás: cualquier otro cambio de hoja o de vista lo vuelve a abrir
+  for (const ev of ["pagechanging", "scalechanging", "rotationchanging", "scrollmodechanged", "spreadmodechanged"])
+    bus.on(ev, () => { if (R.closedBack && !flipping) hideClosedBack(); });
   bus.on("pagechanging", ({ pageNumber }) => {
     $("#pageNum").textContent = pageNumber;
     tourPage(pageNumber);
@@ -2221,6 +2234,7 @@ document.addEventListener("visibilitychange", () => { if (document.visibilitySta
 window.addEventListener("pagehide", () => saveNow());
 
 async function closeReader() {
+  hideClosedBack();
   stopReading(); unlocked.clear(); markOpening(null);
   applyOrientation(null);
   await saveNow();
@@ -2337,8 +2351,57 @@ const slide = (node, from, to, ms = 280) => node.animate(
   { duration: ms, easing: "cubic-bezier(.45,.05,.55,.95)", fill: "forwards" }).finished.catch(() => {});
 /* la hoja derecha pasa hacia la izquierda (o vuelve). Con la portada la revista se abre:
    primero se corre a la derecha y después se da vuelta; con la contraportada se cierra. */
+/* Cerrar el cuaderno: con contratapa a la derecha de la última vista, una vuelta más la pasa
+   sobre la hoja de al lado y queda el cuaderno cerrado mostrando la contratapa de afuera
+   (las dos caras de la contratapa tienen el mismo diseño, así su texto se lee bien). */
+const canCloseBack = () => {
+  const v = R.viewer; if (!v || !R.meta?.backMade || !bookMode()) return false;
+  const N = v.pagesCount, now = spreadOf(v.currentPageNumber, N);
+  return N > 2 && now.length === 2 && now[1] === N;
+};
+function showClosedBack(rect) {
+  hideClosedBack(true);
+  const N = R.viewer.pagesCount, src = pageEl(N); if (!src) return;
+  const box = el("div", { class: "closed-back", style: `left:${rect.left}px;top:${rect.top}px;width:${rect.width}px;height:${rect.height}px` }, snapPage(src));
+  $("#reader").append(box);
+  $("#viewer").style.visibility = "hidden";
+  R.closedBack = { box, rect };
+}
+function hideClosedBack(keepHidden = false) {
+  if (!R.closedBack) return;
+  R.closedBack.box.remove(); R.closedBack = null;
+  if (!keepHidden) $("#viewer").style.visibility = "";
+}
+async function beginCloseCurl(dir, corner) {
+  const v = R.viewer, N = v.pagesCount;
+  const back = pageEl(N), left = pageEl(N - 1);
+  if (!back || !left) return null;
+  let W, H, top, spine;
+  if (dir > 0) {
+    const r0 = left.getBoundingClientRect(), r1 = back.getBoundingClientRect();
+    W = r1.width; H = r1.height; top = r1.top; spine = (r0.right + r1.left) / 2;
+  } else {
+    const r = R.closedBack.rect; W = r.width; H = r.height; top = r.top; spine = r.left + W / 2;
+  }
+  if (!W) return null;
+  flipping = true;
+  const right = { left: spine, top, width: W, height: H, right: spine + W, bottom: top + H };
+  const c = makeCurl({ front: snapPage(back), backPage: snapPage(back), under: null, underLeft: snapPage(left),
+    rect: right, corner, host: $("#reader"), bounds: container.getBoundingClientRect(), spread: true, curve: !R.cornerCurl });
+  const viewer = $("#viewer");
+  if (dir < 0) { c.set(c.open); hideClosedBack(true); await slide(c.root, W / 2, 0); }
+  viewer.style.visibility = "hidden";
+  const closed = { left: spine - W / 2, top, width: W, height: H };
+  return { c, dir, n: v.currentPageNumber, target: v.currentPageNumber, pages: [],
+    post: dir > 0 ? () => slide(c.root, 0, W / 2) : null,
+    unslide: dir < 0 ? () => slide(c.root, 0, W / 2) : null,
+    closeBack: dir > 0 ? closed : null, reopen: dir < 0, closedRect: closed,
+    restore: () => { viewer.style.visibility = ""; } };
+}
 async function beginSpreadCurl(dir, corner) {
   const v = R.viewer, N = v.pagesCount, cur = v.currentPageNumber;
+  if (R.closedBack) return dir < 0 ? beginCloseCurl(-1, corner) : null;
+  if (dir > 0 && canCloseBack()) return beginCloseCurl(1, corner);
   const now = spreadOf(cur, N);
   const start = dir > 0 ? now[now.length - 1] + 1 : now[0] - 1;
   if (start < 1 || start > N) return null;
@@ -2423,20 +2486,22 @@ function endCurl(st, complete, auto) {
   let finished = false;
   const cleanup = () => {
     if (finished) return; finished = true; clearTimeout(guard);
-    try { st.restore?.(); } catch {}
+    if (st.closeBack && complete) showClosedBack(st.closeBack);
+    else if (st.reopen && !complete) showClosedBack(st.closedRect);
+    else try { st.restore?.(); } catch {}
     requestAnimationFrame(() => requestAnimationFrame(() => { c.remove(); flipping = false; }));
   };
   // si el celu pausa la animación o algo se traba, la hoja no queda a mitad de camino
   const guard = setTimeout(() => {
     if (finished) return;
-    if (complete && R.viewer && R.viewer.currentPageNumber !== target) R.viewer.currentPageNumber = target;
+    if (complete && R.viewer && R.viewer.currentPageNumber !== target && !st.closeBack) R.viewer.currentPageNumber = target;
     cleanup();
   }, ms + 2600);
   c.animate(to, ms, async () => {
     try {
       if (complete && st.post) await st.post();
       if (!complete && st.unslide) await st.unslide();
-      if (complete) {
+      if (complete && !st.closeBack && !st.reopen) {
         R.viewer.currentPageNumber = target;
         for (const p of st.pages || [target]) await waitRendered(p, 800);
       }
@@ -2447,7 +2512,8 @@ function endCurl(st, complete, auto) {
 async function turnPage(dir) {
   const v = R.viewer; if (!v || flipping) return;
   const n = v.currentPageNumber, target = n + dir;
-  if (target < 1 || target > v.pagesCount) return;
+  const closing = bookMode() && !zoomedIn() && ((dir > 0 && canCloseBack()) || (dir < 0 && R.closedBack));
+  if (!closing && (target < 1 || target > v.pagesCount)) return;
   if (bookMode() && !zoomedIn()) {
     const st = await beginSpreadCurl(dir, "bottom");
     if (!st) { flipping = false; dir > 0 ? v.nextPage() : v.previousPage(); return; }
@@ -2812,6 +2878,7 @@ async function isWideDoc(pdf) {
 const spreadEff = () => (R.view.spread && R.wideDoc) ? 0 : R.view.spread;
 function applyView() {
   const v = R.viewer; if (!v) return;
+  hideClosedBack();
   v.scrollMode = R.view.scroll;
   v.spreadMode = spreadEff();
   if (v.pagesRotation !== (R.view.rot || 0)) v.pagesRotation = R.view.rot || 0;
