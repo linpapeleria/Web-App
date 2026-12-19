@@ -66,6 +66,7 @@ export function FlipBook(canvas, pages, opts) {
     if (underL != null && underR != null) gutter(spine);
     const fi = pages[front], bi = back != null ? pages[back] : null;
     if (!fi) return;
+    if (opts.arc) { drawArc(spine, fi, bi, p, underL, underR); return; }
     const xf = W * (1 - p), R = Math.max(0.5, W * 0.21 * Math.pow(1 - p, 0.8)), aMax = W - xf, FZ = W * 4, STEP = Math.max(1, W / 260);
     const fw = fi.naturalWidth || fi.width, fh = fi.naturalHeight || fi.height, kx = fw / W;
     if (xf > 0.5) ctx.drawImage(fi, 0, 0, xf * kx, fh, spine, top, xf, H);
@@ -112,6 +113,53 @@ export function FlipBook(canvas, pages, opts) {
       ctx.fillStyle = g; ctx.fillRect(spine + edge - sw, top, sw, H);
     }
     for (const st of strips) if (st.backSide) paint(st);
+  }
+  // la hoja se arquea desde el lomo (como una tapa blanda que se abre) y el resto queda derecho
+  function drawArc(spine, fi, bi, p, underL, underR) {
+    const FZ = W * 4, STEP = Math.max(1, W / 260);
+    const phi = Math.PI * ease(p), Lb = W * 0.42 * Math.sin(phi), kap = Lb > 0.5 ? phi / Lb : 0;
+    const pos = sv => {
+      if (!kap || sv >= Lb) {
+        const xb = kap ? Math.sin(phi) / kap : 0, zb = kap ? (1 - Math.cos(phi)) / kap : 0, r = sv - (kap ? Lb : 0);
+        return [xb + r * Math.cos(phi), zb + r * Math.sin(phi), phi];
+      }
+      const q = kap * sv; return [Math.sin(q) / kap, (1 - Math.cos(q)) / kap, q];
+    };
+    const fw = fi.naturalWidth || fi.width, fh = fi.naturalHeight || fi.height, kx = fw / W;
+    const tip = pos(W), lift = Math.sin(phi);
+    if (tip[0] > 0 && underR != null && lift > 0.02) {
+      const xr = Math.min(W, tip[0]), sw = (14 + 50 * lift) * W / 400, g = ctx.createLinearGradient(spine + xr, 0, spine + xr + sw, 0);
+      g.addColorStop(0, `rgba(0,0,0,${(0.28 * lift).toFixed(3)})`); g.addColorStop(1, "rgba(0,0,0,0)");
+      ctx.fillStyle = g; ctx.fillRect(spine + xr, top, Math.min(sw, W - xr), H);
+    }
+    if (tip[0] < 0 && underL != null && lift > 0.02) {
+      const xl = Math.max(-W, tip[0]), sw = (14 + 50 * lift) * W / 400, g = ctx.createLinearGradient(spine + xl - sw, 0, spine + xl, 0);
+      g.addColorStop(0, "rgba(0,0,0,0)"); g.addColorStop(1, `rgba(0,0,0,${(0.24 * lift).toFixed(3)})`);
+      ctx.fillStyle = g; ctx.fillRect(spine + xl - sw, top, sw, H);
+    }
+    let prev = pos(0);
+    for (let sv = 0; sv < W; sv += STEP) {
+      const s2 = Math.min(W, sv + STEP), nx = pos(s2);
+      const zm = (prev[1] + nx[1]) / 2, am = (prev[2] + nx[2]) / 2, sc = FZ / (FZ - zm);
+      const x1 = prev[0] * sc, x2 = nx[0] * sc, dx = Math.min(x1, x2), dw = Math.abs(x2 - x1) + 0.7;
+      const hh = H * sc, dy = top + H / 2 - hh / 2;
+      if (dw > 0.05) {
+        if (am <= Math.PI / 2) {
+          ctx.drawImage(fi, sv * kx, 0, (s2 - sv) * kx, fh, spine + dx, dy, dw, hh);
+          const dk = 0.34 * (1 - Math.cos(am));
+          if (dk > 0.005) { ctx.fillStyle = `rgba(30,22,16,${dk.toFixed(3)})`; ctx.fillRect(spine + dx, dy, dw, hh); }
+        } else {
+          if (bi) {
+            const bw = bi.naturalWidth || bi.width, bh = bi.naturalHeight || bi.height, kb = bw / W;
+            ctx.drawImage(bi, Math.max(0, W - s2) * kb, 0, (s2 - sv) * kb, bh, spine + dx, dy, dw, hh);
+          } else { ctx.fillStyle = "#fbfaf7"; ctx.fillRect(spine + dx, dy, dw, hh); }
+          const dk = 0.3 * Math.sin(am), hi = 0.12 * Math.max(0, Math.sin((am - Math.PI / 2) * 2));
+          if (dk > 0.005) { ctx.fillStyle = `rgba(30,22,16,${dk.toFixed(3)})`; ctx.fillRect(spine + dx, dy, dw, hh); }
+          if (hi > 0.005) { ctx.fillStyle = `rgba(255,255,255,${hi.toFixed(3)})`; ctx.fillRect(spine + dx, dy, dw, hh); }
+        }
+      }
+      prev = nx;
+    }
   }
   // círculos que marcan dónde se tocó (para el video del recorrido)
   function drawMarks() {
@@ -206,14 +254,14 @@ export function FlipBook(canvas, pages, opts) {
 }
 
 /* lo que hace andar el archivo exportado: carga las hojas, flechas, teclado, dedo y sonido */
-export function flipbookBoot(PAGES, SOUND) {
+export function flipbookBoot(PAGES, SOUND, ARC) {
   const cv = document.getElementById("c");
   const imgs = PAGES.map(src => { const i = new Image(); i.src = src; return i; });
   let audio = null;
   const sound = () => { if (!SOUND) return; try { audio = audio || new Audio(SOUND); const a = audio.cloneNode(); a.volume = 0.6; a.play().catch(() => {}); } catch (e) {} };
   Promise.all(imgs.map(i => i.decode ? i.decode().catch(() => {}) : null)).then(() => {
     document.body.classList.add("ready");
-    const fb = FlipBook(cv, imgs, { onTurn: sound, bottomSpace: 44 });
+    const fb = FlipBook(cv, imgs, { onTurn: sound, bottomSpace: 44, arc: !!ARC });
     const fit = () => { fb.resize(innerWidth, innerHeight, Math.min(2, devicePixelRatio || 1)); num(); };
     const num = () => {
       const sp = fb.spreads[fb.spread], t = sp.filter(x => x != null).map(x => x + 1);
@@ -237,7 +285,7 @@ export function flipbookBoot(PAGES, SOUND) {
   });
 }
 
-export function flipbookHtml(title, pageUrls, soundUrl, bg) {
+export function flipbookHtml(title, pageUrls, soundUrl, bg, arc = false) {
   const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
   return `<!doctype html>
 <html lang="es"><head><meta charset="utf-8">
@@ -261,6 +309,6 @@ html,body{margin:0;height:100%;overflow:hidden;background:${bg};font-family:syst
 <script>
 ${FlipBook.toString()}
 ${flipbookBoot.toString()}
-flipbookBoot(${JSON.stringify(pageUrls)}, ${JSON.stringify(soundUrl || "")});
+flipbookBoot(${JSON.stringify(pageUrls)}, ${JSON.stringify(soundUrl || "")}, ${arc ? "true" : "false"});
 </script></body></html>`;
 }
