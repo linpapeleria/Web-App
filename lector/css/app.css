@@ -814,3 +814,4 @@ svg.shape-stage{display:block;width:100%;height:auto;aspect-ratio:1;touch-action
 .tts-hl i{position:absolute;background:rgba(255,230,70,.5);border-radius:2px;mix-blend-mode:multiply}
 
 .cover-text textarea.ct-text{flex:1;min-width:0;resize:vertical;font:inherit;border:1.5px solid var(--line);border-radius:12px;padding:8px 10px;background:var(--card);color:var(--ink)}
+.row.wrap{flex-wrap:wrap}

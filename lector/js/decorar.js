@@ -427,7 +427,9 @@ export function shapeSvg(st, { forStage = false } = {}) {
   const shapes = st.paths.filter(p => !p.brush), brush = st.paths.filter(p => p.brush);
   const closed = shapes.filter(p => p.closed && p.pts.length > 2);
   // primero el relleno, encima lo pintado con el pincel (adentro de la forma si se pidió) y arriba de todo el borde
-  const fills = closed.map(p => `<path d="${shPathD(p)}" fill="${shEsc(fill)}" stroke="none" fill-rule="nonzero"/>`).join("");
+  const holed = closed.filter(p => p.hole), plain = closed.filter(p => !p.hole);
+  const fills = plain.map(p => `<path d="${shPathD(p)}" fill="${shEsc(fill)}" stroke="none" fill-rule="nonzero"/>`).join("")
+    + (holed.length ? `<path d="${holed.map(shPathD).join(" ")}" fill="${shEsc(fill)}" stroke="none" fill-rule="evenodd"/>` : "");
   const lines = shapes.map(p => `<path d="${shPathD(p)}" fill="none" stroke="${shEsc(stroke)}" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round"/>`).join("");
   const bpath = p => `<path d="${shPathD(p)}" fill="none" stroke="${shEsc(p.color || "#2F2A36")}" stroke-width="${p.w || 20}" stroke-linecap="round" stroke-linejoin="round" ${p.alpha ? `stroke-opacity="${p.alpha}"` : ""}/>`;
   const clip = closed.length ? `<clipPath id="shclip">${closed.map(p => `<path d="${shPathD(p)}"/>`).join("")}</clipPath>` : "";
@@ -476,10 +478,91 @@ function shapeMenu(ctx, s) {
     }),
   ]);
 }
+/* ---------- buscatrazos: unir, restar, intersecar y unir puntas ----------
+   Se dibujan las formas en una grilla y se vuelve a sacar el contorno (con sus huecos). */
+function shMask(paths, N) {
+  const c = document.createElement("canvas"); c.width = c.height = N;
+  const g = c.getContext("2d"), k = N / SH_BOX;
+  const one = p => { g.beginPath(); const P = new Path2D(shPathD(p)); g.save(); g.scale(k, k); g.fill(P); g.restore(); };
+  return { c, g, one };
+}
+function shTrace(bits, N) {
+  // marching squares: segmentos en el borde de lo pintado, unidos en lazos
+  const at = (x, y) => x >= 0 && y >= 0 && x < N && y < N && bits[y * N + x];
+  const segs = new Map(), key = (x, y) => x * 4099 + y;
+  const add = (a, b) => { const k = key(a[0], a[1]); if (!segs.has(k)) segs.set(k, []); segs.get(k).push([a, b]); };
+  for (let y = -1; y < N; y++) for (let x = -1; x < N; x++) {
+    const tl = at(x, y), tr = at(x + 1, y), br = at(x + 1, y + 1), bl = at(x, y + 1);
+    const T = [2 * x + 2, 2 * y + 1], R = [2 * x + 3, 2 * y + 2], B = [2 * x + 2, 2 * y + 3], L = [2 * x + 1, 2 * y + 2];
+    const c = (tl << 3) | (tr << 2) | (br << 1) | bl;
+    switch (c) {
+      case 1: add(L, B); break; case 2: add(B, R); break; case 3: add(L, R); break; case 4: add(R, T); break;
+      case 5: add(L, T); add(R, B); break; case 6: add(B, T); break; case 7: add(L, T); break; case 8: add(T, L); break;
+      case 9: add(T, B); break; case 10: add(T, R); add(B, L); break; case 11: add(T, R); break; case 12: add(R, L); break;
+      case 13: add(R, B); break; case 14: add(B, L); break;
+    }
+  }
+  const loops = [];
+  for (const [k0, list] of segs) while (list.length) {
+    const [a, b] = list.pop(); const loop = [a]; let cur = b, guard = 0;
+    while (guard++ < 400000) {
+      loop.push(cur);
+      const l = segs.get(key(cur[0], cur[1])); if (!l || !l.length) break;
+      const nx = l.pop(); cur = nx[1];
+      if (cur[0] === a[0] && cur[1] === a[1]) break;
+    }
+    if (loop.length > 6) loops.push(loop.map(([x, y]) => [x / 2 * SH_BOX / N, y / 2 * SH_BOX / N]));
+    void k0;
+  }
+  return loops;
+}
+function shBasic(kind, a, b) {
+  if (kind === "linea") return [a, b];
+  if (kind === "rect") return [[a[0], a[1]], [b[0], a[1]], [b[0], b[1]], [a[0], b[1]]];
+  const cx = (a[0] + b[0]) / 2, cy = (a[1] + b[1]) / 2, rx = Math.abs(b[0] - a[0]) / 2, ry = Math.abs(b[1] - a[1]) / 2, out = [];
+  for (let i = 0; i < 48; i++) { const t = i / 48 * Math.PI * 2; out.push([cx + Math.cos(t) * rx, cy + Math.sin(t) * ry]); }
+  return out;
+}
+export function shPathfind(paths, op) {
+  const N = 500, closed = paths.filter(p => !p.brush && p.closed && p.pts.length > 2);
+  if (closed.length < (op === "unir" ? 1 : 2)) return null;
+  const mask = list => { const m = shMask([], N); m.g.fillStyle = "#000"; for (const p of list) m.one(p); const d = m.g.getImageData(0, 0, N, N).data, out = new Uint8Array(N * N); for (let i = 0; i < out.length; i++) out[i] = d[i * 4 + 3] > 127 ? 1 : 0; return out; };
+  const last = closed[closed.length - 1], rest = closed.slice(0, -1);
+  let bits;
+  if (op === "unir") bits = mask(closed);
+  else {
+    const A = mask(rest), Bm = mask([last]); bits = new Uint8Array(N * N);
+    for (let i = 0; i < bits.length; i++) bits[i] = op === "restar" ? (A[i] && !Bm[i] ? 1 : 0) : (A[i] && Bm[i] ? 1 : 0);
+  }
+  const loops = shTrace(bits, N).map(l => shSimplify(l, 1.6)).filter(l => l.length > 2);
+  if (!loops.length) return [];
+  return loops.map(pts => ({ pts, closed: true, smooth: false, hole: true }));
+}
+// une los trazos abiertos cuyas puntas quedan cerca; si la punta final llega a la primera, la forma se cierra
+export function shJoinEnds(paths, tol = 45) {
+  const open = paths.filter(p => !p.brush && !p.closed && p.pts.length > 1), keep = paths.filter(p => !open.includes(p));
+  const d = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+  let changed = true;
+  while (changed) {
+    changed = false;
+    outer: for (let i = 0; i < open.length; i++) for (let j = 0; j < open.length; j++) {
+      if (i === j) continue;
+      const A = open[i].pts, B = open[j].pts;
+      let merged = null;
+      if (d(A[A.length - 1], B[0]) < tol) merged = [...A, ...B.slice(1)];
+      else if (d(A[A.length - 1], B[B.length - 1]) < tol) merged = [...A, ...B.slice(0, -1).reverse()];
+      else if (d(A[0], B[0]) < tol) merged = [...A.slice().reverse(), ...B.slice(1)];
+      if (merged) { open[i] = { ...open[i], pts: merged, smooth: open[i].smooth && open[j].smooth }; open.splice(j, 1); changed = true; break outer; }
+    }
+  }
+  for (const p of open) if (p.pts.length > 2 && d(p.pts[0], p.pts[p.pts.length - 1]) < tol) { p.pts = p.pts.slice(0, -1); p.closed = true; }
+  return [...keep, ...open];
+}
 export function drawShapeSheet(ctx, init = null) {
   const { el } = ctx;
   const st = { mode: "mano", paths: [], fill: "#E3A6B8", stroke: "#2F2A36", width: 6, close: true, svg: null, svgFill: null, svgStroke: null,
     brushColor: "#9A72B5", brushW: 24, brushAlpha: 1, inside: true, ...(init || {}) };
+  st.undo = [];
   st.paths = (st.paths || []).map(p => ({ ...p, pts: p.pts.map(q => [...q]) }));
   let open = null; // trazo en curso con puntos
   const NS = "http://www.w3.org/2000/svg";
@@ -488,6 +571,10 @@ export function drawShapeSheet(ctx, init = null) {
   const paint = () => {
     const inner = shapeSvg({ ...st, paths: open ? [...st.paths, open] : st.paths }, { forStage: true });
     stage.innerHTML = new DOMParser().parseFromString(inner, "image/svg+xml").documentElement.innerHTML;
+    if (st.mode === "editar") for (const path of st.paths) if (!path.brush && path.pts.length <= 120) for (const [x, y] of path.pts) {
+      const c = document.createElementNS(NS, "circle"); c.setAttribute("cx", x); c.setAttribute("cy", y); c.setAttribute("r", 11);
+      c.setAttribute("fill", "#fff"); c.setAttribute("stroke", "#6B4D84"); c.setAttribute("stroke-width", "4"); stage.append(c);
+    }
     if (st.mode === "puntos" && open) for (const [i, [x, y]] of open.pts.entries()) {
       const c = document.createElementNS(NS, "circle"); c.setAttribute("cx", x); c.setAttribute("cy", y); c.setAttribute("r", i === 0 ? 16 : 10);
       c.setAttribute("fill", i === 0 ? "#9A72B5" : "#fff"); c.setAttribute("stroke", "#6B4D84"); c.setAttribute("stroke-width", "4"); stage.append(c);
@@ -499,21 +586,40 @@ export function drawShapeSheet(ctx, init = null) {
     e.preventDefault(); stage.setPointerCapture(e.pointerId);
     const p = toBox(e);
     if (st.mode === "mano") { drawing = { pts: [p], closed: false, smooth: true }; open = drawing; paint(); return; }
+    if (st.mode === "linea" || st.mode === "rect" || st.mode === "circulo") { drawing = { kind: st.mode, a: p, pts: [p, p], closed: st.mode !== "linea", smooth: false }; open = drawing; paint(); return; }
+    if (st.mode === "editar") {
+      // el punto más cerca del dedo (en las formas, no en lo pintado con pincel)
+      let best = null;
+      for (const path of st.paths) if (!path.brush) path.pts.forEach((q, i) => { const dd = Math.hypot(q[0] - p[0], q[1] - p[1]); if (dd < 45 && (!best || dd < best.d)) best = { path, i, d: dd }; });
+      if (best) { st.undo.push(JSON.stringify(st.paths)); drawing = { edit: best }; }
+      return;
+    }
+    if (st.mode === "ajustar") return;
     if (st.mode === "pincel") { drawing = { pts: [p], closed: false, smooth: true, brush: true, color: st.brushColor, w: st.brushW, alpha: st.brushAlpha < 1 ? st.brushAlpha : 0, inside: st.inside }; open = drawing; paint(); return; }
     if (!open) open = { pts: [], closed: false, smooth: false };
     const f = open.pts[0];
-    if (f && open.pts.length >= 3 && Math.hypot(p[0] - f[0], p[1] - f[1]) < 40) { open.closed = true; st.paths.push(open); open = null; }
+    if (f && open.pts.length >= 3 && Math.hypot(p[0] - f[0], p[1] - f[1]) < 40) { open.closed = true; st.undo.push(JSON.stringify(st.paths)); st.paths.push(open); open = null; }
     else open.pts.push(p);
     paint();
   });
   stage.addEventListener("pointermove", e => {
     if (!drawing) return;
-    const p = toBox(e), l = drawing.pts[drawing.pts.length - 1];
+    const p = toBox(e);
+    if (drawing.edit) { drawing.edit.path.pts[drawing.edit.i] = p; paint(); return; }
+    if (drawing.kind) { drawing.pts = shBasic(drawing.kind, drawing.a, p); paint(); return; }
+    const l = drawing.pts[drawing.pts.length - 1];
     if (Math.hypot(p[0] - l[0], p[1] - l[1]) > 4) { drawing.pts.push(p); paint(); }
   });
   const end = () => {
     if (!drawing) return;
+    if (drawing.edit) { drawing = null; paint(); return; }
+    if (drawing.kind) {
+      const big = Math.hypot(drawing.pts[drawing.pts.length - 1][0] - drawing.a[0], drawing.pts[drawing.pts.length - 1][1] - drawing.a[1]) > 8 || drawing.kind !== "linea";
+      if (big && drawing.pts.length > 1) { st.undo.push(JSON.stringify(st.paths)); st.paths.push({ pts: drawing.pts, closed: drawing.closed, smooth: false }); }
+      drawing = null; open = null; paint(); return;
+    }
     drawing.pts = shSimplify(drawing.pts, 2.5);
+    st.undo.push(JSON.stringify(st.paths));
     if (drawing.brush) { st.paths.push(drawing); drawing = null; open = null; paint(); return; }
     const a = drawing.pts[0], z = drawing.pts[drawing.pts.length - 1];
     drawing.closed = st.close && drawing.pts.length > 2 && (Math.hypot(a[0] - z[0], a[1] - z[1]) < 120 || st.close);
@@ -521,9 +627,12 @@ export function drawShapeSheet(ctx, init = null) {
   };
   stage.addEventListener("pointerup", end); stage.addEventListener("pointercancel", end);
   const modeChips = el("div", { class: "chips" },
-    ...[["mano", "A mano"], ["puntos", "Uniendo puntos"], ["pincel", "Pincel"]].map(([k, t]) => el("button", { class: "chip", "data-k": k, text: t, onclick: () => {
+    ...[["mano", "A mano"], ["puntos", "Uniendo puntos"], ["linea", "Línea recta"], ["rect", "Rectángulo"], ["circulo", "Círculo"], ["pincel", "Pincel"], ["editar", "Mover puntos"], ["ajustar", "Ajustar tamaño"]].map(([k, t]) => el("button", { class: "chip", "data-k": k, text: t, onclick: () => {
       if (open && st.mode === "puntos" && open.pts.length > 1) st.paths.push(open);
-      open = null; st.mode = k; markMode(); paint(); brushBox.hidden = k !== "pincel";
+      open = null; st.mode = k; markMode(); paint(); brushBox.hidden = k !== "pincel"; fitBox.hidden = k !== "ajustar";
+      if (k === "ajustar") fit.start();
+      if (k === "editar") ctx.toast("Arrastra los puntos para cambiar la forma", 2600);
+      if (k === "linea" || k === "rect" || k === "circulo") ctx.toast("Arrastra para elegir el largo o el tamaño", 2600);
       if (k === "pincel") ctx.toast("Pinta encima del relleno o agrega detalles", 2600);
       if (k === "puntos") ctx.toast("Toca para poner puntos. Toca el primero para cerrar la forma.", 3200);
     } })));
@@ -543,6 +652,35 @@ export function drawShapeSheet(ctx, init = null) {
     el("label", { class: "size-row" }, "Grosor", bw),
     el("label", { class: "size-row" }, "Transparencia", ba),
     el("label", { class: "check-row" }, inChk, el("span", { text: "Pintar solo adentro de la forma" })));
+  // ajustar tamaño: agrandar, achicar o estirar todo lo dibujado (desde el centro)
+  const fit = (() => {
+    let base = null, v = { k: 1, sx: 1, sy: 1 };
+    const sl = (min, max, label, key) => { const r = el("input", { type: "range", min, max, step: "0.01", value: "1", "aria-label": label }); r.oninput = () => { v[key] = +r.value; apply(); }; return r; };
+    const rk = sl("0.3", "2.5", "Tamaño", "k"), rx = sl("0.3", "2.5", "Ancho", "sx"), ry = sl("0.3", "2.5", "Alto", "sy");
+    const apply = () => {
+      if (!base) return;
+      let L = Infinity, T = Infinity, Rr = -Infinity, B = -Infinity;
+      for (const p of base) for (const [x, y] of p.pts) { L = Math.min(L, x); T = Math.min(T, y); Rr = Math.max(Rr, x); B = Math.max(B, y); }
+      const cx = (L + Rr) / 2, cy = (T + B) / 2, kx = v.k * v.sx, ky = v.k * v.sy;
+      st.paths = base.map(p => ({ ...p, w: p.brush ? (p.w || 20) * Math.sqrt(kx * ky) : p.w, pts: p.pts.map(([x, y]) => [cx + (x - cx) * kx, cy + (y - cy) * ky]) }));
+      paint();
+    };
+    return { node: el("div", {}, el("label", { class: "size-row" }, "Tamaño", rk), el("label", { class: "size-row" }, "Ancho", rx), el("label", { class: "size-row" }, "Alto", ry)),
+      start() { st.undo.push(JSON.stringify(st.paths)); base = st.paths.map(p => ({ ...p, pts: p.pts.map(q => [...q]) })); v = { k: 1, sx: 1, sy: 1 }; rk.value = rx.value = ry.value = "1"; } };
+  })();
+  const fitBox = el("div", { class: "field", hidden: true }, "Ajustar tamaño", fit.node);
+  const pf = (label, fn) => el("button", { class: "btn ghost small", onclick: () => {
+    if (open && open.pts.length > 1) { st.paths.push(open); open = null; }
+    const before = JSON.stringify(st.paths), r = fn();
+    if (r === null) { ctx.toast(label === "Unir puntas" ? "No hay trazos con las puntas cerca" : "Hacen falta dos formas cerradas, una encima de otra"); return; }
+    st.undo.push(before); st.paths = r; paint();
+  } }, label);
+  const pathfinder = el("div", { class: "field" }, "Buscatrazos (con la última forma que dibujaste)",
+    el("div", { class: "row wrap" },
+      pf("Unir puntas", () => { const n0 = st.paths.filter(p => p.closed).length, r = shJoinEnds(st.paths.map(p => ({ ...p, pts: p.pts.map(q => [...q]) }))); return r.length === st.paths.length && r.filter(p => p.closed).length === n0 ? null : r; }),
+      pf("Unir formas", () => { const r = shPathfind(st.paths, "unir"); return r && [...st.paths.filter(p => p.brush || !p.closed), ...r]; }),
+      pf("Restar", () => { const r = shPathfind(st.paths, "restar"); return r && [...st.paths.filter(p => p.brush || !p.closed), ...r]; }),
+      pf("Intersecar", () => { const r = shPathfind(st.paths, "cruce"); return r && [...st.paths.filter(p => p.brush || !p.closed), ...r]; })));
   const closeChk = el("input", { type: "checkbox" }); closeChk.checked = st.close; closeChk.onchange = () => { st.close = closeChk.checked; };
   const name = el("input", { type: "text", value: st.name || "Mi forma", "aria-label": "Nombre" });
   const finish = () => { if (open && open.pts.length > 1) { st.paths.push(open); } open = null; };
@@ -563,9 +701,9 @@ export function drawShapeSheet(ctx, init = null) {
     st.svg ? el("p", { class: "muted", text: "Puedes dibujar encima. El relleno y el borde cambian los colores del SVG." }) : modeChips,
     st.svg ? modeChips : null,
     el("div", { class: "row" },
-      el("button", { class: "btn ghost small", onclick: () => { if (open?.pts.length) open.pts.pop(); else st.paths.pop(); paint(); } }, "Deshacer"),
-      el("button", { class: "btn ghost small", onclick: () => { st.paths = []; open = null; paint(); } }, "Borrar todo")),
-    brushBox,
+      el("button", { class: "btn ghost small", onclick: () => { if (open?.pts.length) open.pts.pop(); else if (st.undo.length) { st.paths = JSON.parse(st.undo.pop()); if (st.mode === "ajustar") fit.start(); } else st.paths.pop(); paint(); } }, "Deshacer"),
+      el("button", { class: "btn ghost small", onclick: () => { st.undo.push(JSON.stringify(st.paths)); st.paths = []; open = null; paint(); } }, "Borrar todo")),
+    brushBox, fitBox, pathfinder,
     el("label", { class: "check-row" }, closeChk, el("span", { text: "Cerrar la forma al soltar" })),
     el("div", { class: "field" }, "Relleno", fillRow, el("label", { class: "check-row" }, noFill, el("span", { text: "Sin relleno" }))),
     el("div", { class: "field" }, "Borde", colorRow(ctx, () => st.stroke, c => { st.stroke = c; if (st.svg) st.svgStroke = c; paint(); })),
