@@ -21,14 +21,19 @@ public class MainActivity extends BridgeActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         EdgeToEdge.enable(this);
-        recibir(getIntent());
+        // si Android rearma la app (desde recientes o después de cerrarla para liberar memoria)
+        // trae el mismo pedido de antes: ese PDF ya se abrió, no se vuelve a abrir
+        Intent it = getIntent();
+        boolean deNuevo = savedInstanceState != null
+            || (it != null && (it.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0);
+        if (!deNuevo) recibir(it);
     }
 
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
-        recibir(intent);
+        if ((intent.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0) recibir(intent);
     }
 
     /* Un PDF abierto desde otra app ("Abrir con" o "Compartir"): se copia a la caché de la app
