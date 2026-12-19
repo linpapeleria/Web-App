@@ -6505,8 +6505,8 @@ let brandStar = null;
 async function brandFooter(g, W, H, s) {
   if (!brandStar) { brandStar = new Image(); brandStar.src = "icons/estrella_lin.svg"; }
   await brandStar.decode().catch(() => {});
-  await document.fonts.load(`600 ${Math.round(7 * s)}px Fraunces`).catch(() => {});
-  const txt = "Lin Papelería Digital", fs = 7 * s, star = 8.5 * s, gap = 2.5 * s, base = H - 12 * s;
+  await document.fonts.load(`600 ${Math.round(9 * s)}px Fraunces`).catch(() => {});
+  const txt = "Lin Papelería Digital", fs = 9 * s, star = 11 * s, gap = 3 * s, base = H - 13 * s;
   g.save();
   g.font = `600 ${fs}px Fraunces, Georgia, serif`;
   const tw = g.measureText(txt).width, x0 = (W - (star + gap + tw)) / 2;
@@ -6564,7 +6564,7 @@ async function exportForPrint(mode, a, b, nm) {
       images.push({ jpg: new Uint8Array(await blob.arrayBuffer()), w, h, b: bl });
     }
     $("#busyText").textContent = "Armando el PDF…";
-    const res = await pageOp(mode === "cuadernillo" ? "imposeBooklet" : "imposePrinter", images);
+    const res = mode === "cuadernillo" ? await pageOp("imposeBooklet", images, !!R.meta?.backMade && b === R.viewer.pagesCount) : await pageOp("imposePrinter", images);
     const fname = safeName(nm + (mode === "cuadernillo" ? " - cuadernillo" : " - imprenta"));
     busy(false);
     downloadBlob(new File([res.bytes], fname, { type: "application/pdf" }), fname);
