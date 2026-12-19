@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<meta name="theme-color" content="#1c1a18">
+<title>Editor Todo en Uno</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icono-192.png">
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+
+<!-- Inicio: proyectos -->
+<section id="inicio" class="pantalla">
+  <header class="inicio-cab">
+    <h1>Editor Todo en Uno</h1>
+  </header>
+  <h2>Nuevo</h2>
+  <div id="formatos" class="formatos"></div>
+  <details class="otro-tam">
+    <summary>Otro tamaño</summary>
+    <div class="fila"><input id="anchoNuevo" type="number" min="64" max="3840" value="1080"> × <input id="altoNuevo" type="number" min="64" max="3840" value="1920"> <button id="crearOtro" class="btn">Crear</button></div>
+  </details>
+  <h2>Tus proyectos</h2>
+  <div id="proyectos" class="proyectos"></div>
+</section>
+
+<!-- Editor -->
+<section id="editor" class="pantalla oculto">
+  <header class="barra">
+    <button class="ico" id="volver" title="Proyectos">‹</button>
+    <input id="nombreProyecto" class="nombre" spellcheck="false">
+    <button class="ico" id="deshacer" title="Deshacer">↶</button>
+    <button class="ico" id="rehacer" title="Rehacer">↷</button>
+    <button class="btn principal" id="abrirExportar">Exportar</button>
+  </header>
+
+  <aside id="paneles" class="paneles">
+    <nav class="pestanas" id="pestanas">
+      <button data-panel="archivos" class="activa"><span>＋</span>Archivos</button>
+      <button data-panel="textos"><span>T</span>Textos</button>
+      <button data-panel="subtitulos"><span>≡</span>Subtítulos</button>
+      <button data-panel="herramientas"><span>✦</span>Más</button>
+    </nav>
+    <div class="panel" id="p-archivos">
+      <label class="btn principal ancho">Subir fotos, videos o audios<input type="file" id="subir" multiple accept="video/*,image/*,audio/*" hidden></label>
+      <div id="traerBox" class="traer"></div>
+      <div class="aviso-chico">Tocá uno para sumarlo al video.</div>
+      <div id="biblioteca" class="biblioteca"></div>
+    </div>
+    <div class="panel oculto" id="p-textos">
+      <div id="estilosTexto" class="estilos-texto"></div>
+      <label class="btn ancho">Subir mi letra<input type="file" id="subirLetra" accept=".ttf,.otf,.woff,.woff2" hidden></label>
+      <div id="misLetras" class="aviso-chico"></div>
+    </div>
+    <div class="panel oculto" id="p-subtitulos"></div>
+    <div class="panel oculto" id="p-herramientas"></div>
+  </aside>
+
+  <main class="centro">
+    <div class="escenario" id="escenario">
+      <div class="marco" id="marco">
+        <canvas id="vista"></canvas>
+        <div id="seleccion" class="seleccion oculto"><i class="tirador esc"></i><i class="tirador rot"></i></div>
+      </div>
+    </div>
+    <div class="transporte">
+      <span id="tiempo" class="tiempo">0:00.0</span>
+      <button class="ico grande" id="play" title="Reproducir">▶</button>
+      <span id="duracion" class="tiempo der">0:00.0</span>
+    </div>
+  </main>
+
+  <aside id="inspector" class="inspector">
+    <div class="insp-cab"><b id="inspTitulo">Ajustes</b><button class="ico" id="cerrarInsp">✕</button></div>
+    <div id="inspCuerpo" class="insp-cuerpo"><div class="vacio">Tocá un clip para editarlo.</div></div>
+  </aside>
+
+  <section class="linea" id="linea">
+    <div class="herr-linea">
+      <button class="chico" id="cortar" title="Cortar en el cursor">✂ Cortar</button>
+      <button class="chico" id="duplicar">⧉ Duplicar</button>
+      <button class="chico" id="borrar">🗑 Borrar</button>
+      <button class="chico" id="editarSel">⚙ Editar</button>
+      <span class="sep"></span>
+      <input type="range" id="zoom" min="10" max="300" value="60" title="Zoom">
+    </div>
+    <div class="pistas" id="pistas"></div>
+  </section>
+</section>
+
+<!-- Exportar -->
+<dialog id="dlgExportar" class="dialogo">
+  <h3>Exportar</h3>
+  <div id="expInfo" class="aviso-chico"></div>
+  <div class="grupo"><span>Calidad</span>
+    <div class="segmentos" id="expCalidad">
+      <button data-v="alta" class="activo">Alta</button><button data-v="media">Media</button><button data-v="liviana">Liviana</button>
+    </div>
+  </div>
+  <div class="fila fin">
+    <button class="btn" id="expCancelar">Cerrar</button>
+    <button class="btn principal" id="expIr">Armar MP4</button>
+  </div>
+  <div id="expProgreso" class="oculto"><div class="barra-prog"><i id="expBarra"></i></div><div id="expTexto" class="aviso-chico"></div></div>
+  <div id="expListo" class="oculto">
+    <video id="expVideo" controls playsinline></video>
+    <div class="fila">
+      <a class="btn principal" id="expBajar" download>Guardar</a>
+      <button class="btn" id="expCompartir">Compartir</button>
+      <button class="btn" id="expSrt">Subtítulos .srt</button>
+      <button class="btn" id="expPortada">Portada</button>
+    </div>
+  </div>
+</dialog>
+
+<div id="aviso" class="toast oculto"></div>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>

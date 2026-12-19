@@ -62,6 +62,10 @@ export async function putFile(id, bytes) {
   return tx("files", "readwrite", s => { s.put(blob, id); });
 }
 
+export async function deleteFile(id) {
+  return tx("files", "readwrite", s => { s.delete(id); });
+}
+
 export async function deleteDoc(id) {
   const db = await openDB();
   await new Promise((resolve, reject) => {
