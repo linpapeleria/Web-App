@@ -1,0 +1,6 @@
+{
+  "appId": "com.linpapeleria.editor",
+  "appName": "Editor Todo en Uno",
+  "webDir": "www",
+  "android": { "backgroundColor": "#141312" }
+}

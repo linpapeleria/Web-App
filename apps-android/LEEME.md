@@ -1,11 +1,12 @@
 # Apps de Android
 
-Dos apps de Android que envuelven lo que ya está publicado en la web:
+Tres apps de Android que envuelven lo que ya está publicado en la web:
 
 - **cuaderno/**: Cuaderno Todo en Uno (la carpeta `lector/`).
+- **editor/**: Editor Todo en Uno (la carpeta `editor/`). Además recibe links y archivos desde "Compartir" (por ejemplo un producto de MercadoLibre).
 - **agenda/**: App web Todo en Uno (el `index.html` de la raíz, con el Cuaderno adentro para que "Ir a la agenda" funcione sin internet).
 
-No hace falta tocar nada acá cuando cambia la web: cada vez que se sube un cambio a `lector/`, `index.html` o `icons/`, GitHub arma los dos `.apk` solo (pestaña **Actions** > "Armar los .apk" > la última ejecución > **Artifacts**).
+No hace falta tocar nada acá cuando cambia la web: cada vez que se sube un cambio a `lector/`, `editor/`, `index.html` o `icons/`, GitHub arma los `.apk` solos (pestaña **Actions** > "Armar los .apk" > la última ejecución > **Artifacts**).
 
 `preparar.mjs` copia la web a la carpeta `www` de cada app y le hace tres ajustes al Cuaderno para Android: guardar y compartir con el menú de Android, sin "Imprimir" y sin modo sin internet del navegador (la app ya trae todo adentro).
 

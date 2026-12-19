@@ -1,4 +1,4 @@
-# Arma los dos .apk de prueba (Cuaderno Todo en Uno y App web Todo en Uno) cada vez
+# Arma los .apk de prueba (Cuaderno Todo en Uno, App web Todo en Uno y Editor Todo en Uno) cada vez
 # que cambian las apps. Se bajan desde la pestaña Actions > la última ejecución > Artifacts.
 name: Armar los .apk
 on:
@@ -7,6 +7,7 @@ on:
     branches: [main]
     paths:
       - "lector/**"
+      - "editor/**"
       - "index.html"
       - "icons/**"
       - "apps-android/**"
@@ -24,6 +25,8 @@ jobs:
             nombre: Cuaderno-Todo-en-Uno
           - app: agenda
             nombre: App-web-Todo-en-Uno
+          - app: editor
+            nombre: Editor-Todo-en-Uno
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

@@ -1,0 +1,112 @@
+// Archivos del proyecto en uso: sus direcciones, miniaturas y reproductores.
+import * as P from "./proyecto.js";
+
+const cache = new Map();   // medioId -> { meta, url, img }
+const videos = new Map();  // clipId -> <video>
+const audios = new Map();  // clipId -> <audio>
+const sonidos = new Map(); // medioId -> AudioBuffer (para exportar y sincronizar)
+
+export function tipoDe(file) {
+  const t = file.type || "";
+  if (t.startsWith("video/") || /\.(mp4|mov|webm|m4v|mkv)$/i.test(file.name)) return "video";
+  if (t.startsWith("image/") || /\.(jpe?g|png|webp|gif|avif)$/i.test(file.name)) return "imagen";
+  if (t.startsWith("audio/") || /\.(mp3|wav|m4a|aac|ogg|opus|flac)$/i.test(file.name)) return "audio";
+  return null;
+}
+
+function esperar(el, ev) { return new Promise((ok, mal) => { el.addEventListener(ev, ok, { once: true }); el.addEventListener("error", () => mal(new Error("No se pudo abrir el archivo")), { once: true }); }); }
+
+async function miniatura(fuente, w, h) {
+  const c = document.createElement("canvas");
+  const lado = 160; const k = Math.min(lado / w, lado / h);
+  c.width = Math.max(1, Math.round(w * k)); c.height = Math.max(1, Math.round(h * k));
+  c.getContext("2d").drawImage(fuente, 0, 0, c.width, c.height);
+  return new Promise(ok => c.toBlob(ok, "image/jpeg", 0.7));
+}
+
+/** Suma un archivo a la biblioteca. Devuelve su ficha. */
+export async function importar(file) {
+  const tipo = tipoDe(file);
+  if (!tipo) throw new Error(`${file.name}: ese tipo de archivo no se puede usar`);
+  const url = URL.createObjectURL(file);
+  const m = { id: P.uid(), nombre: file.name, tipo, dur: 0, ancho: 0, alto: 0, blob: file, mini: null, creado: Date.now() };
+  if (tipo === "video") {
+    const v = document.createElement("video"); v.muted = true; v.preload = "auto"; v.playsInline = true; v.src = url;
+    await esperar(v, "loadeddata");
+    m.dur = v.duration; m.ancho = v.videoWidth; m.alto = v.videoHeight;
+    v.currentTime = Math.min(0.5, m.dur / 3); await esperar(v, "seeked");
+    m.mini = await miniatura(v, m.ancho, m.alto);
+  } else if (tipo === "imagen") {
+    const img = new Image(); img.src = url; await img.decode();
+    m.ancho = img.naturalWidth; m.alto = img.naturalHeight; m.dur = 5;
+    m.mini = await miniatura(img, m.ancho, m.alto);
+  } else {
+    const a = document.createElement("audio"); a.preload = "metadata"; a.src = url;
+    await esperar(a, "loadedmetadata");
+    m.dur = a.duration;
+  }
+  await P.guardarMedio(m);
+  cache.set(m.id, { meta: m, url, img: null });
+  return m;
+}
+
+export async function cargar(id) {
+  if (cache.has(id)) return cache.get(id);
+  const m = await P.leerMedio(id);
+  if (!m) return null;
+  const e = { meta: m, url: URL.createObjectURL(m.blob), img: null };
+  cache.set(id, e);
+  return e;
+}
+export const ficha = (id) => cache.get(id)?.meta || null;
+export const urlDe = (id) => cache.get(id)?.url || null;
+export function miniUrl(m) { if (!m.mini) return null; if (!m._mini) m._mini = URL.createObjectURL(m.mini); return m._mini; }
+
+export async function cargarTodos(proyecto) {
+  const ids = new Set();
+  proyecto.pistas.forEach(pi => pi.clips.forEach(c => c.medioId && ids.add(c.medioId)));
+  await Promise.all([...ids].map(id => cargar(id).catch(() => null)));
+}
+
+/** La imagen ya decodificada, lista para dibujar. */
+export function imagen(id) {
+  const e = cache.get(id); if (!e) return null;
+  if (!e.img) { e.img = new Image(); e.img.src = e.url; e.img.decode().catch(() => {}); }
+  return e.img.complete && e.img.naturalWidth ? e.img : null;
+}
+
+/** Un reproductor propio para cada clip (así el mismo video puede estar dos veces). */
+export function videoDe(clip) {
+  let v = videos.get(clip.id);
+  const url = urlDe(clip.medioId);
+  if (!url) return null;
+  if (!v || v._url !== url) {
+    v = document.createElement("video"); v.playsInline = true; v.preload = "auto"; v.src = url; v._url = url;
+    v.preservesPitch = true; v.crossOrigin = "anonymous";
+    videos.set(clip.id, v);
+  }
+  return v;
+}
+export function audioDe(clip) {
+  let a = audios.get(clip.id);
+  const url = urlDe(clip.medioId);
+  if (!url) return null;
+  if (!a || a._url !== url) { a = new Audio(url); a.preload = "auto"; a._url = url; a.preservesPitch = true; audios.set(clip.id, a); }
+  return a;
+}
+export function todosLosReproductores() { return [...videos.entries(), ...audios.entries()]; }
+export function soltar(clipId) {
+  for (const mapa of [videos, audios]) { const el = mapa.get(clipId); if (el) { el.pause(); el.removeAttribute("src"); el.load(); mapa.delete(clipId); } }
+}
+
+/** El sonido decodificado de un archivo (video o audio). */
+export async function sonido(id, ctx) {
+  if (sonidos.has(id)) return sonidos.get(id);
+  const e = await cargar(id);
+  if (!e) return null;
+  const ac = ctx || new (window.OfflineAudioContext || window.webkitOfflineAudioContext)(2, 48000, 48000);
+  let buf = null;
+  try { buf = await ac.decodeAudioData(await e.meta.blob.arrayBuffer()); } catch { buf = null; }
+  sonidos.set(id, buf);
+  return buf;
+}

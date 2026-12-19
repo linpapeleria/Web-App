@@ -1,0 +1,274 @@
+// Dibuja un cuadro del video en un momento dado: clips, textos y subtítulos.
+import * as M from "./medios.js";
+import * as L from "./letras.js";
+
+export const PRESETS = {
+  "": { nombre: "Ninguno" },
+  calido: { nombre: "Cálido", temperatura: 0.45, saturacion: 0.1, brillo: 0.03 },
+  frio: { nombre: "Frío", temperatura: -0.45, saturacion: -0.05 },
+  vintage: { nombre: "Vintage", sepia: 0.35, contraste: -0.1, saturacion: -0.2, vineta: 0.5, grano: 0.25 },
+  bn: { nombre: "Blanco y negro", saturacion: -1, contraste: 0.15 },
+  contraste: { nombre: "Intenso", contraste: 0.3, saturacion: 0.25 },
+  suave: { nombre: "Suave", contraste: -0.15, brillo: 0.06, saturacion: -0.1 },
+  pastel: { nombre: "Pastel", brillo: 0.1, contraste: -0.2, saturacion: -0.25, temperatura: 0.1 },
+  cine: { nombre: "Cine", contraste: 0.2, saturacion: -0.1, temperatura: 0.15, vineta: 0.45 },
+  noche: { nombre: "Noche", brillo: -0.12, temperatura: -0.35, saturacion: -0.2, vineta: 0.4 },
+  retro: { nombre: "Retro", sepia: 0.2, temperatura: 0.25, contraste: 0.1, grano: 0.35, vineta: 0.3 },
+  vivo: { nombre: "Vivo", saturacion: 0.5, contraste: 0.1, brillo: 0.03 },
+};
+export const ANIMACIONES = { "": "Ninguna", aparecer: "Aparecer", zoom: "Zoom", subir: "Subir", bajar: "Bajar", izquierda: "Desde la izquierda", derecha: "Desde la derecha", pop: "Pop", girar: "Girar", maquina: "Máquina de escribir" };
+
+function valoresFiltro(f) {
+  const p = PRESETS[f.preset] || {};
+  const v = (k) => (p[k] || 0) + (f[k] || 0);
+  return { brillo: v("brillo"), contraste: v("contraste"), saturacion: v("saturacion"), temperatura: v("temperatura"), tono: v("tono"), desenfoque: f.desenfoque || 0, vineta: v("vineta"), grano: v("grano"), sepia: p.sepia || 0 };
+}
+function cssFiltro(f, escalaPx) {
+  const parts = [];
+  if (f.brillo) parts.push(`brightness(${1 + f.brillo})`);
+  if (f.contraste) parts.push(`contrast(${Math.max(0, 1 + f.contraste)})`);
+  if (f.saturacion) parts.push(`saturate(${Math.max(0, 1 + f.saturacion)})`);
+  if (f.sepia) parts.push(`sepia(${f.sepia})`);
+  if (f.tono) parts.push(`hue-rotate(${f.tono * 180}deg)`);
+  if (f.desenfoque) parts.push(`blur(${f.desenfoque * 20 * escalaPx}px)`);
+  return parts.join(" ") || "none";
+}
+
+const easeOut = (x) => 1 - Math.pow(1 - x, 3);
+const easeBack = (x) => { const c1 = 1.70158, c3 = c1 + 1; return 1 + c3 * Math.pow(x - 1, 3) + c1 * Math.pow(x - 1, 2); };
+const DUR_ANIM = 0.45;
+function animar(tipo, k, salida) {
+  // k: 0 = recién empieza la animación, 1 = terminada
+  const r = { opac: 1, esc: 1, dx: 0, dy: 0, rot: 0, letras: 1 };
+  if (!tipo || k >= 1) return r;
+  const e = easeOut(k);
+  switch (tipo) {
+    case "aparecer": r.opac = e; break;
+    case "zoom": r.esc = 0.75 + 0.25 * e; r.opac = e; break;
+    case "subir": r.dy = (salida ? -1 : 1) * 0.08 * (1 - e); r.opac = e; break;
+    case "bajar": r.dy = (salida ? 1 : -1) * 0.08 * (1 - e); r.opac = e; break;
+    case "izquierda": r.dx = -0.25 * (1 - e) * (salida ? -1 : 1); r.opac = e; break;
+    case "derecha": r.dx = 0.25 * (1 - e) * (salida ? -1 : 1); r.opac = e; break;
+    case "pop": r.esc = Math.max(0.01, salida ? e : easeBack(k)); r.opac = Math.min(1, k * 3); break;
+    case "girar": r.rot = (1 - e) * (salida ? 1 : -1) * 0.6; r.esc = 0.6 + 0.4 * e; r.opac = e; break;
+    case "maquina": r.letras = k; break;
+  }
+  return r;
+}
+export function estadoAnim(clip, lt) {
+  let a = animar(clip.animEntrada, lt / DUR_ANIM, false);
+  const resta = clip.dur - lt;
+  if (clip.animSalida && resta < DUR_ANIM) {
+    const b = animar(clip.animSalida, resta / DUR_ANIM, true);
+    a = { opac: a.opac * b.opac, esc: a.esc * b.esc, dx: a.dx + b.dx, dy: a.dy + b.dy, rot: a.rot + b.rot, letras: Math.min(a.letras, b.letras) };
+  }
+  return a;
+}
+
+let capa = null, ruido = null;
+function lienzoCapa(w, h) {
+  if (!capa) capa = document.createElement("canvas");
+  if (capa.width !== w || capa.height !== h) { capa.width = w; capa.height = h; }
+  const g = capa.getContext("2d"); g.setTransform(1, 0, 0, 1, 0, 0); g.globalAlpha = 1; g.globalCompositeOperation = "source-over"; g.filter = "none"; g.clearRect(0, 0, w, h);
+  return [capa, g];
+}
+function texturaGrano() {
+  if (ruido) return ruido;
+  ruido = document.createElement("canvas"); ruido.width = ruido.height = 256;
+  const g = ruido.getContext("2d"), d = g.createImageData(256, 256);
+  for (let i = 0; i < d.data.length; i += 4) { const v = Math.random() * 255; d.data[i] = d.data[i + 1] = d.data[i + 2] = v; d.data[i + 3] = 255; }
+  g.putImageData(d, 0, 0); return ruido;
+}
+
+/** Dibuja la fuente (video o imagen) de un clip con sus filtros. */
+function dibujarVisual(ctx, W, H, clip, fuente, sw, sh, lt) {
+  if (!fuente || !sw || !sh) return;
+  const a = estadoAnim(clip, lt);
+  const cubrir = clip.ajuste !== "ajustar";
+  const k0 = cubrir ? Math.max(W / sw, H / sh) : Math.min(W / sw, H / sh);
+  const lento = clip.zoomLento ? 1 + clip.zoomLento * 0.25 * Math.min(1, lt / Math.max(0.1, clip.dur)) : 1;
+  const k = k0 * clip.escala * a.esc * lento;
+  const dw = sw * k, dh = sh * k;
+  const f = valoresFiltro(clip.filtro || {});
+  const conCapa = f.temperatura || f.vineta || f.grano;
+  ctx.save();
+  ctx.globalAlpha = Math.max(0, Math.min(1, clip.opac * a.opac));
+  ctx.translate((clip.x + a.dx) * W, (clip.y + a.dy) * H);
+  ctx.rotate((clip.rot || 0) * Math.PI / 180 + a.rot);
+  ctx.scale(clip.espejoH ? -1 : 1, clip.espejoV ? -1 : 1);
+  if (!conCapa) {
+    ctx.filter = cssFiltro(f, W / 1080);
+    ctx.drawImage(fuente, -dw / 2, -dh / 2, dw, dh);
+  } else {
+    const cw = Math.min(Math.ceil(dw), W * 2), ch = Math.min(Math.ceil(dh), H * 2);
+    const [cv, g] = lienzoCapa(cw, ch);
+    g.filter = cssFiltro(f, W / 1080);
+    g.drawImage(fuente, 0, 0, cw, ch);
+    g.filter = "none";
+    if (f.temperatura) {
+      g.globalCompositeOperation = "soft-light";
+      g.globalAlpha = Math.min(1, Math.abs(f.temperatura) * 0.9);
+      g.fillStyle = f.temperatura > 0 ? "#ff8a2b" : "#2b8aff"; g.fillRect(0, 0, cw, ch);
+      g.globalCompositeOperation = "destination-in"; g.globalAlpha = 1; g.drawImage(fuente, 0, 0, cw, ch);
+      g.globalCompositeOperation = "source-over";
+    }
+    if (f.grano) {
+      g.globalCompositeOperation = "overlay"; g.globalAlpha = Math.min(0.6, f.grano * 0.5);
+      const pat = g.createPattern(texturaGrano(), "repeat");
+      g.save(); g.translate(Math.random() * 256, Math.random() * 256); g.fillStyle = pat; g.fillRect(-256, -256, cw + 512, ch + 512); g.restore();
+      g.globalCompositeOperation = "source-over"; g.globalAlpha = 1;
+    }
+    if (f.vineta) {
+      const r = Math.hypot(cw, ch) / 2;
+      const grd = g.createRadialGradient(cw / 2, ch / 2, r * 0.35, cw / 2, ch / 2, r);
+      grd.addColorStop(0, "rgba(0,0,0,0)"); grd.addColorStop(1, `rgba(0,0,0,${Math.min(0.95, f.vineta)})`);
+      g.globalCompositeOperation = "source-atop"; g.fillStyle = grd; g.fillRect(0, 0, cw, ch); g.globalCompositeOperation = "source-over";
+    }
+    ctx.drawImage(cv, -dw / 2, -dh / 2, dw, dh);
+  }
+  ctx.restore();
+}
+
+/** Corta un texto en renglones que entren en el ancho. */
+export function renglones(ctx, texto, ancho) {
+  const out = [];
+  for (const parrafo of String(texto).split("\n")) {
+    let linea = "";
+    for (const p of parrafo.split(/\s+/).filter(Boolean)) {
+      const prueba = linea ? linea + " " + p : p;
+      if (ctx.measureText(prueba).width > ancho && linea) { out.push(linea); linea = p; } else linea = prueba;
+    }
+    out.push(linea);
+  }
+  return out;
+}
+
+function cajaRedondeada(ctx, x, y, w, h, r) {
+  ctx.beginPath(); ctx.roundRect ? ctx.roundRect(x, y, w, h, r) : ctx.rect(x, y, w, h); ctx.fill();
+}
+function colorOpac(hex, a) {
+  const n = parseInt((hex || "#000000").slice(1), 16);
+  return `rgba(${n >> 16 & 255},${n >> 8 & 255},${n & 255},${a})`;
+}
+
+function dibujarTexto(ctx, W, H, clip, lt) {
+  const a = estadoAnim(clip, lt);
+  const px = clip.tam * (W / 1080);
+  ctx.save();
+  ctx.font = L.css(clip.fuente, px);
+  const ancho = W * 0.86;
+  let texto = clip.texto || "";
+  if (a.letras < 1) texto = texto.slice(0, Math.floor(texto.length * a.letras));
+  const lineas = renglones(ctx, clip.texto || "", ancho).map(() => "");
+  // con máquina de escribir, mantener el corte de renglones del texto completo
+  let resto = texto;
+  const completas = renglones(ctx, clip.texto || "", ancho);
+  completas.forEach((l, i) => { lineas[i] = resto.slice(0, l.length); resto = resto.slice(l.length).replace(/^\s/, ""); });
+  const alto = px * 1.18;
+  const total = alto * completas.length;
+  ctx.globalAlpha = Math.max(0, Math.min(1, clip.opac * a.opac));
+  ctx.translate((clip.x + a.dx) * W, (clip.y + a.dy) * H);
+  ctx.rotate((clip.rot || 0) * Math.PI / 180 + a.rot);
+  ctx.scale(clip.escala * a.esc * (clip.espejoH ? -1 : 1), clip.escala * a.esc * (clip.espejoV ? -1 : 1));
+  ctx.textBaseline = "middle";
+  ctx.textAlign = clip.alinear || "center";
+  const ax = clip.alinear === "left" ? -ancho / 2 : clip.alinear === "right" ? ancho / 2 : 0;
+  completas.forEach((l, i) => {
+    const y = -total / 2 + alto * (i + 0.5);
+    const w = ctx.measureText(l).width;
+    if (clip.caja && l) {
+      ctx.fillStyle = colorOpac(clip.cajaColor, clip.cajaOpac ?? 0.6);
+      const x0 = clip.alinear === "left" ? ax : clip.alinear === "right" ? ax - w : -w / 2;
+      cajaRedondeada(ctx, x0 - px * 0.3, y - alto / 2, w + px * 0.6, alto, px * 0.22);
+    }
+    const t = lineas[i];
+    if (clip.borde) { ctx.lineWidth = clip.borde * px * 0.12; ctx.strokeStyle = clip.bordeColor; ctx.lineJoin = "round"; ctx.strokeText(t, ax, y); }
+    ctx.fillStyle = clip.color; ctx.fillText(t, ax, y);
+  });
+  ctx.restore();
+}
+
+/** Subtítulo del momento, con la palabra que se está diciendo resaltada. */
+function dibujarSubtitulo(ctx, W, H, subs, t) {
+  const it = subs.items.find(s => t >= s.ini && t < s.fin);
+  if (!it || !it.texto) return;
+  const e = subs.estilo;
+  const px = e.tam * (W / 1080);
+  const texto = e.mayus ? it.texto.toUpperCase() : it.texto;
+  ctx.save();
+  ctx.font = L.css(e.fuente, px);
+  const lineas = renglones(ctx, texto, W * 0.84);
+  const alto = px * 1.2;
+  const lt = t - it.ini;
+  let esc = 1;
+  if (e.anim === "pop") esc = lt < 0.18 ? 0.85 + 0.15 * easeBack(lt / 0.18) : 1;
+  if (e.anim === "subir" && lt < 0.2) ctx.translate(0, (1 - easeOut(lt / 0.2)) * px * 0.4);
+  ctx.translate(W / 2, e.y * H); ctx.scale(esc, esc);
+  ctx.textBaseline = "middle"; ctx.textAlign = "left";
+  // palabra actual según el avance (las palabras largas duran más)
+  const palabras = texto.split(/\s+/).filter(Boolean);
+  const pesos = palabras.map(p => p.length + 2);
+  const sum = pesos.reduce((a, b) => a + b, 0);
+  const avance = (t - it.ini) / Math.max(0.01, it.fin - it.ini) * sum;
+  let acc = 0, actual = palabras.length - 1;
+  for (let i = 0; i < pesos.length; i++) { acc += pesos[i]; if (avance < acc) { actual = i; break; } }
+  let idx = 0;
+  const total = alto * lineas.length;
+  lineas.forEach((l, li) => {
+    const y = -total / 2 + alto * (li + 0.5);
+    const w = ctx.measureText(l).width;
+    if (e.caja) { ctx.fillStyle = colorOpac(e.cajaColor, e.cajaOpac ?? 0.55); cajaRedondeada(ctx, -w / 2 - px * 0.3, y - alto / 2, w + px * 0.6, alto, px * 0.2); }
+    let x = -w / 2;
+    for (const p of l.split(" ").filter(Boolean)) {
+      const pw = ctx.measureText(p).width;
+      if (e.borde) { ctx.lineWidth = e.borde * px * 0.12; ctx.strokeStyle = "#000"; ctx.lineJoin = "round"; ctx.strokeText(p, x, y); }
+      ctx.fillStyle = e.porPalabra && idx === actual ? e.resalte : e.color;
+      ctx.fillText(p, x, y);
+      x += pw + ctx.measureText(" ").width; idx++;
+    }
+  });
+  ctx.restore();
+}
+
+/** Dibuja el cuadro del momento t. obtenerFuente(clip) devuelve {fuente, w, h}. */
+export function dibujarCuadro(ctx, proyecto, t, obtenerFuente) {
+  const W = ctx.canvas.width, H = ctx.canvas.height;
+  ctx.save();
+  ctx.fillStyle = proyecto.fondo || "#000"; ctx.fillRect(0, 0, W, H);
+  for (const pi of proyecto.pistas) {
+    if (pi.tipo !== "visual" || pi.oculta) continue;
+    for (const c of pi.clips) {
+      if (t < c.ini || t >= c.ini + c.dur) continue;
+      const lt = t - c.ini;
+      if (c.tipo === "texto") dibujarTexto(ctx, W, H, c, lt);
+      else { const s = obtenerFuente(c, lt); if (s) dibujarVisual(ctx, W, H, c, s.fuente, s.w, s.h, lt); }
+    }
+  }
+  if (!proyecto.subs.oculto) dibujarSubtitulo(ctx, W, H, proyecto.subs, t);
+  ctx.restore();
+}
+
+/** Fuente para la vista previa: el reproductor del clip o la imagen. */
+export function fuenteVista(clip) {
+  if (clip.tipo === "imagen") { const img = M.imagen(clip.medioId); return img ? { fuente: img, w: img.naturalWidth, h: img.naturalHeight } : null; }
+  if (clip.tipo === "video") { const v = M.videoDe(clip); return v && v.readyState >= 2 ? { fuente: v, w: v.videoWidth, h: v.videoHeight } : null; }
+  return null;
+}
+
+/** Caja que ocupa un clip en el cuadro, para tocarlo y moverlo. */
+export function cajaDe(ctx, proyecto, clip) {
+  const W = ctx.canvas.width, H = ctx.canvas.height;
+  if (clip.tipo === "texto") {
+    const px = clip.tam * (W / 1080);
+    ctx.save(); ctx.font = L.css(clip.fuente, px);
+    const ls = renglones(ctx, clip.texto || "", W * 0.86);
+    const w = Math.max(...ls.map(l => ctx.measureText(l).width), px) + px * 0.6;
+    ctx.restore();
+    const h = px * 1.18 * ls.length;
+    return { cx: clip.x * W, cy: clip.y * H, w: w * clip.escala, h: h * clip.escala };
+  }
+  const m = M.ficha(clip.medioId);
+  const sw = m?.ancho || W, sh = m?.alto || H;
+  const k0 = clip.ajuste !== "ajustar" ? Math.max(W / sw, H / sh) : Math.min(W / sw, H / sh);
+  return { cx: clip.x * W, cy: clip.y * H, w: sw * k0 * clip.escala, h: sh * k0 * clip.escala };
+}
