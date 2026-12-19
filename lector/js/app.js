@@ -5915,6 +5915,22 @@ function startTour(name) {
     el("span", { class: "tour-dot" }), el("span", { text: "Grabando recorrido" }),
     el("button", { class: "btn small", onclick: () => stopTour() }, "Detener"));
   document.body.append(pill); TOUR.pill = pill;
+  // se puede arrastrar a cualquier lado, así no tapa los botones que hagan falta
+  let dr = null;
+  pill.addEventListener("pointerdown", e => {
+    if (e.target.closest("button")) return;
+    const r = pill.getBoundingClientRect();
+    dr = { id: e.pointerId, dx: e.clientX - r.left, dy: e.clientY - r.top };
+    pill.setPointerCapture(e.pointerId); pill.classList.add("dragging"); e.preventDefault();
+  });
+  pill.addEventListener("pointermove", e => {
+    if (!dr || dr.id !== e.pointerId) return;
+    const r = pill.getBoundingClientRect();
+    const x = Math.max(4, Math.min(innerWidth - r.width - 4, e.clientX - dr.dx)), y = Math.max(4, Math.min(innerHeight - r.height - 4, e.clientY - dr.dy));
+    Object.assign(pill.style, { left: x + "px", top: y + "px", bottom: "auto", transform: "none" });
+  });
+  const stopDr = () => { dr = null; pill.classList.remove("dragging"); };
+  pill.addEventListener("pointerup", stopDr); pill.addEventListener("pointercancel", stopDr);
   toast("Usa el cuaderno como siempre. Cuando termines, toca Detener.", 3500);
 }
 function tourPage(n) {

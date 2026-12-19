@@ -761,7 +761,8 @@ svg.shape-stage{display:block;width:100%;height:auto;aspect-ratio:1;touch-action
 .field-size input{width:130px}
 .field-size b{min-width:2ch;color:var(--deep)}
 .rec-canvas{position:fixed;left:-99999px;top:0;pointer-events:none}
-.tour-pill{position:fixed;z-index:80;top:calc(10px + env(safe-area-inset-top));left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:10px;background:var(--surface,#fff);color:var(--ink);padding:6px 8px 6px 14px;border-radius:999px;box-shadow:0 4px 16px rgba(47,42,54,.22);font-size:.92rem}
+.tour-pill{position:fixed;z-index:80;top:auto;bottom:calc(96px + env(safe-area-inset-bottom));left:50%;touch-action:none;cursor:grab;user-select:none;transform:translateX(-50%);display:flex;align-items:center;gap:10px;background:var(--surface,#fff);color:var(--ink);padding:6px 8px 6px 14px;border-radius:999px;box-shadow:0 4px 16px rgba(47,42,54,.22);font-size:.92rem}
+.tour-pill.dragging{cursor:grabbing;opacity:.9}
 .tour-dot{width:10px;height:10px;border-radius:50%;background:#E06C5A;animation:tourblink 1.2s infinite}
 @keyframes tourblink{50%{opacity:.25}}
 /* ---------- escanear ---------- */
