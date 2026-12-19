@@ -5176,7 +5176,7 @@ let turnPill = null;
 function hideTurnPill(keep = false) {
   if (!turnPill) return;
   const t = turnPill; turnPill = null;
-  if (!keep && t.node) t.node.style.transform = t.old || "";
+  if (!keep && t.node) { t.node.style.transform = t.old || ""; t.node.style.opacity = ""; }
   t.pill.remove(); removeEventListener("scroll", t.onScroll, true);
 }
 function showTurnPill(hit) {
@@ -5196,8 +5196,8 @@ function showTurnPill(hit) {
     return;
   }
   // se ve en vivo (girar, agrandar, achicar o estirar) y al tocar Listo se guarda de verdad
-  const v = { a: 0, k: 1, sx: 1, sy: 1 };
-  const show = () => { node.style.transform = (t.old ? t.old + " " : "") + `rotate(${v.a}deg) scale(${(v.k * v.sx).toFixed(3)}, ${(v.k * v.sy).toFixed(3)})`; val.textContent = v.a + "°"; };
+  const v = { a: 0, k: 1, sx: 1, sy: 1, o: 0 };
+  const show = () => { node.style.transform = (t.old ? t.old + " " : "") + `rotate(${v.a}deg) scale(${(v.k * v.sx).toFixed(3)}, ${(v.k * v.sy).toFixed(3)})`; node.style.opacity = v.o ? String(1 - v.o) : ""; val.textContent = v.a + "°"; };
   const range = (min, max, step, get, set, label) => { const r = el("input", { type: "range", min, max, step, value: String(get()), "aria-label": label }); r.oninput = () => { set(+r.value); show(); }; return r; };
   const slider = range(-180, 180, 1, () => v.a, x => { v.a = x; }, "Girar");
   const turn = a => { v.a = ((Math.round(a) + 540) % 360) - 180; slider.value = String(v.a); show(); };
@@ -5212,6 +5212,7 @@ function showTurnPill(hit) {
     row("Tamaño", range(0.3, 3, 0.01, () => v.k, x => { v.k = x; }, "Tamaño"),
       el("button", { class: "btn ghost small", onclick: e => { e.preventDefault(); stretch.hidden = !stretch.hidden; } }, "Estirar")),
     stretch,
+    row("Transparencia", range(0, 0.9, 0.05, () => v.o, x => { v.o = x; }, "Transparencia")),
     el("div", { class: "turn-layers" },
       el("button", { class: "btn ghost small", onclick: async () => { hideTurnPill(); await restack(hit, true); } }, "Al frente"),
       el("button", { class: "btn ghost small", onclick: async () => { hideTurnPill(); await restack(hit, false); } }, "Atrás"),
@@ -5238,8 +5239,9 @@ async function deleteHit(hit) {
 async function commitEdit(hit, v, node) {
   const sx = v.k * v.sx, sy = v.k * v.sy;
   const sizeChanged = Math.abs(sx - 1) > 0.005 || Math.abs(sy - 1) > 0.005, stretched = Math.abs(v.sx - v.sy) > 0.005;
-  if (!v.a && !sizeChanged) { if (node) node.style.transform = ""; return; }
-  if (!v.a && !stretched) {
+  if (node) node.style.opacity = "";
+  if (!v.a && !sizeChanged && !v.o) { if (node) node.style.transform = ""; return; }
+  if (!v.a && !stretched && !v.o) {
     const ed = await editorForHit(hit);
     if (node) node.style.transform = "";
     if (!ed) { await backToType(); return; }
@@ -5260,7 +5262,7 @@ async function commitEdit(hit, v, node) {
     const a = v.a * Math.PI / 180, c = Math.abs(Math.cos(a)), sn = Math.abs(Math.sin(a));
     const W = Math.ceil(bw * c + bh * sn), H = Math.ceil(bw * sn + bh * c);
     const cv = document.createElement("canvas"); cv.width = W; cv.height = H;
-    const g = cv.getContext("2d"); g.translate(W / 2, H / 2); g.rotate(a); g.drawImage(bmp, -bw / 2, -bh / 2, bw, bh);
+    const g = cv.getContext("2d"); g.globalAlpha = 1 - (v.o || 0); g.translate(W / 2, H / 2); g.rotate(a); g.drawImage(bmp, -bw / 2, -bh / 2, bw, bh);
     const out = new File([await new Promise(r => cv.toBlob(r, "image/png"))], "imagen.png", { type: "image/png" });
     const layer = R.ui?.getLayer?.(page);
     if (!layer) { await backToType(); return; }
