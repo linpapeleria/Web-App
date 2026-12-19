@@ -11,6 +11,7 @@ on:
       - "index.html"
       - "icons/**"
       - "apps-android/**"
+      - "!apps-android/teclado/**"
       - ".github/workflows/apk.yml"
 permissions:
   contents: read

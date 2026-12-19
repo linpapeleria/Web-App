@@ -1,10 +1,11 @@
 # Apps de Android
 
-Tres apps de Android que envuelven lo que ya está publicado en la web:
+Apps de Android. Las tres primeras envuelven lo que ya está publicado en la web:
 
 - **cuaderno/**: Cuaderno Todo en Uno (la carpeta `lector/`).
 - **editor/**: Editor Todo en Uno (la carpeta `editor/`). Además recibe links y archivos desde "Compartir" (por ejemplo un producto de MercadoLibre).
 - **agenda/**: App web Todo en Uno (el `index.html` de la raíz, con el Cuaderno adentro para que "Ir a la agenda" funcione sin internet).
+- **teclado/**: Teclado Todo en Uno, un teclado de Android propio (código nativo, no usa la web). Su .apk lo arma "Armar el teclado" en Actions.
 
 No hace falta tocar nada acá cuando cambia la web: cada vez que se sube un cambio a `lector/`, `editor/`, `index.html` o `icons/`, GitHub arma los `.apk` solos (pestaña **Actions** > "Armar los .apk" > la última ejecución > **Artifacts**).
 
