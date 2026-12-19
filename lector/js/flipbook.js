@@ -43,6 +43,7 @@ export function FlipBook(canvas, pages, opts) {
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.imageSmoothingQuality = "high";
     if (opts.bg) { ctx.fillStyle = opts.bg; ctx.fillRect(0, 0, cssW, cssH); }
     if (!turn) {
       const sp = spreads[s], spine = cx + offOf(sp);
