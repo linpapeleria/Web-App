@@ -5535,7 +5535,123 @@ async function videoSheet({ from, to, name, tour = null }) {
     } }, "Grabar video")),
   ]);
 }
-async function recordVideo({ from, to, name, size, sound, tour }) {
+// el video se arma cuadro por cuadro (no en vivo): sale igual en cualquier celu, sin cortes y con el sonido justo al pasar la hoja
+async function recordVideo(o) {
+  if (window.VideoEncoder && window.VideoFrame) {
+    try { if (await buildVideoOffline(o)) return; }
+    catch (e) { console.warn("video cuadro por cuadro", e); busy(false); }
+  }
+  return recordVideoLive(o);
+}
+function videoTimeline(fb, tour, first, count) {
+  const seg = [];
+  seg.push({ hold: 1000 });
+  if (tour) {
+    let cur = 0;
+    for (const ev of tour) {
+      const page = ev.page - first;
+      if (page < 0 || page >= count) continue;
+      if (ev.type === "tap") seg.push({ tap: [page, ev.fx, ev.fy], hold: 450 });
+      else if (ev.type === "page") {
+        const t = fb.spreadOfPage(page);
+        if (t !== cur) { seg.push({ turn: [cur, t], ms: Math.abs(t - cur) > 1 ? 1000 : 850 }); cur = t; }
+        seg.push({ hold: Math.max(700, Math.min(6000, ev.gap || 1200)) });
+      }
+    }
+  } else {
+    for (let i = 1; i < fb.spreads.length; i++) { seg.push({ turn: [i - 1, i], ms: 900 }); seg.push({ hold: 900 }); }
+  }
+  seg.push({ hold: 1200 });
+  return seg;
+}
+async function buildVideoOffline({ from, to, name, size, sound, tour }) {
+  const [, , VW, VH] = VIDEO_SIZES.find(x => x[0] === size) || VIDEO_SIZES[0];
+  const vcodecs = ["avc1.640028", "avc1.4d0028", "avc1.420028", "avc1.640032", "avc1.42e01f"];
+  let vcfg = null;
+  for (const codec of vcodecs) {
+    const c = { codec, width: VW, height: VH, bitrate: 6e6, framerate: 30 };
+    try { if ((await VideoEncoder.isConfigSupported(c)).supported) { vcfg = c; break; } } catch {}
+  }
+  if (!vcfg) return false;
+  const { Muxer, ArrayBufferTarget } = await import("../vendor/mp4-muxer.mjs");
+  busy(true, "Preparando las hojas…");
+  const maxW = Math.min(1000, Math.round(Math.min(VW * 0.45, VH * 0.9 / 1.3) * 1.4));
+  const cvs = await exportPageImages(from, to, maxW, (i, n) => busy(true, `Preparando las hojas… ${i} de ${n}`));
+  const canvas = document.createElement("canvas");
+  let clock = 0;
+  const fb = FlipBook(canvas, cvs, { bg: "#EFEAF0", margin: 0.05, clock: () => clock });
+  fb.resize(VW, VH, 1);
+  const seg = videoTimeline(fb, tour, from, cvs.length);
+  const total = seg.reduce((t, x) => t + (x.hold || 0) + (x.ms || 0), 0);
+  // sonido: cada vuelta de hoja suena justo cuando empieza
+  const SR = 48000;
+  let audio = null, acfg = null;
+  if (sound) {
+    try {
+      const ctx = new OfflineAudioContext(2, Math.ceil(total / 1000 * SR) + SR, SR);
+      const buf = await ctx.decodeAudioData(await (await fetch("sonidos/pasar-hoja.mp3")).arrayBuffer());
+      let t = 0;
+      for (const x of seg) {
+        if (x.turn) { const src = ctx.createBufferSource(); src.buffer = buf; const g = ctx.createGain(); g.gain.value = 0.7; src.connect(g).connect(ctx.destination); src.start(t / 1000); }
+        t += (x.hold || 0) + (x.ms || 0);
+      }
+      audio = await ctx.startRendering();
+      for (const codec of ["mp4a.40.2", "opus"]) {
+        const c = { codec, sampleRate: SR, numberOfChannels: 2, bitrate: 128000 };
+        try { if (window.AudioEncoder && (await AudioEncoder.isConfigSupported(c)).supported) { acfg = c; break; } } catch {}
+      }
+      if (!acfg) audio = null;
+    } catch (e) { console.warn("sonido del video", e); audio = null; }
+  }
+  const target = new ArrayBufferTarget();
+  const muxer = new Muxer({ target, fastStart: "in-memory", firstTimestampBehavior: "offset",
+    video: { codec: "avc", width: VW, height: VH },
+    audio: audio ? { codec: acfg.codec === "opus" ? "opus" : "aac", numberOfChannels: 2, sampleRate: SR } : undefined });
+  let err = null;
+  const venc = new VideoEncoder({ output: (c, m) => muxer.addVideoChunk(c, m), error: e => { err = e; } });
+  venc.configure(vcfg);
+  const FPS = 30, fd = 1e6 / FPS;
+  let fi = 0;
+  const frame = async () => {
+    if (err) throw err;
+    const vf = new VideoFrame(canvas, { timestamp: Math.round(fi * fd), duration: Math.round(fd) });
+    venc.encode(vf, { keyFrame: fi % 60 === 0 }); vf.close(); fi++;
+    clock = fi * 1000 / FPS;
+    while (venc.encodeQueueSize > 6) await new Promise(r => setTimeout(r, 4));
+    if (fi % 15 === 0) busy(true, `Armando el video… ${Math.min(99, Math.round(clock / total * 100))}%`);
+  };
+  for (const x of seg) {
+    if (x.tap) { const pt = fb.pointOf(...x.tap); if (pt) fb.tap(pt[0], pt[1]); }
+    if (x.turn) {
+      const [a, b] = x.turn, nf = Math.max(1, Math.round(x.ms / 1000 * FPS));
+      for (let k = 1; k <= nf; k++) { fb.frameTurn(a, b, k / nf); await frame(); }
+      fb.endTurn(b);
+    }
+    const nh = Math.round((x.hold || 0) / 1000 * FPS);
+    for (let k = 0; k < nh; k++) { fb.draw(); await frame(); }
+  }
+  await venc.flush(); venc.close();
+  if (audio) {
+    const aenc = new AudioEncoder({ output: (c, m) => muxer.addAudioChunk(c, m), error: e => { err = e; } });
+    aenc.configure(acfg);
+    const len = Math.min(audio.length, Math.ceil(fi / FPS * SR)), L = audio.getChannelData(0), Rt = audio.getChannelData(1), N = 1024;
+    for (let off = 0; off < len; off += N) {
+      const n = Math.min(N, len - off), data = new Float32Array(n * 2);
+      data.set(L.subarray(off, off + n), 0); data.set(Rt.subarray(off, off + n), n);
+      const ad = new AudioData({ format: "f32-planar", sampleRate: SR, numberOfFrames: n, numberOfChannels: 2, timestamp: Math.round(off / SR * 1e6), data });
+      aenc.encode(ad); ad.close();
+      if (aenc.encodeQueueSize > 20) await new Promise(r => setTimeout(r, 2));
+    }
+    await aenc.flush(); aenc.close();
+  }
+  if (err) throw err;
+  muxer.finalize();
+  const fname = safeName(name).replace(/\.pdf$/i, "") + (tour ? "-recorrido" : "-hojas") + ".mp4";
+  busy(false);
+  await shareOrDownload(new File([target.buffer], fname, { type: "video/mp4" }), "Video listo");
+  return true;
+}
+async function recordVideoLive({ from, to, name, size, sound, tour }) {
   if (!window.MediaRecorder || !HTMLCanvasElement.prototype.captureStream) { toast("Este navegador no puede grabar video", 4000); return; }
   const [, , VW, VH] = VIDEO_SIZES.find(x => x[0] === size) || VIDEO_SIZES[0];
   busy(true, "Preparando las hojas…");
@@ -5563,7 +5679,7 @@ async function recordVideo({ from, to, name, size, sound, tour }) {
   let live = true;
   const loop = () => { if (!live) return; fb.draw(); requestAnimationFrame(loop); };
   const wait = ms => new Promise(r => setTimeout(r, ms));
-  rec.start(250); loop();
+  rec.start(); loop();
   try {
     await wait(1000);
     if (tour) {

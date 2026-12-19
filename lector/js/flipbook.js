@@ -114,7 +114,7 @@ export function FlipBook(canvas, pages, opts) {
   }
   // círculos que marcan dónde se tocó (para el video del recorrido)
   function drawMarks() {
-    const now = performance.now();
+    const now = opts.clock ? opts.clock() : performance.now();
     for (let i = marks.length - 1; i >= 0; i--) {
       const m = marks[i], t = (now - m.t0) / 900;
       if (t >= 1) { marks.splice(i, 1); continue; }
@@ -133,7 +133,7 @@ export function FlipBook(canvas, pages, opts) {
     if (sp[1] === page) return [spine + fx * W, top + fy * H];
     return null;
   }
-  function tap(x, y) { marks.push({ x, y, t0: performance.now() }); draw(); }
+  function tap(x, y) { marks.push({ x, y, t0: opts.clock ? opts.clock() : performance.now() }); draw(); }
   const spreadOfPage = i => Math.max(0, Math.min(spreads.length - 1, Math.floor((i + 1) / 2)));
   let raf = 0;
   function animate(from, to, ms) {
@@ -195,6 +195,12 @@ export function FlipBook(canvas, pages, opts) {
     get spread() { return s; }, set spread(v) { s = Math.max(0, Math.min(spreads.length - 1, v)); draw(); },
     spreads, spreadOfPage,
     get busy() { return !!turn; },
+    // para el video armado cuadro por cuadro: la hoja a mitad de camino, sin reloj
+    frameTurn(from, to, t) {
+      if (to > from) turn = { a: from, b: to, p: ease(t) }; else turn = { a: to, b: from, p: 1 - ease(t) };
+      draw();
+    },
+    endTurn(to) { s = Math.max(0, Math.min(spreads.length - 1, to)); turn = null; draw(); },
   };
 }
 
