@@ -4527,7 +4527,7 @@ function pickImageFile() {
 async function fillSlot(pageIndex, slot, g, btn) {
   if (!R.viewer) return;
   const file = await pickImageFile(); if (!file) return;
-  const out = await editPhoto(file, PHOTO_UI, { aspect: g.ptW / g.ptH, shape: slot.shape, outW: Math.min(1600, Math.round(g.ptW * 3)), title: "Foto para este lugar" });
+  const out = await editPhoto(file, PHOTO_UI, { aspect: g.ptW / g.ptH, shape: slot.shape, outW: Math.min(1600, Math.round(g.ptW * 3)), title: "Foto para este lugar", zoomOut: true });
   if (!out) return;
   await setTool("image");
   const layer = R.ui?.getLayer?.(pageIndex);
@@ -4584,7 +4584,7 @@ function framesSheet() {
 async function fillFrame(mark) {
   const file = await pickImageFile(); if (!file) return null;
   const sl = frameSlot(mark.id);
-  const out = await editPhoto(file, PHOTO_UI, { aspect: sl.aspect, shape: sl.shape, outW: sl.outW, title: "Foto para el marco" });
+  const out = await editPhoto(file, PHOTO_UI, { aspect: sl.aspect, shape: sl.shape, outW: sl.outW, title: "Foto para el marco", zoomOut: true });
   if (!out) return null;
   const bmp = await createImageBitmap(out);
   return frameFile(mark.id, bmp);
@@ -5259,7 +5259,7 @@ async function editImage(hit) {
   if (!file) { toast("No pude abrir esta imagen para editarla"); await backToType(); return; }
   const { x, y, width: w, height: h0 } = ed, page = hit.page;
   const mark = await readFrameMark(file);
-  let out;
+  let out, emptied = false;
   if (mark && !mark.filled) {
     const what = await new Promise(res => openSheet("Marco", [
       menuItem("i-image", "Poner una foto", () => { res("foto"); closeSheet(); }, { keep: true }),
@@ -5279,8 +5279,10 @@ async function editImage(hit) {
     const what = await new Promise(res => openSheet("Marco", [
       menuItem("i-image", "Cambiar la foto", () => { res("foto"); closeSheet(); }, { keep: true }),
       menuItem("i-palette", "Editar como imagen", () => { res("img"); closeSheet(); }, { keep: true, sub: "Recortar, filtros o borde a todo el marco" }),
+      menuItem("i-trash", "Quitar la foto", () => { res("vaciar"); closeSheet(); }, { keep: true, sub: "El marco queda vacío" }),
     ], () => res(null)));
-    out = what === "foto" ? await fillFrame(mark) : what === "img" ? await editPhoto(file, PHOTO_UI, { title: "Editar imagen" }) : null;
+    out = what === "foto" ? await fillFrame(mark) : what === "img" ? await editPhoto(file, PHOTO_UI, { title: "Editar imagen" }) : what === "vaciar" ? await frameFile(mark.id, null) : null;
+    if (what === "vaciar") emptied = true;
   } else out = await editPhoto(file, PHOTO_UI, { title: "Editar imagen" });
   if (!out) { await backToType(); return; }
   await setMode(ED.STAMP);
@@ -5299,7 +5301,7 @@ async function editImage(hit) {
   R.ui.unselectAll?.();
   markDirty();
   await backToType();
-  toast(mark && out ? "Foto lista. Para cambiarla, tócala dos veces." : "Imagen editada");
+  toast(emptied ? "El marco quedó vacío" : mark && out ? "Foto lista. Para cambiarla, tócala dos veces." : "Imagen editada");
 }
 
 /* ---------- firma ---------- */
