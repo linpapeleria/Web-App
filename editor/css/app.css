@@ -212,3 +212,15 @@ details.mas-ajustes summary { cursor: pointer; color: var(--suave); padding: 6px
 .grabacion .cuenta { position: absolute; inset: 0; z-index: 4; display: grid; place-items: center; font-size: 120px; font-weight: 700; color: #fff; text-shadow: 0 4px 20px rgba(0,0,0,.6); }
 .grabacion.grabando .btnGrabar { background: #d6455d; border-color: #d6455d; color: #fff; }
 .grabacion.grabando::after { content: "● Grabando"; position: absolute; right: 16px; top: max(14px, env(safe-area-inset-top)); z-index: 5; color: #fff; background: #d6455d; padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 700; }
+
+/* tanda */
+.dialogo.tanda { width: min(620px, 96vw); max-height: 92vh; }
+.td-lista { display: flex; flex-direction: column; gap: 6px; margin: 10px 0; max-height: 40vh; overflow-y: auto; }
+.td-item { display: grid; grid-template-columns: 1fr auto; gap: 6px; align-items: center; background: var(--panel2); border-radius: 12px; padding: 8px 10px; }
+.td-item b { display: block; font-size: 13px; }
+.td-item small { color: var(--suave); font-size: 11px; }
+.td-item .ok { color: #9fd3a9; }
+.plantilla { background: #fff; color: var(--tinta-clara); border: 1px dashed var(--lavanda); border-radius: 18px; padding: 14px; position: relative; }
+.plantilla b { display: block; font-family: var(--display); font-weight: 600; color: var(--morado); margin-bottom: 8px; }
+.plantilla .fila { gap: 6px; }
+#inicio .plantilla .chico { background: var(--rosa); border-color: var(--rosa); color: var(--tinta-clara); }

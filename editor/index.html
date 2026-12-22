@@ -25,6 +25,9 @@
     <summary>Otro tamaño</summary>
     <div class="fila"><input id="anchoNuevo" type="number" min="64" max="3840" value="1080"> × <input id="altoNuevo" type="number" min="64" max="3840" value="1920"> <button id="crearOtro" class="btn">Crear</button></div>
   </details>
+  <h2>Plantillas y tanda</h2>
+  <div class="fila"><button class="btn" id="abrirTanda">Armar muchos videos de una vez</button></div>
+  <div id="plantillas" class="proyectos" style="margin-top:12px"></div>
   <h2>Tus proyectos</h2>
   <div id="proyectos" class="proyectos"></div>
 </section>
@@ -117,6 +120,25 @@
       <button class="btn" id="expSrt">Subtítulos .srt</button>
       <button class="btn" id="expPortada">Portada</button>
     </div>
+  </div>
+</dialog>
+
+<!-- Tanda -->
+<dialog id="dlgTanda" class="dialogo tanda">
+  <h3>Armar en tanda</h3>
+  <div class="grupo"><span>Plantilla</span><select id="tdPlantilla"></select></div>
+  <div class="grupo"><span>Guiones</span>
+    <textarea id="tdGuiones" rows="7" placeholder="Auriculares X | $18.999&#10;Primer guion…&#10;---&#10;Lámpara de escritorio | $12.500&#10;Segundo guion…"></textarea>
+    <div class="aviso-chico">Uno por video, separados por una línea con ---. La primera línea es el título y, si querés, el precio después de una barra.</div>
+  </div>
+  <div class="fila"><button class="chico" id="tdLeer">Ver los videos</button><label class="chico">Subir las voces<input type="file" id="tdVoces" multiple accept="audio/*,video/*" hidden></label></div>
+  <div class="aviso-chico">Las voces van en el mismo orden que los guiones (por nombre de archivo).</div>
+  <div id="tdLista" class="td-lista"></div>
+  <div id="tdProgreso" class="aviso-chico"></div>
+  <div class="fila fin">
+    <button class="btn" id="tdCerrar">Cerrar</button>
+    <button class="btn" id="tdArmar">Armar</button>
+    <button class="btn principal oculto" id="tdExportar">Exportar todos</button>
   </div>
 </dialog>
 

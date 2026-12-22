@@ -6,9 +6,10 @@ import * as L from "./letras.js";
 import * as S from "./subs.js";
 import { crearLinea } from "./linea.js";
 import { exportar, cuadroPng } from "./exportar.js";
-import { NATIVO, guardarArchivo, leerCompartido } from "./nativo.js";
+import { NATIVO, guardarArchivo, guardarVarios, leerCompartido } from "./nativo.js";
 import * as T from "./traer.js";
 import * as G from "./grabar.js";
+import * as TD from "./tanda.js";
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, props = {}, ...hijos) => {
@@ -94,7 +95,7 @@ function volver() {
   guardarYa();
   $("editor").classList.add("oculto"); $("inicio").classList.remove("oculto");
   estado.proyecto = null;
-  dibujarProyectos();
+  dibujarProyectos(); dibujarPlantillas();
 }
 $("volver").onclick = () => history.back();
 window.addEventListener("popstate", () => { if (estado.proyecto) volver(); });
@@ -892,6 +893,8 @@ async function dibujarHerramientas() {
       return grupo("Tamaño a medida", el("div", { class: "fila" }, a, "×", h, el("button", { class: "chico", onclick: () => cambiarTam(+a.value, +h.value) }, "Usar")));
     })(),
     grupo("Color de fondo", color(estado.proyecto.fondo, v => estado.proyecto.fondo = v)),
+    grupo("Plantilla", el("button", { class: "btn ancho", onclick: guardarComoPlantilla }, "Guardar como plantilla"),
+      el("div", { class: "aviso-chico" }, "Lo que pongas en la pista Video se cambia por las fotos de cada video, y la Voz por cada voz. En los textos podés usar {titulo}, {precio} y {n}.")),
     grupo("", el("button", { class: "btn ancho", onclick: async () => bajar(await cuadroPng(estado.proyecto, estado.t), (estado.proyecto.nombre || "portada") + ".png") }, "Guardar este cuadro como imagen")),
   ].filter(Boolean));
 }
@@ -940,6 +943,105 @@ $("expCompartir").onclick = () => ultimoArchivo && navigator.share({ files: [ult
 $("expSrt").onclick = () => bajar(new Blob([S.aSrt(estado.proyecto.subs.items)], { type: "text/plain" }), (estado.proyecto.nombre || "subtitulos") + ".srt");
 $("expPortada").onclick = async () => bajar(await cuadroPng(estado.proyecto, estado.t), (estado.proyecto.nombre || "portada") + ".png");
 
+/* ===================== Plantillas y tanda ===================== */
+async function guardarComoPlantilla() {
+  const n = prompt("Nombre de la plantilla", estado.proyecto.nombre || "Mi plantilla"); if (!n) return;
+  guardarYa(); await TD.guardarPlantilla(estado.proyecto, n.slice(0, 40)); aviso("Plantilla guardada");
+}
+async function dibujarPlantillas() {
+  const c = $("plantillas"); c.innerHTML = "";
+  for (const t of await TD.plantillas()) {
+    c.append(el("div", { class: "plantilla" },
+      el("b", {}, t.nombre), el("small", {}, `${t.ancho}×${t.alto}${t.incluida ? " · incluida" : ""}`),
+      el("div", { class: "fila", style: "margin-top:8px" },
+        el("button", { class: "chico", onclick: () => usarPlantilla(t) }, "Usar"),
+        el("button", { class: "chico", onclick: () => abrirTanda(t.id) }, "Tanda"),
+        t.incluida ? null : el("button", { class: "chico", onclick: async () => { if (confirm(`¿Borrar la plantilla "${t.nombre}"?`)) { await TD.borrarPlantilla(t.id); dibujarPlantillas(); } } }, "Borrar"))));
+  }
+}
+async function usarPlantilla(t) {
+  const p = JSON.parse(JSON.stringify(t));
+  p.id = P.uid(); p.nombre = t.nombre; p.esPlantilla = false; p.incluida = false; p.creado = p.editado = Date.now(); delete p.relleno;
+  await P.guardarProyecto(p); abrir(p.id);
+}
+const tanda = { items: [], hechos: [], armando: false };
+async function abrirTanda(idPlantilla) {
+  const sel = $("tdPlantilla"); sel.innerHTML = "";
+  for (const t of await TD.plantillas()) sel.append(el("option", { value: t.id }, t.nombre));
+  if (idPlantilla) sel.value = idPlantilla;
+  tanda.hechos = []; $("tdExportar").classList.add("oculto"); $("tdArmar").classList.remove("oculto"); $("tdProgreso").textContent = "";
+  pintarTanda();
+  $("dlgTanda").showModal();
+}
+function leerTanda() {
+  const nuevos = TD.separarGuiones($("tdGuiones").value);
+  // conservar voces y fotos ya elegidas
+  nuevos.forEach((it, i) => { const v = tanda.items[i]; if (v) { it.voz = v.voz; it.medios = v.medios; } });
+  tanda.items = nuevos; tanda.hechos = []; $("tdExportar").classList.add("oculto"); pintarTanda();
+}
+function pintarTanda() {
+  const c = $("tdLista"); c.innerHTML = "";
+  if (!tanda.items.length) { c.append(el("div", { class: "aviso-chico" }, "Pegá los guiones y tocá Ver los videos.")); return; }
+  tanda.items.forEach((it, i) => {
+    const titulo = el("input", { type: "text", value: it.titulo, oninput: (e) => it.titulo = e.target.value });
+    const precio = el("input", { type: "text", value: it.precio, placeholder: "Precio", style: "width:90px", oninput: (e) => it.precio = e.target.value });
+    const fotos = el("input", { type: "file", multiple: true, accept: "image/*,video/*", hidden: true, onchange: (e) => { it.medios = [...e.target.files]; pintarTanda(); } });
+    const voz = el("input", { type: "file", accept: "audio/*,video/*", hidden: true, onchange: (e) => { it.voz = e.target.files[0] || null; pintarTanda(); } });
+    const hecho = tanda.hechos[i];
+    c.append(el("div", { class: "td-item" },
+      el("div", {}, el("div", { class: "fila" }, el("b", {}, `${i + 1}.`), titulo, precio),
+        el("small", {}, `${it.guion.split(/\s+/).filter(Boolean).length} palabras · `,
+          el("span", { class: it.voz ? "ok" : "" }, it.voz ? "🎙 " + it.voz.name : "sin voz"), " · ",
+          el("span", { class: it.medios.length ? "ok" : "" }, it.medios.length ? `🖼 ${it.medios.length}` : "sin fotos"),
+          hecho ? el("span", { class: "ok" }, " · ✓ armado") : "")),
+      el("div", { class: "fila" },
+        el("label", { class: "chico" }, "Voz", voz),
+        el("label", { class: "chico" }, "Fotos", fotos),
+        hecho ? el("button", { class: "chico", onclick: () => { $("dlgTanda").close(); abrir(hecho.id); } }, "Abrir") : null)));
+  });
+}
+$("abrirTanda").onclick = () => abrirTanda();
+$("tdLeer").onclick = leerTanda;
+$("tdCerrar").onclick = () => { if (!tanda.armando) $("dlgTanda").close(); };
+$("tdVoces").onchange = (e) => {
+  if (!tanda.items.length) leerTanda();
+  const vs = [...e.target.files].sort((a, b) => a.name.localeCompare(b.name, "es", { numeric: true }));
+  vs.forEach((f, i) => { if (tanda.items[i]) tanda.items[i].voz = f; });
+  if (vs.length !== tanda.items.length) aviso(`Subiste ${vs.length} voces para ${tanda.items.length} videos`, 4000);
+  e.target.value = ""; pintarTanda();
+};
+$("tdArmar").onclick = async () => {
+  if (!tanda.items.length) leerTanda();
+  if (!tanda.items.length) return aviso("Pegá al menos un guion");
+  const t = (await TD.plantillas()).find(x => x.id === $("tdPlantilla").value);
+  tanda.armando = true; $("tdArmar").disabled = true; tanda.hechos = [];
+  try {
+    for (let i = 0; i < tanda.items.length; i++) {
+      const p = await TD.armarUno(t, tanda.items[i], i + 1, (m) => $("tdProgreso").textContent = `Video ${i + 1} de ${tanda.items.length}: ${m}`);
+      tanda.hechos[i] = p; pintarTanda();
+    }
+    $("tdProgreso").textContent = `Listos ${tanda.hechos.length} proyectos. Podés abrir cada uno para retocarlo o exportarlos todos.`;
+    $("tdArmar").classList.add("oculto"); $("tdExportar").classList.remove("oculto");
+  } catch (e) { aviso("No se pudo: " + e.message, 6000); }
+  tanda.armando = false; $("tdArmar").disabled = false; dibujarProyectos();
+};
+$("tdExportar").onclick = async () => {
+  tanda.armando = true; $("tdExportar").disabled = true;
+  const archivos = [];
+  try {
+    for (let i = 0; i < tanda.hechos.length; i++) {
+      const p = await P.leerProyecto(tanda.hechos[i].id);
+      await M.cargarTodos(p);
+      const f = await exportar(p, { calidad, progreso: (txt, k) => $("tdProgreso").textContent = `Exportando ${i + 1} de ${tanda.hechos.length}: ${Math.round((k || 0) * 100)}%`, cancelado: () => false });
+      archivos.push(f);
+    }
+    $("tdProgreso").textContent = "Guardando…";
+    await guardarVarios(archivos, (k) => $("tdProgreso").textContent = `Guardando ${k} de ${archivos.length}…`);
+    $("tdProgreso").textContent = `Listos ${archivos.length} videos.`;
+  } catch (e) { aviso("No se pudo: " + e.message, 6000); }
+  tanda.armando = false; $("tdExportar").disabled = false;
+};
+
 /* ===================== Teclado (compu) ===================== */
 document.addEventListener("keydown", (e) => {
   if (!estado.proyecto || marcando) return;
@@ -961,9 +1063,10 @@ document.addEventListener("keydown", (e) => {
   dibujarFormatos();
   await L.cargarLetras();
   dibujarProyectos();
+  dibujarPlantillas();
   dibujarTraer();
   recibirCompartido();
   window.addEventListener("compartido", recibirCompartido);
   if (!NATIVO && "serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("sw.js").catch(() => {});
 })();
-window.__editor = { estado, abrir, sumarMedio, M, P, irA, seleccionar };
+window.__editor = { estado, abrir, sumarMedio, M, P, irA, seleccionar, TD, tanda };
