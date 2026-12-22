@@ -99,3 +99,7 @@ export function buscarClip(p, id) {
   for (const pi of p.pistas) { const c = pi.clips.find(x => x.id === id); if (c) return { clip: c, pista: pi }; }
   return null;
 }
+
+export function clipCensura(extra = {}) {
+  return clipBase("censura", { ancho: 0.45, alto: 0.12, forma: "rect", modo: "blur", fuerza: 0.6, color: "#000000", dur: 3, ...extra });
+}

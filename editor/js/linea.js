@@ -63,6 +63,7 @@ export function crearLinea(opc) {
   }
 
   function etiqueta(c) {
+    if (c.tipo === "censura") return "▒ Zona tapada";
     if (c.tipo === "texto") return "T  " + (c.texto || "").replace(/\n/g, " ");
     const m = M.ficha(c.medioId);
     return (c.vel !== 1 ? `${c.vel}× ` : "") + (m?.nombre || c.tipo);

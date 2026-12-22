@@ -8,6 +8,7 @@ import { crearLinea } from "./linea.js";
 import { exportar, cuadroPng } from "./exportar.js";
 import { NATIVO, guardarArchivo, leerCompartido } from "./nativo.js";
 import * as T from "./traer.js";
+import * as G from "./grabar.js";
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, props = {}, ...hijos) => {
@@ -304,6 +305,7 @@ function abrirPanel(nombre) {
   if (nombre === "subtitulos") dibujarSubs();
   if (nombre === "herramientas") dibujarHerramientas();
   if (nombre === "textos") dibujarTextos();
+  if (nombre === "grabar") dibujarGrabar();
   if (esCelu()) cerrarInspector();
 }
 function cerrarPaneles() {
@@ -318,19 +320,43 @@ document.querySelectorAll("#pestanas button").forEach(b => b.onclick = () => {
 ["escenario", "linea"].forEach(id => $(id).addEventListener("pointerdown", () => { if (esCelu()) cerrarPaneles(); }));
 
 /* ===================== Archivos ===================== */
+let eligiendo = null; // Set de ids cuando se eligen archivos para borrar
 async function dibujarBiblioteca() {
   const c = $("biblioteca"); c.innerHTML = "";
   const lista = (await P.listarMedios()).sort((a, b) => b.creado - a.creado);
+  const barra = el("div", { class: "fila", style: "grid-column:1/-1;justify-content:space-between" });
+  if (lista.length) {
+    if (!eligiendo) barra.append(el("span", { class: "aviso-chico" }, `${lista.length} archivos`), el("button", { class: "chico", onclick: () => { eligiendo = new Set(); dibujarBiblioteca(); } }, "Elegir para borrar"));
+    else barra.append(
+      el("button", { class: "chico", onclick: () => { eligiendo = eligiendo.size === lista.length ? new Set() : new Set(lista.map(m => m.id)); dibujarBiblioteca(); } }, eligiendo.size === lista.length ? "Ninguno" : "Todos"),
+      el("button", { class: "chico", onclick: () => { eligiendo = null; dibujarBiblioteca(); } }, "Cancelar"),
+      el("button", { class: "chico peligro", onclick: () => borrarElegidos(lista) }, `Borrar ${eligiendo.size || ""}`.trim()));
+    c.append(barra);
+  }
   if (!lista.length) c.append(el("div", { class: "vacio", style: "grid-column:1/-1" }, "Todavía no subiste nada."));
   for (const m of lista) {
     const u = M.miniUrl(m);
-    const d = el("div", { class: "medio", style: u ? `background-image:url(${u})` : "", onclick: () => sumarMedio(m) },
+    const elegido = eligiendo?.has(m.id);
+    const d = el("div", { class: "medio" + (elegido ? " sel" : ""), style: u ? `background-image:url(${u})` : "", onclick: () => {
+        if (eligiendo) { elegido ? eligiendo.delete(m.id) : eligiendo.add(m.id); dibujarBiblioteca(); } else sumarMedio(m);
+      } },
       el("span", { class: "tipo" }, m.tipo === "video" ? "🎬" : m.tipo === "imagen" ? "🖼" : "🎵"),
       m.tipo !== "imagen" ? el("small", {}, fmt(m.dur)) : null,
       m.tipo === "audio" ? el("span", { class: "nom" }, m.nombre) : null,
+      eligiendo ? el("span", { class: "tilde" }, elegido ? "✓" : "") :
       m.tipo !== "audio" ? el("button", { class: "enc", onclick: (e) => { e.stopPropagation(); sumarMedio(m, true); } }, "Encima") : null);
     c.append(d);
   }
+}
+async function borrarElegidos(lista) {
+  if (!eligiendo?.size) return aviso("Elegí qué borrar");
+  const ids = [...eligiendo];
+  const usados = estado.proyecto ? ids.filter(id => estado.proyecto.pistas.some(pi => pi.clips.some(c => c.medioId === id))) : [];
+  const txt = `¿Borrar ${ids.length} ${ids.length === 1 ? "archivo" : "archivos"}?` + (usados.length ? " Los que están en este video también salen de ahí." : "");
+  if (!confirm(txt)) return;
+  if (usados.length) cambio(() => { for (const pi of estado.proyecto.pistas) pi.clips = pi.clips.filter(c => !ids.includes(c.medioId)); });
+  for (const id of ids) await M.borrar(id);
+  eligiendo = null; aviso("Borrados"); dibujarBiblioteca();
 }
 $("subir").onchange = async (e) => {
   const files = [...e.target.files]; e.target.value = "";
@@ -468,6 +494,7 @@ function dibujarTextos() {
     if (e.t.borde) b.style.webkitTextStroke = "1px #000";
     c.append(b);
   }
+  c.append(el("button", { class: "estilo-texto censura", onclick: sumarCensura }, "▒ Censurar una zona"));
   const mias = L.todas().filter(l => l.mia);
   $("misLetras").textContent = mias.length ? "Tus letras: " + mias.map(l => l.nombre).join(", ") : "";
 }
@@ -478,6 +505,23 @@ function sumarTexto(extra) {
     pi.clips.push(c); estado.sel = c.id;
   });
   if (esCelu()) { cerrarPaneles(); abrirInspector(); }
+}
+function sumarCensura() {
+  cambio(() => {
+    const c = P.clipCensura({ ini: estado.t });
+    const pi = pistaLibre("visual", c.ini, c.dur, pistaPor("Encima", "visual"));
+    pi.clips.push(c); estado.sel = c.id;
+  });
+  if (esCelu()) { cerrarPaneles(); abrirInspector(); }
+  aviso("Movela arriba de lo que querés tapar");
+}
+function separarSonido(c) {
+  cambio(() => {
+    const a = P.clipBase("audio", { medioId: c.medioId, ini: c.ini, dur: c.dur, entrada: c.entrada, vel: c.vel, vol: c.vol || 1, fadeIn: c.fadeIn, fadeOut: c.fadeOut, limpieza: c.limpieza });
+    const pi = pistaLibre("audio", a.ini, a.dur, pistaPor("Música", "audio"));
+    pi.clips.push(a); c.vol = 0;
+  });
+  aviso("Listo: ahora el video y su sonido tienen velocidad propia");
 }
 $("subirLetra").onchange = async (e) => {
   const f = e.target.files[0]; e.target.value = ""; if (!f) return;
@@ -520,8 +564,19 @@ function dibujarInspector() {
   if (String(estado.sel).startsWith("sub:")) return inspectorSub(cuerpo, +estado.sel.slice(4));
   const c = clipSel();
   if (!c) { $("inspTitulo").textContent = "Ajustes"; cuerpo.append(el("div", { class: "vacio" }, "Tocá un clip para editarlo.")); return; }
-  $("inspTitulo").textContent = { video: "Video", imagen: "Foto", audio: "Audio", texto: "Texto" }[c.tipo];
-  const visual = c.tipo !== "audio";
+  $("inspTitulo").textContent = { video: "Video", imagen: "Foto", audio: "Audio", texto: "Texto", censura: "Zona tapada" }[c.tipo];
+  const visual = c.tipo !== "audio" && c.tipo !== "censura";
+  if (c.tipo === "censura") {
+    cuerpo.append(
+      grupo("Cómo se tapa", segmentos([["blur", "Borroso"], ["pixel", "Pixelado"], ["negro", "Color"]], c.modo, v => c.modo = v)),
+      c.modo === "negro" ? grupo("Color", color(c.color || "#000000", v => c.color = v)) : deslizador("Fuerza", c.fuerza, 0, 1, 0.01, pct, v => c.fuerza = v),
+      grupo("Forma", segmentos([["rect", "Rectángulo"], ["ovalo", "Óvalo"]], c.forma, v => c.forma = v)),
+      deslizador("Ancho", c.ancho, 0.03, 1, 0.01, pct, v => c.ancho = v),
+      deslizador("Alto", c.alto, 0.02, 1, 0.01, pct, v => c.alto = v),
+      deslizador("Girar", c.rot || 0, -180, 180, 1, v => v + "°", v => c.rot = v),
+      deslizador("Duración", c.dur, 0.3, 60, 0.1, v => v.toFixed(1) + " s", v => c.dur = v),
+      el("div", { class: "aviso-chico" }, "Arrastrala en la vista para ponerla arriba de lo que querés tapar."));
+  }
   if (c.tipo === "texto") {
     const ta = el("textarea", { rows: 3 }); ta.value = c.texto;
     ta.addEventListener("input", () => { if (!tocando) { estado.historial(); tocando = true; } c.texto = ta.value; dibujarVista(); });
@@ -542,6 +597,7 @@ function dibujarInspector() {
     cuerpo.append(deslizador("Aparece", c.fadeIn, 0, 3, 0.1, v => v.toFixed(1) + " s", v => c.fadeIn = v));
     cuerpo.append(deslizador("Se va", c.fadeOut, 0, 3, 0.1, v => v.toFixed(1) + " s", v => c.fadeOut = v));
     cuerpo.append(grupo("Limpieza básica de voz", segmentos([[false, "No"], [true, "Sí"]], !!c.limpieza, v => c.limpieza = v), el("div", { class: "aviso-chico" }, "Saca zumbidos graves y empareja el volumen. Se nota al exportar.")));
+    if (c.tipo === "video") cuerpo.append(grupo("", el("button", { class: "btn ancho", onclick: () => separarSonido(c) }, "Separar el sonido"), el("div", { class: "aviso-chico" }, "Así podés acelerar el video sin acelerar su sonido, o al revés.")));
     cuerpo.append(grupo("", el("button", { class: "btn ancho", onclick: () => usarParaSubs(c) }, "Usar esta voz para los subtítulos")));
   }
   if (c.tipo === "imagen" || c.tipo === "texto") cuerpo.append(deslizador("Duración", c.dur, 0.3, 30, 0.1, v => v.toFixed(1) + " s", v => c.dur = v));
@@ -560,6 +616,16 @@ function dibujarInspector() {
     if (c.tipo !== "texto") cuerpo.append(deslizador("Zoom lento", c.zoomLento, -1, 1, 0.05, sig, v => c.zoomLento = v));
   }
   if (c.tipo === "video" || c.tipo === "imagen") {
+    if (!c.croma) c.croma = { activo: false, color: "#00b140", tol: 0.3, suave: 0.1 };
+    const cr = c.croma;
+    const croma = el("details", { class: "mas-ajustes", open: cr.activo }, el("summary", {}, "Chroma (sacar fondo verde o azul)"),
+      grupo("", segmentos([[false, "Apagado"], [true, "Prendido"]], !!cr.activo, v => cr.activo = v)),
+      grupo("Color del fondo", el("div", { class: "fila" }, color(cr.color, v => cr.color = v),
+        el("button", { class: "chico", onclick: () => cambio(() => { cr.color = "#00b140"; cr.activo = true; }) }, "Verde"),
+        el("button", { class: "chico", onclick: () => cambio(() => { cr.color = "#0047bb"; cr.activo = true; }) }, "Azul"))),
+      deslizador("Tolerancia", cr.tol, 0, 1, 0.01, pct, v => cr.tol = v),
+      deslizador("Suavidad", cr.suave, 0, 1, 0.01, pct, v => cr.suave = v));
+    cuerpo.append(croma);
     const f = c.filtro;
     cuerpo.append(grupo("Filtros", el("div", { class: "chips" }, ...Object.entries(R.PRESETS).map(([k, v]) => el("button", { class: f.preset === k ? "activo" : "", onclick: () => cambio(() => { f.preset = k; }) }, v.nombre)))));
     const ajustes = el("details", { class: "mas-ajustes", open: true }, el("summary", {}, "Ajustes de color"),
@@ -761,15 +827,64 @@ function empezarMarcar() {
   irA(0); marcando = { tick() {} }; reproducir();
 }
 
-/* ===================== Más herramientas ===================== */
-function dibujarHerramientas() {
-  const p = $("p-herramientas"); p.innerHTML = "";
-  const enlace = (ic, titulo, sub, url) => el("a", { class: "herramienta", href: url, target: "_blank", rel: "noopener" }, el("span", { class: "ic" }, ic), el("div", {}, el("b", {}, titulo), el("small", {}, sub)));
+/* ===================== Grabar con teleprompter ===================== */
+function dibujarGrabar() {
+  const p = $("p-grabar"); p.innerHTML = "";
+  const s = estado.proyecto.subs;
+  if (s.prompter === undefined) s.prompter = s.guion || "";
+  const ta = el("textarea", { rows: 6, placeholder: "Pegá el guion acá" }); ta.value = s.prompter;
+  ta.oninput = () => { s.prompter = ta.value; guardar(); };
+  const link = el("input", { type: "text", placeholder: "Link de Google Docs" });
+  const poner = (t) => { s.prompter = t; ta.value = t; guardar(); aviso("Guion listo"); };
+  const terminar = async (f) => {
+    aviso("Guardando la grabación…", 0);
+    try { const m = await M.importar(f); await sumarMedio(m, false, true); aviso("Listo: está en tu video y en Archivos"); dibujarBiblioteca(); }
+    catch (e) { aviso("No se pudo guardar: " + e.message, 5000); }
+  };
   p.append(
-    el("div", { class: "titulito" }, "Afuera del editor"),
+    grupo("Guion", ta),
+    el("div", { class: "fila" },
+      el("label", { class: "chico" }, "Subir .docx o .txt", el("input", { type: "file", hidden: true, accept: ".docx,.txt,.md,text/plain,application/vnd.openxmlformats-officedocument.wordprocessingml.document", onchange: async (e) => { const f = e.target.files[0]; e.target.value = ""; if (!f) return; try { poner(await G.leerGuion(f)); } catch (err) { aviso(err.message, 4000); } } })),
+      el("button", { class: "chico", onclick: () => { if (!s.guion) return aviso("No hay guion en Subtítulos"); poner(s.guion); } }, "Usar el de Subtítulos")),
+    el("div", { class: "fila", style: "margin-top:8px" }, link, el("button", { class: "chico", onclick: async () => { try { poner(await G.leerGoogleDoc(link.value.trim())); } catch (e) { aviso(e.message, 5000); } } }, "Traer")),
+    el("div", { class: "aviso-chico" }, "Desde Google Docs: compartí el documento con cualquier persona con el link y pegalo acá, o bajalo como .docx y subilo."),
+    el("div", { class: "fila", style: "margin-top:12px" },
+      el("button", { class: "btn principal", onclick: () => { if (esCelu()) cerrarPaneles(); G.abrirGrabacion({ guion: ta.value, alTerminar: terminar, aviso }); } }, "🎥 Grabar video"),
+      el("button", { class: "btn", onclick: () => { if (esCelu()) cerrarPaneles(); G.abrirGrabacion({ guion: ta.value, soloVoz: true, alTerminar: terminar, aviso }); } }, "🎙 Grabar solo voz")),
+    el("div", { class: "aviso-chico" }, "Al terminar, la grabación se suma al video y queda en Archivos."));
+}
+
+/* ===================== Más herramientas ===================== */
+function abrirWeb(url) {
+  if (!/^https?:\/\//i.test(url)) url = /\s/.test(url) || !/\./.test(url) ? "https://www.google.com/search?q=" + encodeURIComponent(url) : "https://" + url;
+  const B = window.Capacitor?.Plugins?.Browser;
+  if (NATIVO && B) B.open({ url }); else window.open(url, "_blank", "noopener");
+}
+async function dibujarHerramientas() {
+  const p = $("p-herramientas"); p.innerHTML = "";
+  const enlace = (ic, titulo, sub, url) => el("button", { class: "herramienta", onclick: () => abrirWeb(url) }, el("span", { class: "ic" }, ic), el("div", {}, el("b", {}, titulo), el("small", {}, sub)));
+  const favs = await P.leerPref("favoritos", []);
+  const dir = el("input", { type: "text", placeholder: "Dirección o búsqueda", enterkeyhint: "go" });
+  const ir = () => { const v = dir.value.trim(); if (v) abrirWeb(v); };
+  dir.addEventListener("keydown", (e) => { if (e.key === "Enter") ir(); });
+  const guardarFav = async () => {
+    let v = dir.value.trim(); if (!v) return aviso("Escribí una dirección");
+    if (!/^https?:\/\//i.test(v)) v = "https://" + v;
+    const n = prompt("Nombre del botón", new URL(v).hostname.replace(/^www\./, "")); if (!n) return;
+    favs.push({ nombre: n.slice(0, 30), url: v }); await P.guardarPref("favoritos", favs); dibujarHerramientas();
+  };
+  p.append(...[
+    el("div", { class: "titulito" }, "Navegador"),
+    el("div", { class: "fila" }, dir, el("button", { class: "chico activo", onclick: ir }, "Ir"), el("button", { class: "chico", onclick: guardarFav }, "＋ Botón")),
+    favs.length ? el("div", { class: "chips", style: "margin:8px 0 4px" }, ...favs.map((f, i) => el("button", { onclick: () => abrirWeb(f.url), oncontextmenu: async (e) => { e.preventDefault(); if (confirm(`¿Sacar "${f.nombre}"?`)) { favs.splice(i, 1); await P.guardarPref("favoritos", favs); dibujarHerramientas(); } } }, f.nombre))) : null,
+    favs.length ? el("div", { class: "aviso-chico" }, "Mantené apretado un botón para sacarlo.") : null,
+    el("div", { class: "titulito", style: "margin-top:14px" }, "Afuera del editor"),
     enlace("🎙", "Voces de Gemini", "Generá la voz y subila acá", "https://aistudio.google.com/generate-speech"),
+    enlace("🎬", "Google AI Studio", "Para generar videos con Veo", "https://aistudio.google.com/"),
+    enlace("🌀", "Google Flow", "Escenas y clips con Veo", "https://flow.google/"),
     enlace("✨", "Limpiar voz en Adobe Podcast", "Subí la voz, bajala limpia y subila acá", "https://podcast.adobe.com/enhance"),
-    el("div", { class: "herramienta" }, el("span", { class: "ic" }, "⬇"), el("div", {}, el("b", {}, "Fotos y videos de MercadoLibre"), el("small", {}, "En la PC, con el Bajador de multimedia. En el celu va a venir en la app instalable."))),
+    enlace("👽", "Reddit", "Ideas, historias y tendencias", "https://www.reddit.com/"),
+    el("div", { class: "herramienta" }, el("span", { class: "ic" }, "⬇"), el("div", {}, el("b", {}, "Fotos y videos de MercadoLibre"), el("small", {}, NATIVO ? "En Archivos, pegá el link del producto." : "En la PC, con el Bajador de multimedia. En la app del celu, pegando el link en Archivos."))),
     el("div", { class: "titulito", style: "margin-top:16px" }, "Este video"),
     grupo("Tamaño", el("div", { class: "chips" }, ...P.FORMATOS.map(f => el("button", { class: estado.proyecto.ancho === f.ancho && estado.proyecto.alto === f.alto ? "activo" : "", onclick: () => cambiarTam(f.ancho, f.alto) }, f.nombre)))),
     (() => {
@@ -778,7 +893,7 @@ function dibujarHerramientas() {
     })(),
     grupo("Color de fondo", color(estado.proyecto.fondo, v => estado.proyecto.fondo = v)),
     grupo("", el("button", { class: "btn ancho", onclick: async () => bajar(await cuadroPng(estado.proyecto, estado.t), (estado.proyecto.nombre || "portada") + ".png") }, "Guardar este cuadro como imagen")),
-  );
+  ].filter(Boolean));
 }
 function cambiarTam(a, h) {
   a = Math.max(64, Math.min(3840, a | 0)); h = Math.max(64, Math.min(3840, h | 0));

@@ -3,10 +3,12 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
-<meta name="theme-color" content="#1c1a18">
+<meta name="theme-color" content="#1E1A22">
 <title>Editor Todo en Uno</title>
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="icon" href="icons/icono-192.png">
+<link rel="icon" type="image/svg+xml" href="icons/icono.svg">
+<link rel="icon" type="image/png" href="icons/icono-192.png">
+<link rel="apple-touch-icon" href="icons/icono-192.png">
 <link rel="stylesheet" href="css/app.css">
 </head>
 <body>
@@ -14,7 +16,8 @@
 <!-- Inicio: proyectos -->
 <section id="inicio" class="pantalla">
   <header class="inicio-cab">
-    <h1>Editor Todo en Uno</h1>
+    <img src="icons/icono-192.png" alt="">
+    <div><h1>Editor Todo en Uno</h1><div class="mano">Lin Papelería Digital</div></div>
   </header>
   <h2>Nuevo</h2>
   <div id="formatos" class="formatos"></div>
@@ -41,6 +44,7 @@
       <button data-panel="archivos" class="activa"><span>＋</span>Archivos</button>
       <button data-panel="textos"><span>T</span>Textos</button>
       <button data-panel="subtitulos"><span>≡</span>Subtítulos</button>
+      <button data-panel="grabar"><span>●</span>Grabar</button>
       <button data-panel="herramientas"><span>✦</span>Más</button>
     </nav>
     <div class="panel" id="p-archivos">
@@ -55,6 +59,7 @@
       <div id="misLetras" class="aviso-chico"></div>
     </div>
     <div class="panel oculto" id="p-subtitulos"></div>
+    <div class="panel oculto" id="p-grabar"></div>
     <div class="panel oculto" id="p-herramientas"></div>
   </aside>
 

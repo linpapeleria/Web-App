@@ -80,9 +80,38 @@ function texturaGrano() {
   g.putImageData(d, 0, 0); return ruido;
 }
 
+let capaCroma = null;
+function hexRgb(h) { const n = parseInt((h || "#00ff00").slice(1), 16); return [n >> 16 & 255, n >> 8 & 255, n & 255]; }
+/** Saca el fondo de un color (chroma key). Devuelve un lienzo con transparencia. */
+function quitarFondo(fuente, sw, sh, cr, max) {
+  const k = Math.min(1, max / Math.max(sw, sh));
+  const w = Math.max(1, Math.round(sw * k)), h = Math.max(1, Math.round(sh * k));
+  if (!capaCroma) capaCroma = document.createElement("canvas");
+  if (capaCroma.width !== w || capaCroma.height !== h) { capaCroma.width = w; capaCroma.height = h; }
+  const g = capaCroma.getContext("2d", { willReadFrequently: true });
+  g.clearRect(0, 0, w, h); g.drawImage(fuente, 0, 0, w, h);
+  const img = g.getImageData(0, 0, w, h), d = img.data;
+  const [kr, kg, kb] = hexRgb(cr.color);
+  const kcb = -0.169 * kr - 0.331 * kg + 0.5 * kb, kcr = 0.5 * kr - 0.419 * kg - 0.081 * kb;
+  const tol = (cr.tol ?? 0.3) * 120, suave = Math.max(1, (cr.suave ?? 0.1) * 120);
+  const verde = kg > kr && kg > kb, azul = kb > kr && kb > kg;
+  for (let i = 0; i < d.length; i += 4) {
+    const r = d[i], gg = d[i + 1], b = d[i + 2];
+    const cb = -0.169 * r - 0.331 * gg + 0.5 * b, crr = 0.5 * r - 0.419 * gg - 0.081 * b;
+    const dist = Math.hypot(cb - kcb, crr - kcr);
+    const a = Math.max(0, Math.min(1, (dist - tol) / suave));
+    d[i + 3] = d[i + 3] * a;
+    // quitar el reflejo del color en los bordes
+    if (a < 1) { if (verde && gg > Math.max(r, b)) d[i + 1] = Math.max(r, b); if (azul && b > Math.max(r, gg)) d[i + 2] = Math.max(r, gg); }
+  }
+  g.putImageData(img, 0, 0);
+  return capaCroma;
+}
+
 /** Dibuja la fuente (video o imagen) de un clip con sus filtros. */
 function dibujarVisual(ctx, W, H, clip, fuente, sw, sh, lt) {
   if (!fuente || !sw || !sh) return;
+  if (clip.croma?.activo) fuente = quitarFondo(fuente, sw, sh, clip.croma, Math.max(W, H));
   const a = estadoAnim(clip, lt);
   const cubrir = clip.ajuste !== "ajustar";
   const k0 = cubrir ? Math.max(W / sw, H / sh) : Math.min(W / sw, H / sh);
@@ -230,6 +259,38 @@ function dibujarSubtitulo(ctx, W, H, subs, t) {
   ctx.restore();
 }
 
+let capaCensura = null;
+/** Tapa una zona del cuadro: borrosa, pixelada o en negro. */
+function dibujarCensura(ctx, W, H, c) {
+  const w = Math.max(4, c.ancho * W * c.escala), h = Math.max(4, c.alto * H * c.escala);
+  const x = c.x * W - w / 2, y = c.y * H - h / 2;
+  const fuerza = c.fuerza ?? 0.6;
+  ctx.save();
+  ctx.translate(c.x * W, c.y * H); ctx.rotate((c.rot || 0) * Math.PI / 180); ctx.translate(-c.x * W, -c.y * H);
+  ctx.beginPath();
+  if (c.forma === "ovalo") ctx.ellipse(c.x * W, c.y * H, w / 2, h / 2, 0, 0, Math.PI * 2); else ctx.roundRect ? ctx.roundRect(x, y, w, h, Math.min(w, h) * 0.08) : ctx.rect(x, y, w, h);
+  ctx.clip();
+  if (c.modo === "negro") { ctx.fillStyle = c.color || "#000"; ctx.fill(); ctx.restore(); return; }
+  const pad = Math.ceil(Math.max(w, h) * 0.3);
+  const sx = Math.max(0, x - pad), sy = Math.max(0, y - pad), ex = Math.min(W, x + w + pad), ey = Math.min(H, y + h + pad);
+  const sw = Math.max(1, ex - sx), sh = Math.max(1, ey - sy);
+  if (!capaCensura) capaCensura = document.createElement("canvas");
+  const g = capaCensura.getContext("2d");
+  if (c.modo === "pixel") {
+    const bloque = Math.max(4, Math.round((W / 1080) * (6 + fuerza * 40)));
+    capaCensura.width = Math.max(1, Math.ceil(sw / bloque)); capaCensura.height = Math.max(1, Math.ceil(sh / bloque));
+    g.imageSmoothingEnabled = true; g.drawImage(ctx.canvas, sx, sy, sw, sh, 0, 0, capaCensura.width, capaCensura.height);
+    ctx.imageSmoothingEnabled = false; ctx.drawImage(capaCensura, 0, 0, capaCensura.width, capaCensura.height, sx, sy, sw, sh); ctx.imageSmoothingEnabled = true;
+  } else {
+    capaCensura.width = sw; capaCensura.height = sh;
+    g.filter = `blur(${Math.round((W / 1080) * (8 + fuerza * 50))}px)`;
+    g.drawImage(ctx.canvas, sx, sy, sw, sh, 0, 0, sw, sh); g.drawImage(ctx.canvas, sx, sy, sw, sh, 0, 0, sw, sh);
+    g.filter = "none";
+    ctx.drawImage(capaCensura, sx, sy);
+  }
+  ctx.restore();
+}
+
 /** Dibuja el cuadro del momento t. obtenerFuente(clip) devuelve {fuente, w, h}. */
 export function dibujarCuadro(ctx, proyecto, t, obtenerFuente) {
   const W = ctx.canvas.width, H = ctx.canvas.height;
@@ -241,6 +302,7 @@ export function dibujarCuadro(ctx, proyecto, t, obtenerFuente) {
       if (t < c.ini || t >= c.ini + c.dur) continue;
       const lt = t - c.ini;
       if (c.tipo === "texto") dibujarTexto(ctx, W, H, c, lt);
+      else if (c.tipo === "censura") dibujarCensura(ctx, W, H, c);
       else { const s = obtenerFuente(c, lt); if (s) dibujarVisual(ctx, W, H, c, s.fuente, s.w, s.h, lt); }
     }
   }
@@ -267,6 +329,7 @@ export function cajaDe(ctx, proyecto, clip) {
     const h = px * 1.18 * ls.length;
     return { cx: clip.x * W, cy: clip.y * H, w: w * clip.escala, h: h * clip.escala };
   }
+  if (clip.tipo === "censura") return { cx: clip.x * W, cy: clip.y * H, w: clip.ancho * W * clip.escala, h: clip.alto * H * clip.escala };
   const m = M.ficha(clip.medioId);
   const sw = m?.ancho || W, sh = m?.alto || H;
   const k0 = clip.ajuste !== "ajustar" ? Math.max(W / sw, H / sh) : Math.min(W / sw, H / sh);

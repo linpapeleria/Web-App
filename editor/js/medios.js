@@ -110,3 +110,11 @@ export async function sonido(id, ctx) {
   sonidos.set(id, buf);
   return buf;
 }
+
+/** Borra un archivo de la biblioteca y del dispositivo. */
+export async function borrar(id) {
+  const e = cache.get(id);
+  if (e) { URL.revokeObjectURL(e.url); cache.delete(id); }
+  sonidos.delete(id);
+  await P.borrarMedio(id);
+}
