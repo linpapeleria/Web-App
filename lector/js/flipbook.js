@@ -8,6 +8,8 @@ export function FlipBook(canvas, pages, opts) {
   // vistas: la portada sola a la derecha, después de a dos, y la última sola si sobra
   const spreads = [[null, 0]];
   for (let i = 1; i < n; i += 2) spreads.push([i, i + 1 < n ? i + 1 : null]);
+  // al final el libro se cierra: la contratapa da la vuelta y queda sola, como al cerrarlo de verdad
+  if (n >= 3 && spreads[spreads.length - 1][1] != null) spreads.push([n - 1, null]);
   let s = 0, turn = null, cssW = 1, cssH = 1, dpr = 1, W = 1, H = 1, cx = 0, top = 0;
   const marks = [];
   const aspect = () => { const p = pages[0]; return p ? (p.naturalHeight || p.height) / (p.naturalWidth || p.width) : 1.414; };
