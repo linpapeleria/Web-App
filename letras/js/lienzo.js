@@ -49,6 +49,20 @@ export class Lienzo {
     this.tx(x);
     x.fillStyle = COL.papel; x.fillRect(0, 0, CAJA, CAJA);
     const lw = 1 / this.s * this.dpr;
+    if (this.cuadricula) {
+      x.strokeStyle = "#E3E9F3"; x.lineWidth = lw;
+      for (let i = 100; i < CAJA; i += 100) { x.lineWidth = i === 500 ? lw * 1.8 : lw; x.beginPath(); x.moveTo(i, 0); x.lineTo(i, CAJA); x.moveTo(0, i); x.lineTo(CAJA, i); x.stroke(); }
+    }
+    if (this.muestra && this.muestra !== "no" && this.ch) {
+      // letra de muestra en gris: su altura de mayúscula llega justo a la guía
+      const fam = this.muestra === "serif" ? "'Times New Roman', Times, serif" : "Arial, Helvetica, sans-serif";
+      x.font = `1000px ${fam}`;
+      const cap = x.measureText("H").actualBoundingBoxAscent || 716;
+      let tam = 1000 * (BASE - MAYUS) / cap; x.font = `${tam}px ${fam}`;
+      const w = x.measureText(this.ch).width; if (w > CAJA * 0.92) { tam *= CAJA * 0.92 / w; x.font = `${tam}px ${fam}`; }
+      x.fillStyle = "#E7E3EB"; x.textAlign = "center"; x.textBaseline = "alphabetic";
+      x.fillText(this.ch, CAJA / 2, BASE);
+    }
     x.lineWidth = lw * 1.2;
     for (const [y, tipo] of [[MAYUS, "g"], [MINUS, "g"], [BASE, "b"]]) {
       x.strokeStyle = tipo === "b" ? COL.base : COL.guia; x.setLineDash(tipo === "b" ? [] : [8, 8]);

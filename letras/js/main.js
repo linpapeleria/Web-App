@@ -2,7 +2,7 @@
 import { GRUPOS, fuenteNueva, letrasDe, tiene, listar, leer, guardar, guardarLuego, guardarYa, borrar, nombreArchivo } from "./datos.js";
 import { formasAD, cajaFormas, BASE, MAYUS, MINUS, nuevoId } from "./vector.js";
 import { Lienzo } from "./lienzo.js";
-import { hojas, pdfPlantilla } from "./plantilla.js";
+import { hojas, pdfPlantilla, opcionesDe, TAMANOS } from "./plantilla.js";
 import { cargarImagen, buscarMarcas, leerCuadros } from "./escaneo.js";
 import { armarOTF, svgLetra, leerSVG, zipSVG, armarTildes, copiaJSON, leerCopia, medidas } from "./fuente.js";
 import { NATIVO, guardarArchivo } from "./nativo.js";
@@ -63,14 +63,19 @@ async function abrirEstado(st) {
 addEventListener("popstate", (e) => abrirEstado(e.state || { id: "inicio" }));
 
 /* ---------- vista chica de una letra ---------- */
-function svgCelda(f, ch, guias = true) {
-  const g = f.glifos[ch], d = g ? formasAD(g.formas) : "";
+const MUESTRA = { imprenta: "Arial, Helvetica, sans-serif", serif: "'Times New Roman', Times, serif" };
+function svgCelda(f, ch, o = {}) {
+  const op = o.op || opcionesDe(f);
+  const g = o.vacia ? null : f.glifos[ch], d = g ? formasAD(g.formas) : "";
   // si la letra se sale del cuadro (por ejemplo la tilde de una mayúscula), se ve entera
   const k = g?.formas?.length && cajaFormas(g.formas);
   let vb = "0 0 1000 1000";
   if (k && (k.x0 < 0 || k.y0 < 0 || k.x1 > 1000 || k.y1 > 1000)) { const x0 = Math.min(0, k.x0 - 20), y0 = Math.min(0, k.y0 - 20), lado = Math.max(Math.max(1000, k.x1 + 20) - x0, Math.max(1000, k.y1 + 20) - y0); vb = `${x0} ${y0} ${lado} ${lado}`; }
-  const lin = guias ? `<line x1="0" x2="1000" y1="${MAYUS}" y2="${MAYUS}" stroke="#C8D3E8" stroke-width="5" stroke-dasharray="18 14"/><line x1="0" x2="1000" y1="${MINUS}" y2="${MINUS}" stroke="#C8D3E8" stroke-width="5" stroke-dasharray="18 14"/><line x1="0" x2="1000" y1="${BASE}" y2="${BASE}" stroke="#A9B8D6" stroke-width="6"/>` : "";
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${vb}">${lin}<path d="${d}" fill="#2F2A36"/></svg>`;
+  let fondo = "";
+  if (op.grilla === "cuadricula") for (let i = 100; i < 1000; i += 100) fondo += `<line x1="${i}" x2="${i}" y1="0" y2="1000" stroke="#E3E9F3" stroke-width="${i === 500 ? 5 : 3}"/><line y1="${i}" y2="${i}" x1="0" x2="1000" stroke="#E3E9F3" stroke-width="3"/>`;
+  if (!d && op.muestra !== "no") fondo += `<text x="500" y="${BASE}" text-anchor="middle" font-family="${MUESTRA[op.muestra] || MUESTRA.imprenta}" font-size="${op.muestra === "serif" ? 1057 : 975}" ${/[WM@%]/.test(ch) ? 'textLength="920" lengthAdjust="spacingAndGlyphs"' : ""} fill="#E4E0E8">${esc(ch)}</text>`;
+  fondo += `<line x1="0" x2="1000" y1="${MAYUS}" y2="${MAYUS}" stroke="#C8D3E8" stroke-width="5" stroke-dasharray="18 14"/><line x1="0" x2="1000" y1="${MINUS}" y2="${MINUS}" stroke="#C8D3E8" stroke-width="5" stroke-dasharray="18 14"/><line x1="0" x2="1000" y1="${BASE}" y2="${BASE}" stroke="#A9B8D6" stroke-width="6"/>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${vb}">${fondo}<path d="${d}" fill="#2F2A36"/></svg>`;
 }
 function svgMuestra(f, ch) {
   const m = medidas(f, ch); if (!m) return "";
@@ -146,19 +151,36 @@ async function tildes() {
 }
 
 /* ---------- plantilla ---------- */
+function elegir(titulo, opciones, valor, alCambiar) {
+  const fila = el("div", { class: "fila" });
+  const pintar = () => fila.replaceChildren(...opciones.map(([v, t]) => el("button", { class: "chico" + (v === valor ? " activo" : ""), onclick: () => { valor = v; alCambiar(v); pintar(); } }, t)));
+  pintar();
+  return el("div", { class: "campo" }, titulo, fila);
+}
 $("#bPlantilla").onclick = () => {
-  const n = hojas(F).length;
-  const guia = el("input", { type: "checkbox" });
+  const op = opcionesDe(F);
+  const cuenta = el("p", {});
+  const vista = el("div", { class: "vista-plantilla" });
+  const actualizar = () => {
+    F.plantilla = { ...op }; guardarLuego(F);
+    const n = hojas(F, op.tam).length, por = TAMANOS[op.tam].cols * TAMANOS[op.tam].filas;
+    cuenta.textContent = `${n} ${n === 1 ? "hoja" : "hojas"} A4, ${por} cuadros iguales por hoja. Imprimila, dibujá y después usá Escanear.`;
+    vista.innerHTML = ["A", "g", "&"].map((ch) => svgCelda(F, ch, { vacia: true, op })).join("");
+  };
   abrirVentana([
     el("h3", {}, "Plantilla para imprimir"),
-    el("p", {}, `${n} ${n === 1 ? "hoja" : "hojas"} A4 con un cuadro por letra. Imprimila, dibujá y después usá Escanear.`),
-    el("label", { class: "campo-fila" }, guia, "Con la letra de guía, muy clarita"),
+    cuenta,
+    vista,
+    elegir("Cuadros", [["normal", "Normales"], ["grande", "Grandes"]], op.tam, (v) => { op.tam = v; actualizar(); }),
+    elegir("Grilla", [["cuadricula", "Cuadriculada"], ["guias", "Solo guías"]], op.grilla, (v) => { op.grilla = v; actualizar(); }),
+    elegir("Letra de muestra en gris", [["imprenta", "Imprenta"], ["serif", "Con serif"], ["no", "Sin muestra"]], op.muestra, (v) => { op.muestra = v; actualizar(); }),
     el("div", { class: "pie" }, el("button", { class: "btn", onclick: cerrarVentana }, "Cerrar"), el("button", { class: "btn principal", onclick: async (e) => {
       e.target.disabled = true; e.target.textContent = "Armando…";
-      try { const pdf = await pdfPlantilla(F, { guia: guia.checked }); await guardarArchivo(pdf, `Plantilla ${F.nombre}.pdf`); cerrarVentana(); }
+      try { const pdf = await pdfPlantilla(F, op); await guardarArchivo(pdf, `Plantilla ${F.nombre}.pdf`); cerrarVentana(); pintarFuente(); }
       catch (err) { console.error(err); avisar("No se pudo armar la plantilla"); e.target.disabled = false; e.target.textContent = "Bajar PDF"; }
     } }, "Bajar PDF")),
   ]);
+  actualizar();
 };
 
 /* ---------- escanear ---------- */
@@ -177,7 +199,7 @@ async function escanear(file) {
   abrirVentana(el("div", { class: "cargando" }, "Abriendo…"), true);
   let cv;
   try { cv = await cargarImagen(file); } catch (e) { avisar(e.message); cerrarVentana(); return; }
-  const lista = hojas(F);
+  let tam = opcionesDe(F).tam, lista = hojas(F, tam);
   const { puntos, todas } = buscarMarcas(cv);
   const caja = el("div", { class: "escaneo" });
   const vista = document.createElement("canvas"); vista.width = cv.width; vista.height = cv.height; vista.getContext("2d").drawImage(cv, 0, 0);
@@ -194,13 +216,16 @@ async function escanear(file) {
   });
   const ubicar = () => esquinas.forEach((d, i) => { d.style.left = (puntos[i][0] / cv.width * 100) + "%"; d.style.top = (puntos[i][1] / cv.height * 100) + "%"; });
   ubicar();
-  const sel = el("select", {}, lista.map((h) => el("option", { value: h.n - 1 }, `Hoja ${h.n} de ${lista.length}`)));
-  sel.value = String(Math.min(hojaSiguiente, lista.length - 1));
+  const sel = el("select", {});
+  const opcionesHoja = () => { sel.replaceChildren(...lista.map((h) => el("option", { value: h.n - 1 }, `Hoja ${h.n} de ${lista.length}`))); sel.value = String(Math.min(hojaSiguiente, lista.length - 1)); };
+  opcionesHoja();
+  const selTam = el("select", {}, el("option", { value: "normal" }, "con cuadros normales"), el("option", { value: "grande" }, "con cuadros grandes"));
+  selTam.value = tam; selTam.onchange = () => { tam = selTam.value; lista = hojas(F, tam); opcionesHoja(); };
   abrirVentana([
     el("h3", {}, "Marcas en las esquinas"),
     el("p", {}, todas ? "Revisá que cada círculo esté sobre una marca negra." : "No encontré las cuatro marcas. Arrastrá cada círculo arriba de una marca negra."),
     caja,
-    el("div", { class: "fila" }, el("span", {}, "Es la"), sel),
+    el("div", { class: "fila" }, el("span", {}, "Es la"), sel, selTam),
     el("div", { class: "pie" }, el("button", { class: "btn", onclick: cerrarVentana }, "Cancelar"), el("button", { class: "btn principal", onclick: () => {
       const h = lista[+sel.value];
       abrirVentana(el("div", { class: "cargando" }, "Leyendo letras…"), true);
@@ -296,6 +321,8 @@ const sustituir = (ch) => letrasDe(F).includes(ch) ? letrasDe(F) : GRUPOS.flatMa
 function abrirLetra(ch) {
   CH = ch;
   if (!lienzo) crearLienzo();
+  const op = opcionesDe(F);
+  lienzo.cuadricula = op.grilla === "cuadricula"; lienzo.muestra = op.muestra;
   lienzo.abrir(F, ch, (c) => medidas(F, c));
   lienzo.fondo = null;
   const g = GRUPOS.find((x) => x.letras.includes(ch));
@@ -363,6 +390,8 @@ $("#masLetra").onclick = () => {
       if (v == null) return; lienzo.fondo = [...v][0] || null;
     }, { sub: lienzo.fondo ? `Ahora: ${lienzo.fondo}` : "Para que te queden parejas" }],
     lienzo.fondo ? ["Sacar la letra de fondo", () => (lienzo.fondo = null)] : null,
+    ["Cuadrícula", () => { const op = opcionesDe(F); op.grilla = op.grilla === "cuadricula" ? "guias" : "cuadricula"; F.plantilla = op; guardarLuego(F); lienzo.cuadricula = op.grilla === "cuadricula"; lienzo.invalidar(); }, { sub: opcionesDe(F).grilla === "cuadricula" ? "Se ve" : "No se ve" }],
+    ["Letra de muestra en gris", () => { const op = opcionesDe(F); op.muestra = op.muestra === "no" ? "imprenta" : op.muestra === "imprenta" ? "serif" : "no"; F.plantilla = op; guardarLuego(F); lienzo.muestra = op.muestra; lienzo.invalidar(); }, { sub: { imprenta: "Imprenta", serif: "Con serif", no: "Sin muestra" }[opcionesDe(F).muestra] }],
     ["Espacio a los lados", espacioLados, { sub: "Si queda muy pegada o muy separada" }],
     ["Traer un SVG", () => $("#archivoSVG").click(), { sub: "Reemplaza lo que hay en esta letra" }],
     tiene(F, CH) ? ["Bajar esta letra en SVG", () => guardarArchivo(new Blob([svgLetra(F, CH)], { type: "image/svg+xml" }), nombreArchivo(CH) + ".svg")] : null,
