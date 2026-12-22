@@ -202,16 +202,37 @@ function createCard() {
   return el("div", { class: "nb nb-create" },
     el("button", { class: "nb-cover", id: "newNbBtn", "aria-label": "Crear un cuaderno nuevo", onclick: () => newNotebookSheet() }, icon("i-plus"), el("span", { text: "Crear" })));
 }
+// herramientas a mano en el inicio: un toque dice para qué es, el botón (o otro toque) la abre
+const LIB_TOOLS = [
+  { ic: "i-scan", name: "Escanear", tip: "Saca fotos de papeles y los guarda como PDF.", go: () => openScan() },
+  { ic: "i-compress", name: "Comprimir", tip: "Elige un PDF y descárgalo más liviano. No se suma a tu biblioteca.", go: () => compressTool() },
+  { ic: "i-wmfile", name: "Marca a un PDF", tip: "Elige un PDF, ponle tu marca de agua y descárgalo. No se suma a tu biblioteca.", go: () => watermarkTool() },
+  { ic: "i-wm", name: "Mis marcas", tip: "Escribe tu marca de agua o sube tu logo para usarla después.", go: () => marksSheet() },
+  { ic: "i-tag", name: "Etiquetas", tip: "Crea o borra las etiquetas de colores para ordenar tus cuadernos.", go: () => tagsSheet() },
+];
+function renderLibTools() {
+  const row = $("#libTools"), tip = $("#libToolTip"); if (!row || row.childElementCount) return;
+  let cur = null;
+  const btns = LIB_TOOLS.map(t => el("button", { class: "lt-btn", type: "button", "aria-label": t.name, onclick: () => {
+    if (cur === t) { t.go(); return; }
+    cur = t; btns.forEach(b => b.classList.toggle("on", b._t === t));
+    tip.querySelector("p").textContent = t.tip; tip.hidden = false;
+  } }, el("span", { class: "lt-ic" }, icon(t.ic)), el("small", { text: t.name })));
+  btns.forEach((b, i) => b._t = LIB_TOOLS[i]);
+  row.replaceChildren(...btns);
+  tip.querySelector("button").onclick = () => cur?.go();
+}
 function nbCard(d) {
   return el("div", { class: "nb" + (d.lock ? " locked" : "") },
+    el("div", { class: "nb-face" },
     el("button", { class: "nb-cover", "aria-label": "Abrir " + d.name + (d.lock ? " (con candado)" : ""), onclick: () => openDoc(d.id) },
-      d.thumb ? el("img", { src: d.thumb, alt: "" }) : null),
+      d.thumb ? el("img", { src: d.thumb, alt: "", onload: e => { const i = e.target; if (i.naturalWidth > i.naturalHeight * 1.05) i.closest(".nb")?.classList.add("wide"); } }) : null),
     // candadito en el borde, como los diarios de verdad: una tira que cruza la tapa y el candado en la punta
     d.lock && !unlocked.has(d.id) ? el("span", { class: "nb-clasp", "aria-hidden": "true" }, el("i", { class: "strap" }), el("span", { class: "lockie" }, padlockSvg())) : null,
+    el("button", { class: "nb-menu", "aria-label": "Opciones de " + d.name, onclick: () => docMenu(d) }, icon("i-dots"))),
     el("b", {}, d.lock ? el("span", { class: "name-lock", title: "Con candado" }, icon("i-lock")) : null, d.name),
     el("small", { text: `${d.pages === 1 ? "1 página" : `${d.pages || "?"} páginas`} · ${fmtDate(d.updated)}` }),
-    d.tags?.length && TAGS_NOW.length ? el("div", { class: "nb-tags" }, ...TAGS_NOW.filter(t => d.tags.includes(t.id)).map(t => el("i", { class: "tag-dot", style: `background:${t.color}`, title: t.name }))) : null,
-    el("button", { class: "nb-menu", "aria-label": "Opciones de " + d.name, onclick: () => docMenu(d) }, icon("i-dots")));
+    d.tags?.length && TAGS_NOW.length ? el("div", { class: "nb-tags" }, ...TAGS_NOW.filter(t => d.tags.includes(t.id)).map(t => el("i", { class: "tag-dot", style: `background:${t.color}`, title: t.name }))) : null);
 }
 function shelfMenu(sh, count) {
   openSheet(sh.name, [
@@ -249,6 +270,7 @@ async function moveToShelf(d) {
 }
 const fold = t => (t || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
 async function renderLibrary() {
+  renderLibTools();
   const all = await store.listDocs(), shelves = await getShelves();
   const q = fold($("#libSearch")?.value.trim());
   $("#libSearchWrap").hidden = all.length < 2;
@@ -398,6 +420,20 @@ function downloadBlob(blob, name) {
 
 async function importFiles(files) {
   let last = null;
+  // las imágenes que se eligen juntas forman un solo PDF, una por hoja, en el orden elegido
+  const imgs = files.filter(f => /^image\//.test(f.type) || /\.(jpe?g|png|webp|gif|heic|svg)$/i.test(f.name));
+  if (imgs.length) {
+    files = files.filter(f => !imgs.includes(f));
+    try {
+      const items = [];
+      for (const [i, f] of imgs.entries()) { busy(true, `Preparando la imagen ${i + 1} de ${imgs.length}…`); const it = await pageImage(f); if (it) items.push(it); }
+      if (items.length) {
+        const { bytes } = await pageOp("imagesToPages", items, null);
+        const nm = imgs.length === 1 ? imgs[0].name.replace(/\.[^.]+$/, "").replace(/_/g, " ") : "Fotos " + new Date().toLocaleDateString("es-AR");
+        last = (await createDoc(nm, bytes)).id;
+      } else toast("No pude abrir esas imágenes");
+    } catch (e) { console.error(e); toast("No pude armar el PDF con las imágenes: " + e.message, 4000); }
+  }
   for (const f of files) {
     const texto = /\.(docx|txt|text|md)$/i.test(f.name) || /wordprocessingml|^text\/plain/.test(f.type);
     if (/\.(doc|odt|rtf)$/i.test(f.name)) { toast(`"${f.name}": guárdalo como .docx o PDF para abrirlo`, 4500); continue; }
@@ -414,7 +450,7 @@ async function importFiles(files) {
   }
   busy(false);
   await renderLibrary();
-  if (last && files.length === 1) { R.askOpenView = last; openDoc(last); }
+  if (last && files.length <= 1) { R.askOpenView = last; openDoc(last); }
 }
 
 /* un PDF que llega de afuera: si ya está en la biblioteca (mismo nombre y mismo archivo) se abre ese,
@@ -6476,7 +6512,7 @@ function addPagesSheet(where = "after") {
     } }, "Agregar")),
     group("También puedes agregar",
       other("i-file", "Páginas de otro PDF", "Por ejemplo hojas extra de tu agenda", () => $("#insertPdfInput").click()),
-      other("i-image", "Una imagen como hoja", "Una foto, un dibujo o una lámina", () => $("#imagePageInput").click()),
+      other("i-image", "Imágenes como hojas", "Una o varias a la vez. Si es una, la puedes recortar", () => $("#imagePageInput").click()),
       menuItem("i-book", `Copia en blanco de la página ${n}`, () => copyTimes(n, "duplicateBlank"), { sub: "Para seguir escribiendo en la misma plantilla" })),
   ]);
 }
@@ -6546,16 +6582,39 @@ $("#insertPdfInput").onchange = async e => {
   const at = insertAfter ?? R.viewer.currentPageNumber - 1; insertAfter = null;
   runPageOp("insertPdf", [other], at + 2, res => `${res.count} página${res.count === 1 ? "" : "s"} insertada${res.count === 1 ? "" : "s"}`, at);
 };
+/* una imagen se pasa a PNG o JPG (lo que entiende el PDF); las grandes se achican a 2480 px */
+async function pageImage(f0) {
+  const f = await rasterIfSvg(f0, 2480); if (!f) return null;
+  const bmp = await createImageBitmap(f).catch(() => null); if (!bmp) return null;
+  const k = Math.min(1, 2480 / Math.max(bmp.width, bmp.height));
+  if (k === 1 && /^image\/(png|jpeg)$/.test(f.type)) return { bytes: new Uint8Array(await f.arrayBuffer()), type: f.type };
+  const c = document.createElement("canvas"); c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
+  const g = c.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height); g.drawImage(bmp, 0, 0, c.width, c.height);
+  const b = await new Promise(r => c.toBlob(r, "image/jpeg", 0.9));
+  return { bytes: new Uint8Array(await b.arrayBuffer()), type: "image/jpeg" };
+}
+// varias imágenes a la vez, cada una en su hoja; si es una sola, primero se puede recortar
 $("#imagePageInput").onchange = async e => {
-  const f0 = e.target.files[0]; e.target.value = ""; if (!f0 || !R.viewer) return;
-  const f = await rasterIfSvg(f0, 2480); if (!f) { toast("No pude abrir esa imagen"); return; }
-  busy(true, "Preparando la imagen…");
+  const files = [...e.target.files]; e.target.value = ""; if (!files.length || !R.viewer) return;
+  const at = insertAfter ?? R.viewer.currentPageNumber - 1; insertAfter = null;
+  const pv = R.viewer.getPageView(Math.max(0, R.viewer.currentPageNumber - 1)), view = pv?.pdfPage?.view;
+  const size = view ? [view[2] - view[0], view[3] - view[1]] : null;
+  let list = files;
+  if (files.length === 1) {
+    const f = await rasterIfSvg(files[0], 2480); if (!f) { toast("No pude abrir esa imagen"); return; }
+    const out = await editPhoto(f, PHOTO_UI, { title: "Imagen como hoja", outW: 2000 });
+    if (!out) return;
+    list = [out];
+  }
+  busy(true, list.length > 1 ? `Preparando ${list.length} imágenes…` : "Preparando la imagen…");
   try {
-    const { bytes } = await pageOp("imageToPdf", f);
+    const items = [];
+    for (const [i, f] of list.entries()) { busy(true, `Preparando la imagen ${i + 1} de ${list.length}…`); const it = await pageImage(f); if (it) items.push(it); }
+    if (!items.length) { busy(false); toast("No pude abrir esas imágenes"); return; }
+    const { bytes } = await pageOp("imagesToPages", items, size);
     busy(false);
-    const at = insertAfter ?? R.viewer.currentPageNumber - 1; insertAfter = null;
-    runPageOp("insertPdf", [bytes], at + 2, "Imagen agregada como hoja", at);
-  } catch (err) { busy(false); toast("No pude usar esa imagen: " + err.message, 4000); }
+    runPageOp("insertPdf", [bytes], at + 2, items.length > 1 ? `${items.length} imágenes agregadas como hojas` : "Imagen agregada como hoja", at);
+  } catch (err) { busy(false); toast("No pude usar esas imágenes: " + err.message, 4000); }
 };
 
 /* ---------- sangrado: si el PDF trae bordes de más, en doble página el centro no encaja ---------- */
