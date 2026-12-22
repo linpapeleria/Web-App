@@ -621,6 +621,18 @@ const TEMPLATES = {
       }
     }
   },
+  async albumv(page, doc, w, h, m) {
+    // fotos verticales una al lado de la otra (tres si la hoja es apaisada), con renglones abajo
+    const cols = w > h ? 3 : 2, gap = 18, pw = (w - 2 * m - gap * (cols - 1)) / cols;
+    const ph = Math.min(pw * 1.4, (h - 2 * m) * (w > h ? 0.72 : 0.55)), top = h - m;
+    for (let i = 0; i < cols; i++) {
+      const x = m + i * (pw + gap);
+      photoSlot(doc, page, x, top - ph, pw, ph);
+      ruledBox(doc, page, x, pw, top - ph - 24, Math.max(m, top - ph - 24 - 3 * 20), "epigrafe", 20);
+    }
+    const yNotes = top - ph - 24 - 4 * 20;
+    if (yNotes - m > 60) ruledBox(doc, page, m, w - 2 * m, yNotes, m, "notas", 20);
+  },
   async album4(page, doc, w, h, m) {
     const gap = 16, cw = (w - 2 * m - gap) / 2, rh = (h - 2 * m - gap) / 2, cap = 24;
     for (let r = 0; r < 2; r++) for (let c = 0; c < 2; c++) {
