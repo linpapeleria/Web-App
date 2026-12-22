@@ -198,3 +198,16 @@ body { overflow-y: auto; }
 .pastilla small { background: rgba(255,255,255,.85); border-radius: 999px; padding: 1px 6px; font-size: 10px; }
 .pie { height: 20px; }
 @media (min-width: 700px) { .par img { aspect-ratio: 1; } }
+
+/* precisión */
+.barras-color { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.barras-color .rango { margin: 6px 0 0; }
+.pestanas { margin-top: 12px; }
+.niveles { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin: 14px 0 6px; }
+.nivel { border: 2px solid var(--linea); background: #fff; border-radius: 14px; padding: 6px; cursor: pointer; display: flex; flex-direction: column; align-items: center; gap: 2px; text-align: center; }
+.nivel.activo { border-color: var(--morado); }
+.nivel svg { width: 100%; height: auto; border-radius: 6px; box-shadow: 0 0 0 1px var(--linea); }
+.nivel b { font-size: 12px; color: var(--morado); margin-top: 4px; }
+.nivel small { font-size: 10.5px; color: var(--suave); line-height: 1.2; }
+.consejos { padding-left: 20px; margin: 0 0 16px; line-height: 1.45; }
+.consejos li { margin: 4px 0; }

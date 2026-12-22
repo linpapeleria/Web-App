@@ -37,6 +37,9 @@ const mover = (p, dx, dy, s = 1) => p.map(([x, y]) => [x * s + dx, y * s + dy]);
 const OJO = (x, y, s = 1) => `<g transform="translate(${x} ${y}) scale(${s})"><path d="M-14 0 Q0 -11 14 0 Q0 11 -14 0Z" fill="#fff" stroke="${M}" stroke-width="2"/><circle r="4.5" fill="${M}"/></g>`;
 const LAMPARA = (x, y) => `<g transform="translate(${x} ${y})"><path d="M-10 -6 L10 -6 L6 6 L-6 6Z" fill="#F7E2CC" stroke="${M}" stroke-width="1.8"/>${[[-12, 12], [0, 15], [12, 12]].map(([a, b]) => ln(a * .7, 9, a * 1.3, b + 4, { c: "#E9B872", w: 1.6 })).join("")}</g>`;
 
+const TIJERA = (x, y, r = 0) => `<g transform="translate(${x} ${y}) rotate(${r}) scale(1.5)"><circle cx="-14" cy="-8" r="7" fill="none" stroke="${M}" stroke-width="3"/><circle cx="-14" cy="8" r="7" fill="none" stroke="${M}" stroke-width="3"/><path d="M-8 -4 L22 4 M-8 4 L22 -4" stroke="${T}" stroke-width="3" stroke-linecap="round"/></g>`;
+const CUTER = (x, y, r = 0) => `<g transform="translate(${x} ${y}) rotate(${r})"><rect x="-34" y="-6" width="40" height="12" rx="3" fill="#F7E2CC" stroke="${M}" stroke-width="2"/><path d="M6 -4 L22 -4 L16 4 L6 4Z" fill="#E6DDE4" stroke="${T}" stroke-width="1.6"/></g>`;
+
 // taza: contorno de una sola línea (para el contorno ciego)
 const TAZA = [[45, 60], [60, 67], [80, 70], [100, 67], [115, 60], [116, 75], [132, 74], [142, 85], [140, 104], [128, 112], [114, 111], [113, 130], [100, 137], [80, 140], [60, 137], [47, 130], [45, 95], [45, 60], [60, 53], [80, 50], [100, 53], [115, 60]];
 const tazaLimpia = (dx, dy, s = 1) => {
@@ -55,6 +58,7 @@ export const ETAPAS = [
   { id: "luz", nombre: "Luz", sub: "Valores, luz y sombra", semanas: "Semanas 15 a 18", color: "lila" },
   { id: "linea", nombre: "Línea", sub: "Línea modulada", semanas: "Semanas 19 a 21", color: "rosa" },
   { id: "color", nombre: "Color", sub: "Sombras de color y paletas", semanas: "Semanas 22 a 26", color: "salvia" },
+  { id: "mano", nombre: "Precisión", sub: "Tijera, cúter y ojo de diseñadora", semanas: "Todas las semanas, un rato", color: "durazno" },
 ];
 
 /* ---------- ejercicios ---------- */
@@ -273,6 +277,30 @@ export const EJERCICIOS = [
     checks: ["Usé solo tres colores y sus mezclas", "La luz y la sombra tienen temperaturas distintas", "No usé negro"],
     ejemplo: () => sv(`<defs><radialGradient id="c3" cx=".35" cy=".33" r=".8"><stop offset="0" stop-color="#FFE3A6"/><stop offset=".45" stop-color="#7FB069"/><stop offset="1" stop-color="#3D4F8C"/></radialGradient></defs><circle cx="100" cy="92" r="55" fill="url(#c3)"/>` +
       [["#FFE3A6", "luz"], ["#7FB069", "objeto"], ["#3D4F8C", "sombra"]].map(([c, t], i) => `<rect x="190" y="${40 + i * 40}" width="30" height="30" rx="7" fill="${c}"/>` + tx(230, `${61 + i * 40}`, t, { s: 17, a: "start", c: T })).join("")),
+  },
+
+  // PRECISIÓN
+  {
+    id: "tijera", etapa: "mano", titulo: "Cortes con tijera", minutos: 10, herramienta: "cortar",
+    pasos: ["Imprimí la plantilla del nivel que te toca.", "Cortá despacio sobre la línea (o dentro del camino gris).", "Marcá en la hoja cómo te fue y sacale una foto.", "Cuando un nivel te sale limpio, pasá al siguiente."],
+    tip: "La mano que gira es la del papel.",
+    checks: ["Corté sobre la línea", "Bordes lisos, sin escalones", "Giré el papel, no la tijera"],
+    ejemplo: () => sv(pa("M20 60 C80 20 120 110 180 60 S270 30 300 70", { c: "#D9D4DC", w: 10 }) + pa("M20 60 C80 20 120 110 180 60 S270 30 300 70", { w: 1.4, d: "5 4" }) + TIJERA(104, 72, 25) + tx(160, 130, "cortá dentro del camino") +
+      `<path d="M40 150 L120 150 L120 175 L40 175Z" fill="#F3D9DF" stroke="${T}" stroke-width="1.6"/>` + `<path d="M190 150 L280 150 L280 175 L190 175Z" fill="#DCE8DA" stroke="${T}" stroke-width="1.6"/>` + tx(80, 168, "nivel 1", { s: 15 }) + tx(235, 168, "nivel 4", { s: 15 })),
+  },
+  {
+    id: "cuter", etapa: "mano", titulo: "Cortes con cúter", minutos: 10, herramienta: "cortar",
+    pasos: ["Base de corte, regla de metal y hoja nueva.", "Imprimí la plantilla del nivel que te toca.", "Rectas con regla, curvas girando el papel, varias pasadas suaves.", "Marcá cómo te fue y sacale una foto."],
+    tip: "Siempre cortá hacia afuera, lejos de la otra mano.",
+    checks: ["Usé la regla en las rectas", "Esquinas limpias", "Corté con pasadas suaves"],
+    ejemplo: () => sv(`<rect x="30" y="30" width="260" height="130" rx="10" fill="#DCE8DA"/>` + [0, 1, 2, 3, 4, 5, 6, 7].map((i) => ln(50 + i * 30, 30, 50 + i * 30, 160, { c: "#C5D6C2", w: 1 })).join("") + `<rect x="70" y="60" width="180" height="16" rx="2" fill="#E6DDE4" stroke="${G}" stroke-width="1.5"/>` + ln(70, 80, 250, 80, { w: 1.6, d: "5 4" }) + CUTER(180, 87, 0) + pa("M150 120 L230 120", { c: L, w: 2 }) + pa("M222 113 L230 120 L222 127", { c: L, w: 2 }) + tx(190, 148, "hacia afuera, lejos de la otra mano", { s: 15 })),
+  },
+  {
+    id: "juegos-diseno", etapa: "mano", titulo: "Juegos de ojo de diseñadora", minutos: 5, herramienta: "ojo",
+    pasos: ["Curvas Bézier: manejá las manijas como en un programa de diseño.", "Espaciado: dejá las letras parejas, a ojo.", "Igualar el color: tono, saturación y luz.", "Un juego por día alcanza."],
+    checks: [],
+    ejemplo: () => sv(pa("M30 140 C80 30 160 40 190 120", { c: L, w: 10, o: .35 }) + pa("M30 140 C70 50 170 50 190 120", { w: 2.6 }) + ln(30, 140, 70, 50, { c: G, w: 1.4 }) + ln(190, 120, 170, 50, { c: G, w: 1.4 }) + `<circle cx="70" cy="50" r="7" fill="#fff" stroke="${L}" stroke-width="3"/><circle cx="170" cy="50" r="7" fill="#fff" stroke="${L}" stroke-width="3"/>` +
+      `<rect x="220" y="40" width="40" height="40" rx="6" fill="#C97B63"/><rect x="264" y="40" width="40" height="40" rx="6" fill="#C98463"/>` + tx(262, 104, "¿iguales?", { s: 16 }) + `<text x="215" y="160" font-family="Georgia, serif" font-size="34" font-weight="700" fill="${T}" letter-spacing="2">AV A</text>`),
   },
 ];
 

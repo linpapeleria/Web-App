@@ -3,7 +3,8 @@ import { ETAPAS, EJERCICIOS, ejercicio, etapa, deEtapa, CHECKS_LIBRE } from "./e
 import * as datos from "./datos.js";
 import { Hoja } from "./lienzo.js";
 import { consignaNueva, textoConsigna, dibujarForma } from "./girar.js";
-import { JUEGOS, RONDAS, Partida } from "./ojo.js";
+import { JUEGOS, GRUPOS_JUEGOS, RONDAS, Partida } from "./ojo.js";
+import { PLANTILLAS, CONSEJOS, vistaSVG, armarPDF } from "./cortar.js";
 import { coloresConLuz, paletaDe, esferaSVG } from "./color.js";
 import { NATIVO, guardarArchivo } from "./nativo.js";
 
@@ -20,7 +21,8 @@ const fecha = (t) => new Date(t).toLocaleDateString("es-AR", { day: "numeric", m
 const HERRAMIENTAS = [
   { id: "cronometro", nombre: "Cronómetro de poses", ico: "⏱" },
   { id: "girar", nombre: "Girar formas", ico: "◇" },
-  { id: "ojo", nombre: "Entrená el ojo", ico: "◎" },
+  { id: "ojo", nombre: "Juegos de precisión", ico: "◎" },
+  { id: "cortar", nombre: "Plantillas para cortar", ico: "✂" },
   { id: "memoria", nombre: "Mirar y ocultar", ico: "◐" },
   { id: "valores", nombre: "Ver en valores", ico: "▦" },
   { id: "luz", nombre: "Rueda de la luz", ico: "☀" },
@@ -358,30 +360,36 @@ async function hGirar(q) {
 // Entrená el ojo
 async function hOjo(q, juego) {
   if (!juego || !JUEGOS[juego]) {
-    const prom = (j) => { const p = datos.puntajes(j); return p.length ? p[p.length - 1].err : null; };
-    app.innerHTML = `<section class="pantalla">${barra("Entrená el ojo", volverDe(q, "#/"))}
+    const fila = (id, j) => { const p = datos.puntajes(id), u = p.length ? p[p.length - 1].err : null, mejor = p.length ? Math.min(...p.map((x) => x.err)) : null, un = j.unidad ? " " + j.unidad : "";
+      return `<button class="fila-ej" data-ir="#/h/ojo/${id}"><div><b>${j.nombre}</b><small>${u == null ? "Sin jugar" : `Última: ${u.toFixed(1)}${un} · mejor: ${mejor.toFixed(1)}${un}`}</small></div>${p.length > 1 ? `<span class="barritas">${p.slice(-8).map((x) => `<i style="height:${Math.max(8, 100 - Math.min(92, (x.err / (mejor || 1)) * 30))}%"></i>`).join("")}</span>` : ""}<i>›</i></button>`; };
+    app.innerHTML = `<section class="pantalla">${barra("Juegos de precisión", volverDe(q, "#/"))}
       <div class="contenido"><p class="pista">${RONDAS} rondas por juego. El número es cuánto te alejaste: más bajo, mejor.</p>
-      <div class="lista-ej">${Object.entries(JUEGOS).map(([id, j]) => { const p = datos.puntajes(id), u = prom(id), mejor = p.length ? Math.min(...p.map((x) => x.err)) : null; return `<button class="fila-ej" data-ir="#/h/ojo/${id}"><div><b>${j.nombre}</b><small>${u == null ? "Sin jugar" : `Última: ${u.toFixed(1)} ${j.unidad} · mejor: ${mejor.toFixed(1)} ${j.unidad}`}</small></div>${p.length > 1 ? `<span class="barritas">${p.slice(-8).map((x) => `<i style="height:${Math.max(8, 100 - Math.min(100, x.err * (j.unidad === "°" ? 4 : 6)))}%"></i>`).join("")}</span>` : ""}<i>›</i></button>`; }).join("")}</div></div></section>`;
+      ${GRUPOS_JUEGOS.map(([g, t]) => `<h2>${t}</h2><div class="lista-ej">${Object.entries(JUEGOS).filter(([, j]) => j.grupo === g).map(([id, j]) => fila(id, j)).join("")}</div>`).join("")}
+      <button class="btn ancho" data-ir="#/h/cortar">✂ Plantillas para cortar</button></div></section>`;
     return;
   }
   const j = JUEGOS[juego];
   app.innerHTML = `<section class="pantalla">${barra(j.nombre, "#/h/ojo")}
     <div class="ojo"><p class="consigna chica" id="oCon">${j.consigna}</p><div class="ojo-cont"><canvas id="oCv"></canvas></div>
-    <div class="ojo-pie"><span id="oRonda"></span><b id="oRes"></b><span class="espacio"></span>${juego === "proporcion" ? `<button class="btn" id="oListo">Listo</button>` : ""}<button class="btn principal oculto" id="oSig">Siguiente</button></div></div></section>`;
+    ${juego === "color" ? `<div class="barras-color">${[["h", "Tono", 360, 1], ["s", "Saturación", 100, 1], ["l", "Luz", 100, 1]].map(([k, t, mx]) => `<label class="rango">${t}<input type="range" id="oc${k}" min="0" max="${mx}" step="0.5"></label>`).join("")}</div>` : ""}
+    <div class="ojo-pie"><span id="oRonda"></span><b id="oRes"></b><span class="espacio"></span>${j.listo ? `<button class="btn" id="oListo">Listo</button>` : ""}<button class="btn principal oculto" id="oSig">Siguiente</button></div></div></section>`;
+  if (juego === "espaciado") { try { await document.fonts.load("600 100px Fraunces"); } catch {} }
   await new Promise(requestAnimationFrame);
   const partida = new Partida($("#oCv"), juego, {
     alRonda: (n) => { $("#oRonda").textContent = `${n} de ${RONDAS}`; $("#oRes").textContent = ""; $("#oSig").classList.add("oculto"); $("#oListo")?.classList.remove("oculto"); },
-    alResultado: (err) => { $("#oRes").textContent = `Te alejaste ${err.toFixed(1)} ${j.unidad}`; $("#oSig").classList.remove("oculto"); $("#oListo")?.classList.add("oculto"); },
+    alColor: (hsl) => { if (!$("#och")) return; $("#och").value = hsl[0]; $("#ocs").value = hsl[1] * 100; $("#ocl").value = hsl[2] * 100; },
+    alResultado: (err) => { $("#oRes").textContent = juego === "color" ? `Diferencia: ${err.toFixed(1)}${err < 2.5 ? " · casi idéntico" : err < 6 ? " · muy cerca" : ""}` : `Te alejaste ${err.toFixed(1)} ${j.unidad}`; $("#oSig").classList.remove("oculto"); $("#oListo")?.classList.add("oculto"); },
     alTerminar: (prom) => {
       const antes = datos.puntajes(juego); datos.sumarPuntaje(juego, prom);
       const ult = antes[antes.length - 1];
-      app.innerHTML = `<section class="pantalla">${barra(j.nombre, "#/h/ojo")}<div class="contenido centrado"><div class="listo">${prom.toFixed(1)}<small>${j.unidad}</small></div>
-        <h2>Promedio de las ${RONDAS} rondas</h2>${ult ? `<p class="pista">La vez anterior: ${ult.err.toFixed(1)} ${j.unidad}${prom < ult.err ? " · ¡mejoraste!" : ""}</p>` : ""}
+      app.innerHTML = `<section class="pantalla">${barra(j.nombre, "#/h/ojo")}<div class="contenido centrado"><div class="listo">${prom.toFixed(1)}<small>${j.unidad || "de diferencia"}</small></div>
+        <h2>Promedio de las ${RONDAS} rondas</h2>${ult ? `<p class="pista">La vez anterior: ${ult.err.toFixed(1)}${j.unidad ? " " + j.unidad : ""}${prom < ult.err ? " · ¡mejoraste!" : ""}</p>` : ""}
         <button class="btn principal ancho" id="oOtra">Otra vez</button><button class="btn ancho" data-ir="#/h/ojo">Otros juegos</button></div></section>`;
       $("#oOtra").onclick = () => mostrar();
     },
   });
   $("#oSig").onclick = () => partida.siguiente();
+  if (juego === "color") { const leer = () => partida.setColor([+$("#och").value, +$("#ocs").value / 100, +$("#ocl").value / 100]); for (const k of "hsl") $("#oc" + k).oninput = leer; partida.op.alColor(partida.tuyo); }
   $("#oListo")?.addEventListener("click", () => partida.listo());
   alSalirDe(() => partida.cerrar());
 }
@@ -507,7 +515,32 @@ async function hPaleta(q) {
   pintar();
 }
 
-const HERR_PANTALLAS = { cronometro: hCronometro, girar: hGirar, ojo: hOjo, memoria: hMemoria, valores: hValores, luz: hLuz, paleta: hPaleta };
+// Plantillas para cortar
+async function hCortar(q) {
+  let tipo = q.get("tipo") || (q.get("ej") === "cuter" ? "cuter" : localStorage.getItem("cortar-tipo") || "tijera");
+  let nivel = +(localStorage.getItem("cortar-nivel-" + tipo) || 1);
+  const pintar = () => {
+    localStorage.setItem("cortar-tipo", tipo);
+    const ps = PLANTILLAS[tipo], p = ps.find((x) => x.nivel === nivel) || ps[0];
+    app.innerHTML = `<section class="pantalla">${barra("Plantillas para cortar", volverDe(q, "#/"))}<div class="contenido">
+      <div class="dos pestanas"><button class="btn ${tipo === "tijera" ? "principal" : ""}" data-tipo="tijera">✂ Tijera</button><button class="btn ${tipo === "cuter" ? "principal" : ""}" data-tipo="cuter">▱ Cúter</button></div>
+      <div class="niveles">${ps.map((x) => `<button class="nivel ${x.nivel === nivel ? "activo" : ""}" data-n="${x.nivel}">${vistaSVG(tipo, x, false)}<b>Nivel ${x.nivel}</b><small>${x.titulo}</small></button>`).join("")}</div>
+      <p class="sub"><b>Nivel ${p.nivel} · ${p.titulo}.</b> ${p.nota}</p>
+      <div class="dos"><button class="btn principal" id="cPdf">Bajar PDF del nivel ${p.nivel}</button><button class="btn" id="cTodos">Bajar los 4 niveles</button></div>
+      <p class="pista">Imprimilo en A4, al tamaño real (100 %).</p>
+      <h2>${tipo === "tijera" ? "Postura" : "Seguridad y postura"}</h2>
+      <ul class="consejos">${CONSEJOS[tipo].map((c) => `<li>${esc(c)}</li>`).join("")}</ul>
+      <button class="btn ancho" data-ir="#/ej/${tipo}">Guardar cómo me fue</button></div></section>`;
+    $$("[data-tipo]").forEach((b) => b.onclick = () => { tipo = b.dataset.tipo; nivel = +(localStorage.getItem("cortar-nivel-" + tipo) || 1); pintar(); });
+    $$("[data-n]").forEach((b) => b.onclick = () => { nivel = +b.dataset.n; localStorage.setItem("cortar-nivel-" + tipo, nivel); pintar(); });
+    const bajar = async (niveles, nombre, btn) => { btn.disabled = true; try { await guardarArchivo(await armarPDF(tipo, niveles), nombre); } catch (e) { aviso(e.message || "No pude armar el PDF"); } btn.disabled = false; };
+    $("#cPdf").onclick = (e) => bajar([p.nivel], `cortar-${tipo}-nivel-${p.nivel}.pdf`, e.target);
+    $("#cTodos").onclick = (e) => bajar([1, 2, 3, 4], `cortar-${tipo}-niveles-1-a-4.pdf`, e.target);
+  };
+  pintar();
+}
+
+const HERR_PANTALLAS = { cortar: hCortar, cronometro: hCronometro, girar: hGirar, ojo: hOjo, memoria: hMemoria, valores: hValores, luz: hLuz, paleta: hPaleta };
 
 /* ---------- arranque ---------- */
 if (!NATIVO && "serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("sw.js").catch(() => {});
