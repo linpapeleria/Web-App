@@ -43,3 +43,10 @@ De terceros: [mp4-muxer](https://github.com/Vanilagy/mp4-muxer) (MIT), [mux.js](
 - **Logo animado:** en el inicio, subí tu logo y se arma un video 1:1 con el efecto que elijas.
 - **Capa de ajuste** (en Textos): cambia el color y los efectos de todo lo que está abajo; con máscara, solo una zona.
 - **Al revés** para videos (el MP4 sale fluido; la vista previa va a saltos).
+
+## Packs y recursos propios
+- **Subir pack (.zip o varios)** en Archivos: suma videos, fotos, stickers, sonidos, letras y efectos de un pack. Los ordena por carpeta o nombre en Transiciones, Para poner encima, Stickers, Sonidos y Música.
+- Tocar una **transición** del pack la pone en el corte más cercano al cursor; lo que va **encima** (luces, polvo) se pone con fusión Pantalla para sacar el negro.
+- **Fusión** en cada video o foto: Pantalla, Multiplicar, Superponer, Luz suave y más.
+- **Crear los tuyos:** en un video o foto, "Guardar como recurso" (Mi transición o Para poner encima) guarda el archivo con sus ajustes en Mis recursos. "Bajar este pack" arma un .zip con todo para guardarlo o pasarlo.
+- **Letras:** en Textos se pueden subir varias juntas o un .zip.

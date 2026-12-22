@@ -17,6 +17,7 @@ export const PRESETS = {
   retro: { nombre: "Retro", sepia: 0.2, temperatura: 0.25, contraste: 0.1, grano: 0.35, vineta: 0.3 },
   vivo: { nombre: "Vivo", saturacion: 0.5, contraste: 0.1, brillo: 0.03 },
 };
+export const FUSIONES = { "": ["Normal", "source-over"], pantalla: ["Pantalla (saca el negro)", "screen"], sumar: ["Sumar luz", "lighter"], multiplicar: ["Multiplicar (saca el blanco)", "multiply"], superponer: ["Superponer", "overlay"], luzSuave: ["Luz suave", "soft-light"], aclarar: ["Aclarar", "lighten"], oscurecer: ["Oscurecer", "darken"], sobreexponer: ["Sobreexponer", "color-dodge"], diferencia: ["Diferencia", "difference"], color: ["Color", "color"] };
 export const ANIMACIONES = { "": "Ninguna", aparecer: "Aparecer", zoom: "Zoom", zoomGrande: "Zoom desde grande", subir: "Subir", bajar: "Bajar", izquierda: "Desde la izquierda", derecha: "Desde la derecha", pop: "Pop", rebote: "Rebote", caer: "Caer", estirar: "Estirar", girar: "Girar", vuelta: "Vuelta entera", desenfocar: "Desenfoque", flash: "Destello", maquina: "Máquina de escribir" };
 
 function valoresFiltro(f) {
@@ -145,6 +146,7 @@ function dibujarVisual(ctx, W, H, clip, fuente, sw, sh, lt) {
   const conCapa = f.temperatura || f.vineta || f.grano || masc || a.flash || clip.brillo;
   ctx.save();
   ctx.globalAlpha = Math.max(0, Math.min(1, clip.opac * a.opac));
+  if (clip.fusion && FUSIONES[clip.fusion]) ctx.globalCompositeOperation = FUSIONES[clip.fusion][1];
   ctx.translate((clip.x + a.dx) * W, (clip.y + a.dy) * H);
   ctx.rotate((clip.rot || 0) * Math.PI / 180 + a.rot);
   ctx.scale((clip.espejoH ? -1 : 1) * (a.escX ?? 1), clip.espejoV ? -1 : 1);

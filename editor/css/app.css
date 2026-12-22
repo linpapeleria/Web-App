@@ -254,3 +254,6 @@ details.mas-ajustes summary { cursor: pointer; color: var(--suave); padding: 6px
 .regla .marca-ritmo { position: absolute; bottom: 0; width: 2px; height: 10px; margin-left: -1px; background: var(--acento2); border-radius: 2px; pointer-events: none; }
 .clip.ajuste { background: repeating-linear-gradient(135deg, #5b4a6b 0 8px, #4a3d58 8px 16px); }
 .estilo-texto.ajuste { border-style: dashed; }
+.filtro-biblio { margin: 10px 0 4px; }
+.medio .cat { position: absolute; left: 4px; top: 4px; background: rgba(0,0,0,.65); padding: 1px 5px; border-radius: 6px; font-size: 9px; color: #fff; }
+.medio.transicion { outline: 2px solid var(--profundo); outline-offset: -2px; }

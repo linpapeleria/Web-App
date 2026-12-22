@@ -57,13 +57,15 @@
     </nav>
     <div class="panel" id="p-archivos">
       <label class="btn principal ancho">Subir fotos, videos o audios<input type="file" id="subir" multiple accept="video/*,image/*,audio/*,.svg" hidden></label>
+      <label class="btn ancho">Subir pack (.zip o varios)<input type="file" id="subirPack" multiple accept=".zip,application/zip,video/*,image/*,audio/*,.svg,.ttf,.otf,.woff,.woff2,.json" hidden></label>
+      <div id="filtroBiblio" class="chips filtro-biblio"></div>
       <div id="traerBox" class="traer"></div>
       <div class="aviso-chico">Tocá uno para sumarlo al video.</div>
       <div id="biblioteca" class="biblioteca"></div>
     </div>
     <div class="panel oculto" id="p-textos">
       <div id="estilosTexto" class="estilos-texto"></div>
-      <label class="btn ancho">Subir mi letra<input type="file" id="subirLetra" accept=".ttf,.otf,.woff,.woff2" hidden></label>
+      <label class="btn ancho">Subir mis letras (o un .zip)<input type="file" id="subirLetra" multiple accept=".ttf,.otf,.woff,.woff2,.zip" hidden></label>
       <div id="misLetras" class="aviso-chico"></div>
     </div>
     <div class="panel oculto" id="p-subtitulos"></div>
