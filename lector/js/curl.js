@@ -26,7 +26,7 @@ const mk = (cls, parent) => { const d = document.createElement("div"); d.classNa
    de la izquierda y, al terminar, es la nueva hoja izquierda (backPage: su contenido).
    underLeft: lo que queda debajo en la mitad izquierda. */
 export function makeCurl({ front, under, rect, corner = "bottom", host = document.body, bounds = null,
-  spread = false, backPage = null, underLeft = null, curve = false }) {
+  spread = false, backPage = null, underLeft = null, curve = false, arc = false }) {
   const W = rect.width, H = rect.height;
   const root = mk("curl" + (spread ? " curl-spread" : ""));
   // la parte doblada puede asomar por arriba o por abajo de la hoja, pero no tapa las barras
@@ -63,7 +63,7 @@ export function makeCurl({ front, under, rect, corner = "bottom", host = documen
   }
   const fshade = mk("curl-fshade", back);
   host.append(root);
-  if (curve) return makeCylinder({ root, box, fr, flap, castBox, front, backPage, W, H, rect, top, spread, corner });
+  if (curve) return makeCylinder({ root, box, fr, flap, castBox, front, backPage, W, H, rect, top, spread, corner, arc });
 
   const C = [W, corner === "top" ? 0 : H];             // esquina que se levanta
   const S1 = [0, C[1]], S2 = [0, H - C[1]];            // lomo: la hoja no se puede "despegar"
@@ -246,7 +246,7 @@ function rasterize(el, W, H, k) {
   return { canvas: c, ready: Promise.all(jobs) };
 }
 
-function makeCylinder({ root, box, fr, flap, castBox, front, backPage, W, H, rect, top, spread, corner }) {
+function makeCylinder({ root, box, fr, flap, castBox, front, backPage, W, H, rect, top, spread, corner, arc }) {
   const k = Math.min(2, window.devicePixelRatio || 1);
   const cw = root.clientWidth || (spread ? 2 * W : W), ch = root.clientHeight || H;
   const cv = document.createElement("canvas");
@@ -271,12 +271,64 @@ function makeCylinder({ root, box, fr, flap, castBox, front, backPage, W, H, rec
   const open = [-W, C[1]];
   let F = C.slice();
   const FZ = W * 4, R0 = W * 0.21, STEP = 1.5;
+  /* hoja que se arquea desde el lomo, como una tapa blanda que se abre: junto al lomo se curva
+     y el resto queda derecho, girando. A mitad de camino el arco es más grande; al llegar al
+     otro lado vuelve a quedar plana. */
+  function drawArc(p) {
+    const fs = fA.canvas, bs = backImg.canvas, kx = fs.width / W, kb = bs.width / W;
+    const phi = Math.PI * (p < .5 ? 2 * p * p : 1 - (-2 * p + 2) ** 2 / 2);
+    const Lb = W * 0.42 * Math.sin(phi), kap = Lb > 0.5 ? phi / Lb : 0;
+    const pos = sv => {
+      if (!kap || sv >= Lb) {
+        const xb = kap ? Math.sin(phi) / kap : 0, zb = kap ? (1 - Math.cos(phi)) / kap : 0, r = sv - (kap ? Lb : 0);
+        return [xb + r * Math.cos(phi), zb + r * Math.sin(phi), phi];
+      }
+      const a = kap * sv; return [Math.sin(a) / kap, (1 - Math.cos(a)) / kap, a];
+    };
+    // sombra de la hoja levantada sobre la de abajo (a la derecha mientras va subiendo)
+    const tip = pos(W);
+    const lift = Math.sin(phi);
+    if (tip[0] > 0 && lift > 0.02) {
+      const xr = Math.min(W, Math.max(0, tip[0])), sw = 14 + 50 * lift;
+      const g = ctx.createLinearGradient(ox + xr, 0, ox + xr + sw, 0);
+      g.addColorStop(0, `rgba(0,0,0,${(0.28 * lift).toFixed(3)})`); g.addColorStop(1, "rgba(0,0,0,0)");
+      ctx.fillStyle = g; ctx.fillRect(ox + xr, oy, Math.min(sw, W - xr), H);
+    }
+    if (tip[0] < 0 && spread && lift > 0.02) {
+      const xl = Math.max(-W, tip[0]), sw = 14 + 50 * lift;
+      const g = ctx.createLinearGradient(ox + xl - sw, 0, ox + xl, 0);
+      g.addColorStop(0, "rgba(0,0,0,0)"); g.addColorStop(1, `rgba(0,0,0,${(0.24 * lift).toFixed(3)})`);
+      ctx.fillStyle = g; ctx.fillRect(ox + xl - sw, oy, sw, H);
+    }
+    // franjas desde el lomo hacia afuera: las más lejanas del lomo quedan más arriba, se pintan después
+    let prev = pos(0);
+    for (let sv = 0; sv < W; sv += STEP) {
+      const s2 = Math.min(W, sv + STEP), nx = pos(s2);
+      const zm = (prev[1] + nx[1]) / 2, am = (prev[2] + nx[2]) / 2, sc = FZ / (FZ - zm);
+      const x1 = prev[0] * sc, x2 = nx[0] * sc, dx = Math.min(x1, x2), dw = Math.abs(x2 - x1) + 0.7;
+      const hh = H * sc, dy = oy + H / 2 - hh / 2;
+      if (dw > 0.05) {
+        if (am <= Math.PI / 2) {
+          ctx.drawImage(fs, sv * kx, 0, (s2 - sv) * kx, fs.height, ox + dx, dy, dw, hh);
+          const dk = 0.34 * (1 - Math.cos(am));
+          if (dk > 0.005) { ctx.fillStyle = `rgba(30,22,16,${dk.toFixed(3)})`; ctx.fillRect(ox + dx, dy, dw, hh); }
+        } else {
+          ctx.drawImage(bs, Math.max(0, W - s2) * kb, 0, (s2 - sv) * kb, bs.height, ox + dx, dy, dw, hh);
+          const dk = 0.3 * Math.sin(am), hi = 0.12 * Math.max(0, Math.sin((am - Math.PI / 2) * 2));
+          if (dk > 0.005) { ctx.fillStyle = `rgba(30,22,16,${dk.toFixed(3)})`; ctx.fillRect(ox + dx, dy, dw, hh); }
+          if (hi > 0.005) { ctx.fillStyle = `rgba(255,255,255,${hi.toFixed(3)})`; ctx.fillRect(ox + dx, dy, dw, hh); }
+        }
+      }
+      prev = nx;
+    }
+  }
   function draw() {
     const p = Math.max(0, Math.min(1, (W - F[0]) / (2 * W)));
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, cv.width, cv.height);
     ctx.setTransform(k, 0, 0, k, 0, 0);
     if (p < 0.002) { ctx.drawImage(fA.canvas, ox, oy, W, H); return; }
+    if (arc) { drawArc(p); return; }
     const xf = W * (1 - p), R = Math.max(0.5, R0 * Math.pow(1 - p, 0.8)), aMax = W - xf;
     const fs = fA.canvas, bs = backImg.canvas, kx = fs.width / W;
     // parte plana

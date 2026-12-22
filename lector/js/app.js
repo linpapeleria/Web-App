@@ -350,7 +350,47 @@ function docMenu(d) {
 }
 
 function safeName(name) { return (name.replace(/[\\/:*?"<>|\s]+/g, " ").trim() || "cuaderno") + ".pdf"; }
+// en la app de Android un enlace de descarga no hace nada: el archivo se guarda en el celu
+// (videos e imágenes en la galería, lo demás en Descargas, en una carpeta Cuaderno)
+const nativeSave = () => (globalThis.Capacitor?.isNativePlatform?.() && globalThis.Capacitor.Plugins?.Guardar && globalThis.Capacitor.Plugins?.Filesystem) || null;
+const b64 = blob => new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(String(fr.result).split(",")[1] || ""); fr.onerror = rej; fr.readAsDataURL(blob); });
+async function saveOnPhone(blob, name) {
+  const { Filesystem, Guardar } = globalThis.Capacitor.Plugins;
+  const path = "guardar/" + Date.now() + "-" + name.replace(/[\\/:*?"<>|]/g, "_");
+  const big = blob.size > 4e6;
+  if (big) busy(true, "Guardando…");
+  try {
+    await Filesystem.mkdir({ path: "guardar", directory: "CACHE", recursive: true }).catch(() => {});
+    const CH = 3 * 1024 * 1024;
+    for (let off = 0; off < Math.max(1, blob.size); off += CH) {
+      const data = await b64(blob.slice(off, off + CH));
+      if (off === 0) await Filesystem.writeFile({ path, data, directory: "CACHE" });
+      else await Filesystem.appendFile({ path, data, directory: "CACHE" });
+    }
+    const mime = blob.type || (/\.mp4$/i.test(name) ? "video/mp4" : /\.pdf$/i.test(name) ? "application/pdf" : "application/octet-stream");
+    const r = await Guardar.guardar({ path, name, mime });
+    if (big) busy(false);
+    toast(r.lugar === "galeria" ? `Guardado en la galería (${/video/.test(mime) ? "Películas" : "Imágenes"} › Cuaderno)` : "Guardado en Descargas › Cuaderno", 3500);
+    return true;
+  } catch (e) {
+    if (big) busy(false);
+    Filesystem.deleteFile({ path, directory: "CACHE" }).catch(() => {});
+    console.warn("guardar en el celu", e);
+    const f = blob instanceof File ? blob : new File([blob], name, { type: blob.type });
+    if (navigator.canShare?.({ files: [f] })) navigator.share({ files: [f], title: name }).catch(() => {});
+    else toast("No se pudo guardar: " + (e.message || e), 4000);
+    return false;
+  }
+}
+async function shareOnPhone(blob, name) {
+  const { Filesystem, Share } = globalThis.Capacitor.Plugins;
+  const saved = await Filesystem.writeFile({ path: name, data: await b64(blob), directory: "CACHE" });
+  try { await Share.share({ title: name, files: [saved.uri], dialogTitle: "Guardar o enviar tu archivo" }); }
+  catch (e) { if (!/cancel/i.test(String(e && e.message))) throw e; }
+}
 function downloadBlob(blob, name) {
+  if (nativeSave()) { saveOnPhone(blob, name); return; }
+  if (globalThis.Capacitor?.isNativePlatform?.() && globalThis.Capacitor.Plugins?.Share) { shareOnPhone(blob, name).catch(e => toast("No se pudo guardar: " + e.message, 4000)); return; }
   const a = el("a", { href: URL.createObjectURL(blob), download: name });
   document.body.append(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 30000);
@@ -2336,7 +2376,10 @@ function showBars() {
    La hoja se curva desde la esquina y sigue el dedo, como en Play Libros (ver curl.js). */
 let flipping = false;
 R.flat = false; store.getPref("flatPages", false).then(v => { R.flat = !!v; });
-R.cornerCurl = false; store.getPref("cornerCurl", false).then(v => { R.cornerCurl = !!v; });
+/* cómo pasa la hoja en Revista o libro: se arquea desde el lomo (como una tapa blanda), se enrolla
+   desde el borde o se dobla desde la esquina */
+// las hojas se doblan desde la esquina; la tapa y la contratapa se curvan enteras (como en Play Libros)
+const curlOpts = (cover = false) => ({ curve: !!cover, arc: false });
 const curlMode = () => !R.flat && R.view.scroll === 3 && (spreadEff() === 0 || spreadEff() === 2) && !matchMedia("(prefers-reduced-motion: reduce)").matches;
 /* modo revista o libro: página por página a doble página, con la portada y la contraportada solas
    (en PDF.js, spread 2 deja la primera hoja sola y después 2-3, 4-5…) */
@@ -2354,18 +2397,21 @@ const slide = (node, from, to, ms = 280) => node.animate(
 /* Cerrar el cuaderno: con contratapa a la derecha de la última vista, una vuelta más la pasa
    sobre la hoja de al lado y queda el cuaderno cerrado mostrando la contratapa de afuera
    (las dos caras de la contratapa tienen el mismo diseño, así su texto se lee bien). */
+/* se cierra en cualquier cuaderno, tenga contratapa o no: en Revista o libro desde la última vista
+   (la última hoja a la derecha, o sola a la izquierda si son pares) y en página por página desde la última hoja */
 const canCloseBack = () => {
-  const v = R.viewer; if (!v || !R.meta?.backMade || !bookMode()) return false;
-  const N = v.pagesCount, now = spreadOf(v.currentPageNumber, N);
-  return N > 2 && now.length === 2 && now[1] === N;
+  const v = R.viewer; if (!v || zoomedIn()) return false;
+  const N = v.pagesCount; if (N < 3) return false;
+  if (bookMode()) return spreadOf(v.currentPageNumber, N).includes(N);
+  return curlMode() && v.currentPageNumber === N;
 };
-function showClosedBack(rect) {
+function showClosedBack(rect, evenEnd = false) {
   hideClosedBack(true);
   const N = R.viewer.pagesCount, src = pageEl(N); if (!src) return;
   const box = el("div", { class: "closed-back", style: `left:${rect.left}px;top:${rect.top}px;width:${rect.width}px;height:${rect.height}px` }, snapPage(src));
   $("#reader").append(box);
   $("#viewer").style.visibility = "hidden";
-  R.closedBack = { box, rect };
+  R.closedBack = { box, rect, single: !bookMode(), evenEnd };
 }
 function hideClosedBack(keepHidden = false) {
   if (!R.closedBack) return;
@@ -2374,12 +2420,17 @@ function hideClosedBack(keepHidden = false) {
 }
 async function beginCloseCurl(dir, corner) {
   const v = R.viewer, N = v.pagesCount;
-  const back = pageEl(N), left = pageEl(N - 1);
-  if (!back || !left) return null;
+  const back = pageEl(N);
+  if (!back) return null;
+  // con las hojas pares la última queda sola a la izquierda: la tapa de atrás pasa desde la derecha
+  const evenEnd = dir > 0 ? spreadOf(v.currentPageNumber, N).length === 1 : !!R.closedBack?.evenEnd;
+  const left = evenEnd ? back : pageEl(N - 1);
+  if (!left) return null;
   let W, H, top, spine;
   if (dir > 0) {
-    const r0 = left.getBoundingClientRect(), r1 = back.getBoundingClientRect();
-    W = r1.width; H = r1.height; top = r1.top; spine = (r0.right + r1.left) / 2;
+    const r1 = back.getBoundingClientRect();
+    W = r1.width; H = r1.height; top = r1.top;
+    spine = evenEnd ? r1.left + W / 2 : (left.getBoundingClientRect().right + r1.left) / 2;
   } else {
     const r = R.closedBack.rect; W = r.width; H = r.height; top = r.top; spine = r.left + W / 2;
   }
@@ -2387,20 +2438,38 @@ async function beginCloseCurl(dir, corner) {
   flipping = true;
   const right = { left: spine, top, width: W, height: H, right: spine + W, bottom: top + H };
   const c = makeCurl({ front: snapPage(back), backPage: snapPage(back), under: null, underLeft: snapPage(left),
-    rect: right, corner, host: $("#reader"), bounds: container.getBoundingClientRect(), spread: true, curve: !R.cornerCurl });
+    rect: right, corner, host: $("#reader"), bounds: container.getBoundingClientRect(), spread: true, ...curlOpts(true) });
   const viewer = $("#viewer");
   if (dir < 0) { c.set(c.open); hideClosedBack(true); await slide(c.root, W / 2, 0); }
+  else if (evenEnd) await slide(c.root, W / 2, 0); // la última hoja se corre a la izquierda del lomo
   viewer.style.visibility = "hidden";
   const closed = { left: spine - W / 2, top, width: W, height: H };
   return { c, dir, n: v.currentPageNumber, target: v.currentPageNumber, pages: [],
-    post: dir > 0 ? () => slide(c.root, 0, W / 2) : null,
-    unslide: dir < 0 ? () => slide(c.root, 0, W / 2) : null,
-    closeBack: dir > 0 ? closed : null, reopen: dir < 0, closedRect: closed,
+    post: dir > 0 ? () => slide(c.root, 0, W / 2) : evenEnd ? () => slide(c.root, 0, W / 2) : null,
+    unslide: dir < 0 || evenEnd ? () => slide(c.root, 0, W / 2) : null,
+    closeBack: dir > 0 ? closed : null, reopen: dir < 0, closedRect: closed, evenEnd,
+    restore: () => { viewer.style.visibility = ""; } };
+}
+/* página por página: la última hoja se da vuelta y queda el cuaderno cerrado, de espaldas */
+async function beginCloseSingle(dir, corner) {
+  const v = R.viewer, N = v.pagesCount, back = pageEl(N);
+  if (!back) return null;
+  const r = dir > 0 ? back.getBoundingClientRect() : R.closedBack.rect;
+  if (!r?.width) return null;
+  flipping = true;
+  const rect = { left: r.left, top: r.top, width: r.width, height: r.height, right: r.left + r.width, bottom: r.top + r.height };
+  const host = $("#reader"), bounds = container.getBoundingClientRect();
+  const c = makeCurl({ front: snapPage(back), under: dir > 0 ? snapPage(back) : null, rect, corner, host, bounds, ...curlOpts(true) });
+  const viewer = $("#viewer");
+  if (dir < 0) { c.set(c.open); hideClosedBack(true); }
+  viewer.style.visibility = "hidden";
+  const closed = { left: rect.left, top: rect.top, width: rect.width, height: rect.height };
+  return { c, dir, n: N, target: N, pages: [], closeBack: dir > 0 ? closed : null, reopen: dir < 0, closedRect: closed,
     restore: () => { viewer.style.visibility = ""; } };
 }
 async function beginSpreadCurl(dir, corner) {
   const v = R.viewer, N = v.pagesCount, cur = v.currentPageNumber;
-  if (R.closedBack) return dir < 0 ? beginCloseCurl(-1, corner) : null;
+  if (R.closedBack) return dir < 0 && !R.closedBack.single ? beginCloseCurl(-1, corner) : null;
   if (dir > 0 && canCloseBack()) return beginCloseCurl(1, corner);
   const now = spreadOf(cur, N);
   const start = dir > 0 ? now[now.length - 1] + 1 : now[0] - 1;
@@ -2424,7 +2493,8 @@ async function beginSpreadCurl(dir, corner) {
   const snap = p => p ? snapPage(now.includes(p) ? pageEl(p) : v.getPageView(p - 1).div) : null;
   const c = makeCurl({ front: snap(leaf), backPage: snap(backP),
     under: snap(dir > 0 ? tgtR : curR), underLeft: snap(dir > 0 ? curL : tgtL),
-    rect: right, corner, host: $("#reader"), bounds: container.getBoundingClientRect(), spread: true, curve: !R.cornerCurl });
+    rect: right, corner, host: $("#reader"), bounds: container.getBoundingClientRect(), spread: true,
+    ...curlOpts(leaf === 1 || leaf === v.pagesCount || backP === v.pagesCount) });
   if (dir < 0) c.set(c.open);
   const viewer = $("#viewer");
   viewer.style.visibility = "hidden";
@@ -2460,6 +2530,8 @@ function waitRendered(n, ms = 1500) {
    sobre una copia de la siguiente; hacia atrás la anterior vuelve desde el lomo, encima */
 async function beginCurl(dir, corner) {
   if (bookMode()) return beginSpreadCurl(dir, corner);
+  if (R.closedBack) return dir < 0 && R.closedBack.single ? beginCloseSingle(-1, corner) : null;
+  if (dir > 0 && canCloseBack()) return beginCloseSingle(1, corner);
   const v = R.viewer, n = v.currentPageNumber, target = n + dir;
   if (target < 1 || target > v.pagesCount) return null;
   const pd = pageEl(n), r = pd?.getBoundingClientRect();
@@ -2470,8 +2542,8 @@ async function beginCurl(dir, corner) {
   if (!ok || !td || v.currentPageNumber !== n) { flipping = false; return null; }
   const host = $("#reader"), bounds = container.getBoundingClientRect();
   const c = dir > 0
-    ? makeCurl({ front: snapPage(pd), under: snapPage(td), rect: r, corner, host, bounds })
-    : makeCurl({ front: snapPage(td), under: null, rect: r, corner, host, bounds });
+    ? makeCurl({ front: snapPage(pd), under: snapPage(td), rect: r, corner, host, bounds, ...curlOpts(n === 1) })
+    : makeCurl({ front: snapPage(td), under: null, rect: r, corner, host, bounds, ...curlOpts(target === 1) });
   if (dir < 0) c.set(c.open);
   return { c, dir, n, target };
 }
@@ -2486,8 +2558,8 @@ function endCurl(st, complete, auto) {
   let finished = false;
   const cleanup = () => {
     if (finished) return; finished = true; clearTimeout(guard);
-    if (st.closeBack && complete) showClosedBack(st.closeBack);
-    else if (st.reopen && !complete) showClosedBack(st.closedRect);
+    if (st.closeBack && complete) showClosedBack(st.closeBack, st.evenEnd);
+    else if (st.reopen && !complete) showClosedBack(st.closedRect, st.evenEnd);
     else try { st.restore?.(); } catch {}
     requestAnimationFrame(() => requestAnimationFrame(() => { c.remove(); flipping = false; }));
   };
@@ -2511,8 +2583,9 @@ function endCurl(st, complete, auto) {
 }
 async function turnPage(dir) {
   const v = R.viewer; if (!v || flipping) return;
+  if (R.closedBack && dir > 0) return; // cerrado: hacia adelante no hay más
   const n = v.currentPageNumber, target = n + dir;
-  const closing = bookMode() && !zoomedIn() && ((dir > 0 && canCloseBack()) || (dir < 0 && R.closedBack));
+  const closing = !zoomedIn() && ((dir > 0 && canCloseBack()) || (dir < 0 && R.closedBack));
   if (!closing && (target < 1 || target > v.pagesCount)) return;
   if (bookMode() && !zoomedIn()) {
     const st = await beginSpreadCurl(dir, "bottom");
@@ -4475,9 +4548,11 @@ container.addEventListener("pointerdown", e => {
     ev.stopPropagation(); // que el trazo de abajo no quede seleccionado
     addEventListener("click", eat, { capture: true, once: true }); setTimeout(() => removeEventListener("click", eat, true), 400);
     removeEventListener("pointermove", move, true); removeEventListener("pointerup", up, true); removeEventListener("pointercancel", up, true);
-    const ok = await applyErase(pageIndex, path, rad);
-    const ok2 = await eraseStampParts(pageIndex, pageDiv, screen, radPx);
-    cv.remove();
+    // la marca gris del borrador se saca enseguida: si algo fallaba después, quedaba pegada en la hoja
+    cv.remove(); document.querySelectorAll(".erase-trail").forEach(n => n.remove());
+    let ok = false, ok2 = false;
+    try { ok = await applyErase(pageIndex, path, rad); } catch (err) { console.warn(err); }
+    try { ok2 = await eraseStampParts(pageIndex, pageDiv, screen, radPx); } catch (err) { console.warn(err); }
     if (ok || ok2) return;
     // un toque sobre una nota, imagen o resaltado lo borra entero, como siempre
     const [x0, y0] = screen[0], [x1, y1] = screen[screen.length - 1];
@@ -5542,10 +5617,6 @@ function viewMenu() {
       R.flat = !R.flat; await store.setPref("flatPages", R.flat);
       toast(R.flat ? "Las hojas pasan sin doblarse. Va más liviano." : "Las hojas se doblan al pasar");
     }, { sub: R.flat ? "Vuelve a doblar la hoja al pasarla" : "Pasa de hoja sin la animación: más liviano para el celu" }),
-    R.flat ? null : menuItem("i-v-revista", R.cornerCurl ? "Hoja curva en Revista o libro" : "Esquina doblada en Revista o libro", async () => {
-      R.cornerCurl = !R.cornerCurl; await store.setPref("cornerCurl", R.cornerCurl);
-      toast(R.cornerCurl ? "En Revista o libro, la hoja se dobla desde la esquina" : "En Revista o libro, la hoja se curva al pasar");
-    }, { sub: R.cornerCurl ? "La hoja se curva entera al pasar" : "La hoja se dobla desde la esquina, como antes" }),
     menuItem("i-v-girar", "Pantalla", () => orientSheet(), { sub: ORIENTS.find(x => x[0] === (R.meta?.orient || ""))[1] + (R.girarRevista ? " · horizontal en Revista" : "") }),
     menuItem("i-v-fijar", "Abrir siempre en…", () => openViewSheet(R.meta), { sub: R.meta?.openView ? OPEN_VIEWS.find(x => x[0] === R.meta.openView)[1] : "La última vista que usaste en este cuaderno" }),
     menuItem("i-v-recorte", "Recortar márgenes", () => toggleCrop(), { on: !!v.crop, sub: "Agranda la hoja escondiendo el blanco de los costados" }),
@@ -5684,10 +5755,10 @@ async function shareOrDownload(file, title) {
     openSheet(title, [
       el("p", { class: "muted", text: file.name }),
       el("div", { class: "row end" },
-        el("button", { class: "btn ghost small", onclick: () => { closeSheet(); downloadBlob(file, file.name); } }, "Descargar"),
+        el("button", { class: "btn ghost small", onclick: () => { closeSheet(); downloadBlob(file, file.name); } }, nativeSave() ? "Guardar en el celu" : "Descargar"),
         el("button", { class: "btn small", onclick: () => { closeSheet(); navigator.share({ files: [file], title: R.meta.name }).catch(() => {}); } }, "Compartir")),
     ]);
-  } else { downloadBlob(file, file.name); toast("Descargado: " + file.name); }
+  } else { downloadBlob(file, file.name); if (!nativeSave()) toast("Descargado: " + file.name); }
 }
 async function exportFlipbook(a, b, nm) {
   busy(true, "Preparando el flipbook…");
@@ -5696,7 +5767,7 @@ async function exportFlipbook(a, b, nm) {
     const urls = cvs.map(c => c.toDataURL("image/jpeg", 0.82));
     let sound = "";
     try { const r = await fetch("sonidos/pasar-hoja.mp3"); if (r.ok) sound = await blobToDataUrl(await r.blob()); } catch {}
-    const html = flipbookHtml(nm, urls, sound, "#EFEAF0");
+    const html = flipbookHtml(nm, urls, sound, "#EFEAF0", false);
     const fname = safeName(nm).replace(/\.pdf$/i, "") + "-flipbook.html";
     busy(false);
     await shareOrDownload(new File([html], fname, { type: "text/html" }), "Flipbook listo");
@@ -5704,29 +5775,42 @@ async function exportFlipbook(a, b, nm) {
 }
 
 /* ---------- video: las hojas pasando, o el recorrido que se grabó ---------- */
-const VIDEO_SIZES = [["vertical", "Vertical (reels)", 1080, 1920], ["cuadrado", "Cuadrado", 1080, 1080], ["horizontal", "Horizontal", 1920, 1080]];
+const VIDEO_SIZES = [["cuaderno", "Solo el cuaderno", 0, 0], ["vertical", "Vertical (reels)", 1080, 1920], ["cuadrado", "Cuadrado", 1080, 1080], ["horizontal", "Horizontal", 1920, 1080]];
+// "Solo el cuaderno": el cuadro mide lo mismo que el cuaderno abierto, en alta resolución y sin fondo de color
+const VIDEO_PAGE_W = 1100;
+function videoDims(size, cvs, scale = 1) {
+  const v = VIDEO_SIZES.find(x => x[0] === size) || VIDEO_SIZES[1];
+  if (v[0] !== "cuaderno") return { VW: v[2], VH: v[3], bg: "#EFEAF0", margin: 0.05, pageW: Math.min(1400, Math.round(Math.min(v[2] * 0.45, v[3] * 0.9 / 1.3) * 2)) };
+  const p = cvs?.[0], a = p ? p.height / p.width : 1.414, pw = VIDEO_PAGE_W * scale, m = 0.025;
+  const even = x => Math.round(x / 2) * 2;
+  const VW = even(2 * pw / (1 - 2 * m)), VH = even(pw * a + 2 * m * VW);
+  return { VW, VH, bg: "#FFFFFF", margin: m, pageW: VIDEO_PAGE_W };
+}
 async function videoSheet({ from, to, name, tour = null }) {
   const pref = (await store.getPref("videoOpts", null)) || {};
-  let size = pref.size || "vertical";
+  let size = VIDEO_SIZES.some(x => x[0] === pref.size) ? pref.size : "cuaderno";
   const snd = el("input", { type: "checkbox" }); snd.checked = pref.sound !== false;
+  const transp = el("input", { type: "checkbox" }); transp.checked = !!pref.transp;
   const chips = el("div", { class: "chips" }, ...VIDEO_SIZES.map(([k, t]) => el("button", { class: "chip", "data-k": k, "aria-pressed": String(k === size), text: t, onclick: () => {
     size = k; chips.querySelectorAll(".chip").forEach(c => c.setAttribute("aria-pressed", String(c.dataset.k === k))); } })));
   openSheet(tour ? "Video del recorrido" : "Video pasando las hojas", [
     el("div", { class: "field" }, "Formato", chips),
     el("label", { class: "check-row" }, snd, el("span", { text: "Con sonido de hoja" })),
-    el("p", { class: "muted small-hint", text: "Se graba en tiempo real: deja la app abierta hasta que termine." }),
+    el("label", { class: "check-row" }, transp, el("span", { text: "Sin fondo (para mockups)" })),
+    el("p", { class: "muted small-hint", text: "Deja la app abierta hasta que termine." }),
     el("div", { class: "row end" }, el("button", { class: "btn small", onclick: () => {
-      store.setPref("videoOpts", { size, sound: snd.checked }); closeSheet();
-      recordVideo({ from, to, name, size, sound: snd.checked, tour });
+      store.setPref("videoOpts", { size, sound: snd.checked, transp: transp.checked }); closeSheet();
+      recordVideo({ from, to, name, size, sound: snd.checked, tour, transp: transp.checked });
     } }, "Grabar video")),
   ]);
 }
 // el video se arma cuadro por cuadro (no en vivo): sale igual en cualquier celu, sin cortes y con el sonido justo al pasar la hoja
 async function recordVideo(o) {
   if (window.VideoEncoder && window.VideoFrame) {
-    try { if (await buildVideoOffline(o)) return; }
+    try { if (await (o.transp ? buildVideoTransparent(o) : buildVideoOffline(o))) return; }
     catch (e) { console.warn("video cuadro por cuadro", e); busy(false); }
   }
+  if (o.transp) { toast("Este navegador no puede armar video sin fondo", 4000); return; }
   return recordVideoLive(o);
 }
 function videoTimeline(fb, tour, first, count) {
@@ -5750,22 +5834,144 @@ function videoTimeline(fb, tour, first, count) {
   seg.push({ hold: 1200 });
   return seg;
 }
-async function buildVideoOffline({ from, to, name, size, sound, tour }) {
-  const [, , VW, VH] = VIDEO_SIZES.find(x => x[0] === size) || VIDEO_SIZES[0];
-  const vcodecs = ["avc1.640028", "avc1.4d0028", "avc1.420028", "avc1.640032", "avc1.42e01f"];
-  let vcfg = null;
-  for (const codec of vcodecs) {
-    const c = { codec, width: VW, height: VH, bitrate: 6e6, framerate: 30 };
-    try { if ((await VideoEncoder.isConfigSupported(c)).supported) { vcfg = c; break; } } catch {}
+/* video sin fondo (para mockups): WebM VP9 con transparencia. Se arman dos videos a la vez,
+   uno con los colores y otro con la transparencia en grises, y se guardan juntos como en los WebM con alfa. */
+async function videoSoundTrack(seg, total, codecs) {
+  const SR = 48000;
+  const ctx = new OfflineAudioContext(2, Math.ceil(total / 1000 * SR) + SR, SR);
+  const buf = await ctx.decodeAudioData(await (await fetch("sonidos/pasar-hoja.mp3")).arrayBuffer());
+  let t = 0;
+  for (const x of seg) {
+    if (x.turn) { const src = ctx.createBufferSource(); src.buffer = buf; const g = ctx.createGain(); g.gain.value = 0.7; src.connect(g).connect(ctx.destination); src.start(t / 1000); }
+    t += (x.hold || 0) + (x.ms || 0);
   }
-  if (!vcfg) return false;
+  const audio = await ctx.startRendering();
+  for (const codec of codecs) {
+    const c = { codec, sampleRate: SR, numberOfChannels: 2, bitrate: 128000 };
+    try { if (window.AudioEncoder && (await AudioEncoder.isConfigSupported(c)).supported) return { audio, acfg: c, SR }; } catch {}
+  }
+  return null;
+}
+async function encodeSoundTrack(snd, frames, FPS, add) {
+  const { audio, acfg, SR } = snd;
+  let err = null;
+  const aenc = new AudioEncoder({ output: add, error: e => { err = e; } });
+  aenc.configure(acfg);
+  const len = Math.min(audio.length, Math.ceil(frames / FPS * SR)), L = audio.getChannelData(0), Rt = audio.getChannelData(1), N = 1024;
+  for (let off = 0; off < len; off += N) {
+    const n = Math.min(N, len - off), data = new Float32Array(n * 2);
+    data.set(L.subarray(off, off + n), 0); data.set(Rt.subarray(off, off + n), n);
+    const ad = new AudioData({ format: "f32-planar", sampleRate: SR, numberOfFrames: n, numberOfChannels: 2, timestamp: Math.round(off / SR * 1e6), data });
+    aenc.encode(ad); ad.close();
+    if (aenc.encodeQueueSize > 20) await new Promise(r => setTimeout(r, 2));
+  }
+  await aenc.flush(); aenc.close();
+  if (err) throw err;
+}
+async function buildVideoTransparent({ from, to, name, size, sound, tour }) {
+  const findCfg = async (w, h) => {
+    for (const codec of ["vp09.00.50.08", "vp09.00.41.08", "vp09.00.40.08", "vp8"]) {
+      const c = { codec, width: w, height: h, bitrate: Math.round(Math.min(16e6, w * h * 30 * 0.15)), framerate: 30 };
+      try { if ((await VideoEncoder.isConfigSupported(c)).supported) return c; } catch {}
+    }
+    return null;
+  };
+  const { Muxer, ArrayBufferTarget } = await import("../vendor/webm-muxer.mjs");
+  busy(true, "Preparando las hojas…");
+  const cvs = await exportPageImages(from, to, videoDims(size).pageW, (i, n) => busy(true, `Preparando las hojas… ${i} de ${n}`));
+  let dims = null, vcfg = null;
+  for (const sc of [1, 0.85, 0.7, 0.55]) {
+    dims = videoDims(size, cvs, sc); vcfg = await findCfg(dims.VW, dims.VH);
+    if (vcfg || size !== "cuaderno") break;
+  }
+  if (!vcfg) { busy(false); return false; }
+  const { VW, VH } = dims;
+  const canvas = document.createElement("canvas");
+  canvas.getContext("2d", { willReadFrequently: true }); // se lee cada cuadro para sacar la transparencia
+  let clock = 0;
+  const fb = FlipBook(canvas, cvs, { bg: null, margin: dims.margin, clock: () => clock, arc: false });
+  fb.resize(VW, VH, 1);
+  // colores (sobre un tono oscuro como la sombra, así la sombra no se aclara) y la transparencia
+  // directo como luminancia (Y de 0 a 255), sin pasar por la conversión de color que la achica
+  const col = document.createElement("canvas");
+  col.width = VW; col.height = VH;
+  const cg = col.getContext("2d");
+  const rc = canvas.getContext("2d");
+  const ySize = VW * VH, cSize = (VW / 2) * (VH / 2), yuv = new Uint8Array(ySize + 2 * cSize);
+  yuv.fill(128, ySize);
+  const seg = videoTimeline(fb, tour, from, cvs.length);
+  const total = seg.reduce((t, x) => t + (x.hold || 0) + (x.ms || 0), 0);
+  let snd = null;
+  if (sound) { try { snd = await videoSoundTrack(seg, total, ["opus"]); } catch (e) { console.warn("sonido del video", e); } }
+  const target = new ArrayBufferTarget();
+  const muxer = new Muxer({ target, firstTimestampBehavior: "offset",
+    video: { codec: vcfg.codec === "vp8" ? "V_VP8" : "V_VP9", width: VW, height: VH, frameRate: 30, alpha: true },
+    audio: snd ? { codec: "A_OPUS", numberOfChannels: 2, sampleRate: snd.SR } : undefined });
+  let err = null;
+  const colChunks = [], alpChunks = [];
+  const venc = new VideoEncoder({ output: (c, m) => colChunks.push([c, m]), error: e => { err = e; } });
+  const aenc = new VideoEncoder({ output: c => { const d = new Uint8Array(c.byteLength); c.copyTo(d); alpChunks.push(d); }, error: e => { err = e; } });
+  venc.configure(vcfg); aenc.configure(vcfg);
+  const FPS = 30, fd = 1e6 / FPS;
+  let fi = 0;
+  const frame = async () => {
+    if (err) throw err;
+    cg.globalCompositeOperation = "copy"; cg.fillStyle = "#281e32"; cg.fillRect(0, 0, VW, VH);
+    cg.globalCompositeOperation = "source-over"; cg.drawImage(canvas, 0, 0);
+    const px = rc.getImageData(0, 0, VW, VH).data;
+    for (let i = 0, j = 3; i < ySize; i++, j += 4) yuv[i] = px[j];
+    const o = { timestamp: Math.round(fi * fd), duration: Math.round(fd) }, key = { keyFrame: fi % 60 === 0 };
+    const f1 = new VideoFrame(col, o), f2 = new VideoFrame(yuv, { ...o, format: "I420", codedWidth: VW, codedHeight: VH });
+    venc.encode(f1, key); aenc.encode(f2, key); f1.close(); f2.close(); fi++;
+    clock = fi * 1000 / FPS;
+    while (venc.encodeQueueSize > 4 || aenc.encodeQueueSize > 4) await new Promise(r => setTimeout(r, 4));
+    if (fi % 15 === 0) busy(true, `Armando el video… ${Math.min(99, Math.round(clock / total * 100))}%`);
+  };
+  for (const x of seg) {
+    if (x.tap) { const pt = fb.pointOf(...x.tap); if (pt) fb.tap(pt[0], pt[1]); }
+    if (x.turn) {
+      const [a, b] = x.turn, nf = Math.max(1, Math.round(x.ms / 1000 * FPS));
+      for (let k = 1; k <= nf; k++) { fb.frameTurn(a, b, k / nf); await frame(); }
+      fb.endTurn(b);
+    }
+    const nh = Math.round((x.hold || 0) / 1000 * FPS);
+    for (let k = 0; k < nh; k++) { fb.draw(); await frame(); }
+  }
+  await venc.flush(); await aenc.flush(); venc.close(); aenc.close();
+  if (err) throw err;
+  if (colChunks.length !== alpChunks.length) throw new Error("la transparencia no coincide");
+  colChunks.forEach(([c, m], i) => muxer.addVideoChunk(c, { ...(m || {}), alphaSideData: alpChunks[i] }));
+  if (snd) await encodeSoundTrack(snd, fi, FPS, (c, m) => muxer.addAudioChunk(c, m));
+  muxer.finalize();
+  const fname = safeName(name).replace(/\.pdf$/i, "") + (tour ? "-recorrido" : "-hojas") + "-sin-fondo.webm";
+  busy(false);
+  await shareOrDownload(new File([target.buffer], fname, { type: "video/webm" }), "Video sin fondo listo");
+  return true;
+}
+async function buildVideoOffline({ from, to, name, size, sound, tour }) {
+  const vcodecs = ["avc1.640033", "avc1.4d0033", "avc1.420033", "avc1.640028", "avc1.4d0028", "avc1.420028", "avc1.42e01f"];
+  const findCfg = async (w, h) => {
+    for (const codec of vcodecs) {
+      const c = { codec, width: w, height: h, bitrate: Math.round(Math.min(20e6, w * h * 30 * 0.2)), framerate: 30 };
+      try { if ((await VideoEncoder.isConfigSupported(c)).supported) return c; } catch {}
+    }
+    return null;
+  };
+  if (size !== "cuaderno") { const d = videoDims(size); if (!(await findCfg(d.VW, d.VH))) return false; }
   const { Muxer, ArrayBufferTarget } = await import("../vendor/mp4-muxer.mjs");
   busy(true, "Preparando las hojas…");
-  const maxW = Math.min(1000, Math.round(Math.min(VW * 0.45, VH * 0.9 / 1.3) * 1.4));
-  const cvs = await exportPageImages(from, to, maxW, (i, n) => busy(true, `Preparando las hojas… ${i} de ${n}`));
+  const cvs = await exportPageImages(from, to, videoDims(size).pageW, (i, n) => busy(true, `Preparando las hojas… ${i} de ${n}`));
+  // si el celu no puede codificar tan grande, se achica hasta que entre
+  let dims = null, vcfg = null;
+  for (const sc of [1, 0.85, 0.7, 0.55]) {
+    dims = videoDims(size, cvs, sc); vcfg = await findCfg(dims.VW, dims.VH);
+    if (vcfg || size !== "cuaderno") break;
+  }
+  if (!vcfg) { busy(false); return false; }
+  const { VW, VH } = dims;
   const canvas = document.createElement("canvas");
   let clock = 0;
-  const fb = FlipBook(canvas, cvs, { bg: "#EFEAF0", margin: 0.05, clock: () => clock });
+  const fb = FlipBook(canvas, cvs, { bg: dims.bg, margin: dims.margin, clock: () => clock, arc: false });
   fb.resize(VW, VH, 1);
   const seg = videoTimeline(fb, tour, from, cvs.length);
   const total = seg.reduce((t, x) => t + (x.hold || 0) + (x.ms || 0), 0);
@@ -5839,11 +6045,11 @@ async function buildVideoOffline({ from, to, name, size, sound, tour }) {
 }
 async function recordVideoLive({ from, to, name, size, sound, tour }) {
   if (!window.MediaRecorder || !HTMLCanvasElement.prototype.captureStream) { toast("Este navegador no puede grabar video", 4000); return; }
-  const [, , VW, VH] = VIDEO_SIZES.find(x => x[0] === size) || VIDEO_SIZES[0];
   busy(true, "Preparando las hojas…");
   let cvs;
-  try { cvs = await exportPageImages(from, to, 1000, (i, n) => busy(true, `Preparando las hojas… ${i} de ${n}`)); }
+  try { cvs = await exportPageImages(from, to, Math.min(1000, videoDims(size).pageW), (i, n) => busy(true, `Preparando las hojas… ${i} de ${n}`)); }
   catch (e) { busy(false); toast("No se pudo: " + e.message, 4000); return; }
+  const dims = videoDims(size, cvs, size === "cuaderno" ? 0.8 : 1), { VW, VH } = dims;
   const canvas = el("canvas", { class: "rec-canvas" });
   document.body.append(canvas);
   let ac = null, buf = null, dest = null;
@@ -5854,7 +6060,7 @@ async function recordVideoLive({ from, to, name, size, sound, tour }) {
     } catch { buf = null; }
   }
   const ding = () => { if (!buf) return; const src = ac.createBufferSource(); src.buffer = buf; const g = ac.createGain(); g.gain.value = 0.7; src.connect(g).connect(dest); src.start(); };
-  const fb = FlipBook(canvas, cvs, { bg: "#EFEAF0", margin: 0.05, onTurn: ding });
+  const fb = FlipBook(canvas, cvs, { bg: dims.bg, margin: dims.margin, onTurn: ding, arc: false });
   fb.resize(VW, VH, 1);
   const stream = canvas.captureStream(30);
   if (dest) for (const t of dest.stream.getAudioTracks()) stream.addTrack(t);
@@ -6189,7 +6395,7 @@ async function pageAsImage(n) {
       openSheet("Hoja " + n + " como imagen", [
         el("img", { src: URL.createObjectURL(blob), alt: "Vista de la hoja", class: "page-img-prev" }),
         el("div", { class: "row end" },
-          el("button", { class: "btn ghost small", onclick: () => { closeSheet(); downloadBlob(file, fname); } }, "Descargar"),
+          el("button", { class: "btn ghost small", onclick: () => { closeSheet(); downloadBlob(file, fname); } }, nativeSave() ? "Guardar en el celu" : "Descargar"),
           el("button", { class: "btn small", onclick: () => { closeSheet(); navigator.share({ files: [file], title: R.meta.name }).catch(() => {}); } }, "Compartir")),
       ]);
     } else { downloadBlob(file, fname); toast("Imagen descargada"); }
@@ -6520,6 +6726,13 @@ async function watermarkTool(file = null) {
    cuadernillo (dos por carilla, en orden de doblado) o imprenta (sangrado y marcas de corte). */
 /* firma al pie de cada hoja impresa: la estrella y "Lin Papelería Digital", chiquita y centrada */
 let brandStar = null;
+/* la firma va solo en las hojas hechas en la app: los PDF de afuera y sus hojas no la llevan.
+   Los cuadernos de antes no tienen la marca en las hojas: ahí la llevan todas si el cuaderno se armó en la app. */
+async function linPages(bytes) {
+  const info = (await pageOp("pageBoxes", bytes.slice())).info;
+  const any = info.some(b => b.lin), legacy = !any && !!(R.meta?.coverMade || R.meta?.paper);
+  return { info, has: i => any ? !!info[i - 1]?.lin : legacy };
+}
 async function brandFooter(g, W, H, s) {
   if (!brandStar) { brandStar = new Image(); brandStar.src = "icons/estrella_lin.svg"; }
   await brandStar.decode().catch(() => {});
@@ -6541,7 +6754,7 @@ async function exportForPrint(mode, a, b, nm) {
   try {
     R.dirty = true;
     const bytes = await currentBytes();
-    const boxes = (await pageOp("pageBoxes", bytes.slice())).info;
+    const lp = await linPages(bytes), boxes = lp.info;
     task = pdfjsLib.getDocument({ ...DOC_OPTS, data: bytes });
     const pd = await task.promise, images = [];
     let size = null;
@@ -6553,7 +6766,8 @@ async function exportForPrint(mode, a, b, nm) {
       await p.render({ canvasContext: g, canvas: c, viewport: vp, annotationMode: AnnotationMode.ENABLE_STORAGE, intent: "print" }).promise;
       const box = boxes[i - 1], [cx, cy, cw, ch] = box.crop;
       // la firma va al pie de la hoja (si trae sangrado, al pie del corte)
-      if (mode === "imprenta" && box.trim) { const [tx, ty, tw] = box.trim; g.save(); g.translate((tx - cx) * s + (tw * s - c.width) / 2, 0); await brandFooter(g, c.width, (cy + ch - ty) * s, s); g.restore(); }
+      if (!lp.has(i)) {}
+      else if (mode === "imprenta" && box.trim) { const [tx, ty, tw] = box.trim; g.save(); g.translate((tx - cx) * s + (tw * s - c.width) / 2, 0); await brandFooter(g, c.width, (cy + ch - ty) * s, s); g.restore(); }
       else await brandFooter(g, c.width, c.height, s);
       let out = c, w = cw, h = ch, bl = 0;
       if (mode === "imprenta") {
@@ -6731,6 +6945,7 @@ async function doPrint(a, b) {
   try {
     R.dirty = true;
     const bytes = await currentBytes();
+    const lp = await linPages(bytes);
     task = pdfjsLib.getDocument({ ...DOC_OPTS, data: bytes });
     pd = await task.promise;
     for (let i = a; i <= b; i++) {
@@ -6740,7 +6955,7 @@ async function doPrint(a, b) {
       const c = document.createElement("canvas"); c.width = vp.width; c.height = vp.height;
       const ctx = c.getContext("2d"); ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, c.width, c.height);
       await p.render({ canvasContext: ctx, canvas: c, viewport: vp, annotationMode: AnnotationMode.ENABLE_STORAGE, intent: "print" }).promise;
-      await brandFooter(ctx, c.width, c.height, 150 / 72);
+      if (lp.has(i)) await brandFooter(ctx, c.width, c.height, 150 / 72);
       const blob = await new Promise(r => c.toBlob(r, "image/jpeg", 0.92));
       area.append(el("img", { src: URL.createObjectURL(blob), alt: "" }));
     }
