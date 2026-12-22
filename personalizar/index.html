@@ -3231,6 +3231,7 @@ footer{margin-top:28px;text-align:center;color:var(--muted);font-size:13px}
    ================================================================ */
 const AJUSTES = {
   whatsapp: "5491173551963",          // con código de país, solo números
+  planilla: "",                       // link de la planilla de pedidos (Apps Script, termina en /exec); vacío = no guarda
   precios: {                          // en pesos, sin puntos
     pro: 8900, plus: 14900, ultra: 21900,       // agenda digital
     kitPro: 4900, kitPlus: 7900, kitUltra: 11900, // kit para imprimir solo
@@ -3670,8 +3671,25 @@ function update() {
   $("pvNote").textContent = S.hex === ORIG ? "Así se ve tu agenda" : `Así se ve tu agenda en ${S.hex}`;
 }
 function guard(e) { if (e.currentTarget.getAttribute("aria-disabled") === "true") { e.preventDefault(); const er = $("err"); if (er.scrollIntoView) er.scrollIntoView({ behavior: "smooth", block: "center" }); } }
-$("send").addEventListener("click", guard);
-$("send2").addEventListener("click", guard);
+// guarda una copia del pedido en la planilla antes de abrir WhatsApp
+function datosPedido() {
+  const t = TIERS[T()].name, L = items(), tot = L.reduce((a, b) => a + b[1], 0);
+  const fmtTxt = S.owned ? (hasKit() ? "Ya la tiene + kit" : "Ya la tiene") : ({ digital: "Digital", kit: "Kit para imprimir", ambos: "Digital + kit" }[S.format] || "");
+  const ver = S.owned && S.upOn && S.up ? `${TIERS[S.tier].name} → ${t}` : t;
+  let sec = "";
+  if (S.sec) { const md = MOLDES[S.molde] || { name: "" }; sec = [v("sTema"), md.name].filter(Boolean).join(" · "); }
+  return { pedido: PEDIDO, nombre: v("nombre"), mail: v("mail"), version: ver, formato: fmtTxt, tamano: hasKit() ? S.size : "",
+    color: S.hex === ORIG ? "Lila original" : `${colorName()} ${S.hex}`, seccion: sec, total: tot, mensaje: message() };
+}
+function guardarPedido(e) {
+  if (e.currentTarget.getAttribute("aria-disabled") === "true" || !AJUSTES.planilla) return;
+  try {
+    const body = JSON.stringify(datosPedido());
+    if (!(navigator.sendBeacon && navigator.sendBeacon(AJUSTES.planilla, new Blob([body], { type: "text/plain" }))))
+      fetch(AJUSTES.planilla, { method: "POST", mode: "no-cors", keepalive: true, headers: { "Content-Type": "text/plain" }, body });
+  } catch (_) {}
+}
+for (const id of ["send", "send2"]) { $(id).addEventListener("click", guard); $(id).addEventListener("click", guardarPedido); }
 $("f").addEventListener("submit", e => e.preventDefault());
 
 $("val").value = Math.round(HSV[2] * 100);
