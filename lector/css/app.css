@@ -682,7 +682,7 @@ body.msel-on .dock-wrap{z-index:27}
 .video-viewer .vv-close{position:absolute;top:12px;right:12px;color:#fff;background:rgb(255 255 255 / .15)}
 .video-viewer .vv-name{color:#fff;font-size:.9rem}
 .nb-clasp{position:absolute;top:0;left:0;right:0;aspect-ratio:.72;pointer-events:none;z-index:2}
-.nb-clasp .strap{position:absolute;right:-4px;top:53%;transform:translateY(-50%);width:17%;height:10%;border-radius:10px 4px 4px 10px;background:linear-gradient(180deg,#8a6aa3,var(--deep) 45%,#4e3762);box-shadow:0 2px 6px rgb(0 0 0 / .3)}
+.nb-clasp .strap{position:absolute;right:-4px;top:53%;transform:translateY(-50%);width:17%;height:10%;border-radius:10px 4px 4px 10px;background:linear-gradient(180deg,#8a6aa3,var(--deep) 45%,#4e3762);background:linear-gradient(180deg,color-mix(in srgb,var(--leather,var(--deep)) 72%,#fff),var(--leather,var(--deep)) 45%,color-mix(in srgb,var(--leather,var(--deep)) 70%,#000));box-shadow:0 2px 6px rgb(0 0 0 / .3)}
 .nb-clasp .strap::after{content:"";position:absolute;inset:2.5px 4px 2.5px 4px;border:1.4px dashed rgb(255 255 255 / .55);border-radius:7px 2px 2px 7px}
 .nb-clasp .lockie{position:absolute;right:-10px;top:53%;transform:translateY(-38%);width:23px;height:26px;filter:drop-shadow(0 2px 3px rgb(0 0 0 / .35))}
 .nb-clasp .padlock{width:100%;height:100%;color:var(--soft)}
@@ -817,7 +817,7 @@ svg.shape-stage{display:block;width:100%;height:auto;aspect-ratio:1;touch-action
 .rd-mid{display:flex;align-items:center;gap:18px}
 .rd-btn{border:0;background:none;color:inherit;font-size:1.5rem;width:46px;height:46px;border-radius:50%;cursor:pointer;display:flex;align-items:center;justify-content:center}
 .rd-play{background:var(--accent,#6B4D84);color:#fff;font-size:1.1rem;width:54px;height:54px}
-.rd-x{font-size:1.1rem;background:rgba(127,127,127,.12)}
+.rd-x{font-size:1rem;background:rgba(127,127,127,.12);width:auto;padding:0 14px;border-radius:23px;gap:6px}.rd-x small{font-size:.85rem;font-weight:600}
 .rd-rate{border:1px solid rgba(127,127,127,.35);background:none;color:inherit;border-radius:999px;padding:6px 12px;font-weight:600;min-width:58px;cursor:pointer}
 .rd-status{text-align:center;font-size:.82rem;opacity:.7;margin-top:4px}
 .annotationLayer .tts-on{outline:3px solid rgba(255,214,0,.8)!important}
@@ -856,3 +856,6 @@ svg.shape-stage{display:block;width:100%;height:auto;aspect-ratio:1;touch-action
 .lt-tip{display:flex;align-items:center;gap:12px;margin-top:8px;padding:10px 12px;border-radius:12px;background:var(--card);border:1px solid var(--line)}
 .lt-tip p{flex:1;margin:0;font-size:.88rem;line-height:1.35}
 .lt-tip[hidden]{display:none}
+.chip.chip-up{border-style:dashed;color:var(--deep);font-weight:600}
+.fid-row{display:flex;align-items:center;gap:10px}.fid-row input{flex:1}.fid-row small{color:var(--muted);font-size:.78rem}
+.sheet-head .sheet-prev{margin:0 4px 0 -10px}.sheet-head .sheet-prev[hidden]{display:none}.sheet-head h2{flex:1}
