@@ -9,3 +9,30 @@ y recibe links y archivos desde "Compartir".
 - `js/exportar.js`: arma el MP4 en el mismo dispositivo (WebCodecs). `js/traer.js` + `js/nativo.js`: lo propio de la app de Android.
 
 De terceros: [mp4-muxer](https://github.com/Vanilagy/mp4-muxer) (MIT), [mux.js](https://github.com/videojs/mux.js) (Apache-2.0) y letras con licencia SIL OFL en `vendor/fonts/`.
+
+## Plantillas y tanda
+- En **Más → Guardar como plantilla** guardás un proyecto armado (textos, música, estilo de subtítulos).
+- En el inicio, **Armar muchos videos de una vez**: pegás los guiones separados por `---`, la primera línea es el título (y el precio después de `|`), subís las voces en orden y las fotos de cada video. Arma un proyecto por guion, con los subtítulos acomodados a cada voz, y **Exportar todos** los guarda juntos.
+- En los textos de la plantilla podés usar `{titulo}`, `{precio}` y `{n}`.
+
+## Carruseles, posts e historias
+- En el inicio, **Carruseles, posts e historias**. Cada página es una imagen: pasás de página con ‹ ›, sumás una nueva o copiás la actual con su diseño.
+- **Exportar → Guardar las imágenes** saca un PNG por página. "Armar MP4" lo saca como video.
+
+## Checklists de contenido
+- Subí un .txt o .docx, pegá la lista o traela de un Google Doc. Las líneas que terminan en ":" o empiezan con # son títulos. Se marcan tocando y quedan a mano en **Más** mientras editás.
+
+## SVG
+- Los SVG se suben como cualquier foto: se pasan a una imagen grande y nítida con fondo transparente, y van a la pista Encima.
+
+## Recibir archivos de otras apps
+- **Android:** el editor aparece en "Compartir" para fotos, videos y audios (el Cuaderno puede compartir sus grabaciones directo).
+- **Web (misma página):** `import { mandarAlEditor } from "../editor/js/al-editor.js"; await mandarAlEditor([archivo]);` deja el archivo esperando y abre el editor, que lo suma a Archivos (y al video si hay uno abierto).
+
+## Movimiento y efectos (estilo CapCut / Premiere / After Effects)
+- **Fotogramas clave:** en Editar → Fotogramas clave, "◆ Agregar acá"; después mové el cursor y cambiá posición, tamaño, giro u opacidad (en la vista o con los deslizadores) y se guarda otro solo. Cada tramo puede ser Suave, Lineal, Acelera, Frena, Rebote o Salto. Sirve también para que una zona tapada siga algo que se mueve.
+- **Animaciones:** más entradas y salidas (rebote, caer, estirar, vuelta, desenfoque, destello…), con duración, y animaciones en bucle (latido, flotar, balanceo, temblor, pulso…).
+- **Curva de velocidad:** Héroe, Bala, Montaje, Saltar, Entra/Sale rápido, Acelerar, Frenar.
+- **Transiciones** entre clips seguidos: fundido, por negro, destello, deslizar, empujar, zoom, barrido, círculo, persianas, desenfoque, giro.
+- **Máscaras:** rectángulo, círculo, estrella, corazón, lineal o franja, con borde suave y adentro/afuera.
+- **Resplandor** y **Congelar este cuadro**.

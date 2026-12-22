@@ -3,10 +3,12 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
-<meta name="theme-color" content="#1c1a18">
+<meta name="theme-color" content="#1E1A22">
 <title>Editor Todo en Uno</title>
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="icon" href="icons/icono-192.png">
+<link rel="icon" type="image/svg+xml" href="icons/icono.svg">
+<link rel="icon" type="image/png" href="icons/icono-192.png">
+<link rel="apple-touch-icon" href="icons/icono-192.png">
 <link rel="stylesheet" href="css/app.css">
 </head>
 <body>
@@ -14,7 +16,8 @@
 <!-- Inicio: proyectos -->
 <section id="inicio" class="pantalla">
   <header class="inicio-cab">
-    <h1>Editor Todo en Uno</h1>
+    <img src="icons/icono-192.png" alt="">
+    <div><h1>Editor Todo en Uno</h1><div class="mano">Lin Papelería Digital</div></div>
   </header>
   <h2>Nuevo</h2>
   <div id="formatos" class="formatos"></div>
@@ -22,6 +25,14 @@
     <summary>Otro tamaño</summary>
     <div class="fila"><input id="anchoNuevo" type="number" min="64" max="3840" value="1080"> × <input id="altoNuevo" type="number" min="64" max="3840" value="1920"> <button id="crearOtro" class="btn">Crear</button></div>
   </details>
+  <h2>Carruseles, posts e historias</h2>
+  <div id="formatosImg" class="formatos"></div>
+  <h2>Checklists de contenido</h2>
+  <div class="fila"><label class="btn">Subir checklist<input type="file" id="subirChecklist" accept=".txt,.md,.docx,text/plain" multiple hidden></label><button class="btn" id="nuevaChecklist">Escribir o pegar</button><button class="btn" id="checklistDoc">Desde Google Docs</button></div>
+  <div id="checklists" class="proyectos" style="margin-top:12px"></div>
+  <h2>Plantillas y tanda</h2>
+  <div class="fila"><button class="btn" id="abrirTanda">Armar muchos videos de una vez</button></div>
+  <div id="plantillas" class="proyectos" style="margin-top:12px"></div>
   <h2>Tus proyectos</h2>
   <div id="proyectos" class="proyectos"></div>
 </section>
@@ -41,10 +52,11 @@
       <button data-panel="archivos" class="activa"><span>＋</span>Archivos</button>
       <button data-panel="textos"><span>T</span>Textos</button>
       <button data-panel="subtitulos"><span>≡</span>Subtítulos</button>
+      <button data-panel="grabar"><span>●</span>Grabar</button>
       <button data-panel="herramientas"><span>✦</span>Más</button>
     </nav>
     <div class="panel" id="p-archivos">
-      <label class="btn principal ancho">Subir fotos, videos o audios<input type="file" id="subir" multiple accept="video/*,image/*,audio/*" hidden></label>
+      <label class="btn principal ancho">Subir fotos, videos o audios<input type="file" id="subir" multiple accept="video/*,image/*,audio/*,.svg" hidden></label>
       <div id="traerBox" class="traer"></div>
       <div class="aviso-chico">Tocá uno para sumarlo al video.</div>
       <div id="biblioteca" class="biblioteca"></div>
@@ -55,6 +67,7 @@
       <div id="misLetras" class="aviso-chico"></div>
     </div>
     <div class="panel oculto" id="p-subtitulos"></div>
+    <div class="panel oculto" id="p-grabar"></div>
     <div class="panel oculto" id="p-herramientas"></div>
   </aside>
 
@@ -65,10 +78,19 @@
         <div id="seleccion" class="seleccion oculto"><i class="tirador esc"></i><i class="tirador rot"></i></div>
       </div>
     </div>
-    <div class="transporte">
+    <div class="transporte" id="transporte">
       <span id="tiempo" class="tiempo">0:00.0</span>
       <button class="ico grande" id="play" title="Reproducir">▶</button>
       <span id="duracion" class="tiempo der">0:00.0</span>
+    </div>
+    <div class="paginador oculto" id="paginador">
+      <button class="ico" id="pagAnt" title="Página anterior">‹</button>
+      <b id="pagTexto">1 / 1</b>
+      <button class="ico" id="pagSig" title="Página siguiente">›</button>
+      <span class="sep"></span>
+      <button class="chico" id="pagNueva">＋ Página</button>
+      <button class="chico" id="pagCopiar">⧉ Copiar página</button>
+      <button class="chico" id="pagBorrar">🗑</button>
     </div>
   </main>
 
@@ -82,6 +104,7 @@
       <button class="chico" id="cortar" title="Cortar en el cursor">✂ Cortar</button>
       <button class="chico" id="duplicar">⧉ Duplicar</button>
       <button class="chico" id="borrar">🗑 Borrar</button>
+      <button class="chico" id="espejarSel" title="Espejar">⇋ Espejar</button>
       <button class="chico" id="editarSel">⚙ Editar</button>
       <span class="sep"></span>
       <input type="range" id="zoom" min="10" max="300" value="60" title="Zoom">
@@ -112,6 +135,42 @@
       <button class="btn" id="expSrt">Subtítulos .srt</button>
       <button class="btn" id="expPortada">Portada</button>
     </div>
+  </div>
+  <div id="expImgs" class="oculto">
+    <div class="aviso-chico">Cada página sale como una imagen PNG. Con "Armar MP4" sale como video.</div>
+    <button class="btn principal ancho" id="expImagenes">Guardar las imágenes</button>
+  </div>
+</dialog>
+
+<!-- Checklist -->
+<dialog id="dlgChecklist" class="dialogo checklist">
+  <div class="fila"><input id="ckNombre" class="ck-nombre" spellcheck="false"><span id="ckCuenta" class="aviso-chico"></span></div>
+  <div class="barra-prog"><i id="ckBarra"></i></div>
+  <div id="ckLista" class="ck-lista"></div>
+  <div class="fila"><input id="ckNuevo" type="text" placeholder="Sumar un punto" enterkeyhint="done"><button class="chico" id="ckSumar">Sumar</button></div>
+  <div class="fila fin">
+    <button class="chico" id="ckDesmarcar">Desmarcar todo</button>
+    <button class="chico peligro" id="ckBorrar">Borrar</button>
+    <button class="btn" id="ckCerrar">Cerrar</button>
+  </div>
+</dialog>
+
+<!-- Tanda -->
+<dialog id="dlgTanda" class="dialogo tanda">
+  <h3>Armar en tanda</h3>
+  <div class="grupo"><span>Plantilla</span><select id="tdPlantilla"></select></div>
+  <div class="grupo"><span>Guiones</span>
+    <textarea id="tdGuiones" rows="7" placeholder="Auriculares X | $18.999&#10;Primer guion…&#10;---&#10;Lámpara de escritorio | $12.500&#10;Segundo guion…"></textarea>
+    <div class="aviso-chico">Uno por video, separados por una línea con ---. La primera línea es el título y, si querés, el precio después de una barra.</div>
+  </div>
+  <div class="fila"><button class="chico" id="tdLeer">Ver los videos</button><label class="chico">Subir las voces<input type="file" id="tdVoces" multiple accept="audio/*,video/*" hidden></label></div>
+  <div class="aviso-chico">Las voces van en el mismo orden que los guiones (por nombre de archivo).</div>
+  <div id="tdLista" class="td-lista"></div>
+  <div id="tdProgreso" class="aviso-chico"></div>
+  <div class="fila fin">
+    <button class="btn" id="tdCerrar">Cerrar</button>
+    <button class="btn" id="tdArmar">Armar</button>
+    <button class="btn principal oculto" id="tdExportar">Exportar todos</button>
   </div>
 </dialog>
 

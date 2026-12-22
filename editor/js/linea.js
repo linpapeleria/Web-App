@@ -63,9 +63,10 @@ export function crearLinea(opc) {
   }
 
   function etiqueta(c) {
+    if (c.tipo === "censura") return "▒ Zona tapada";
     if (c.tipo === "texto") return "T  " + (c.texto || "").replace(/\n/g, " ");
     const m = M.ficha(c.medioId);
-    return (c.vel !== 1 ? `${c.vel}× ` : "") + (m?.nombre || c.tipo);
+    return (c.rampa ? "⤳ " : c.vel !== 1 ? `${c.vel}× ` : "") + (m?.nombre || c.tipo);
   }
 
   function bloqueClip(c, pi) {
@@ -77,6 +78,8 @@ export function crearLinea(opc) {
     d.innerHTML = `<span class="etq"></span><i class="borde izq"></i><i class="borde der"></i>`;
     d.querySelector(".etq").textContent = etiqueta(c);
     if (c.tipo === "audio") ondas(d, c);
+    for (const k of c.claves || []) { const r = document.createElement("i"); r.className = "rombo"; r.style.left = (k.t * pps) + "px"; d.append(r); }
+    if (c.trans?.tipo) { const r = document.createElement("i"); r.className = "trans-marca"; r.title = "Transición"; d.append(r); }
     d.addEventListener("pointerdown", (e) => tocarClip(e, c, pi, d));
     return d;
   }

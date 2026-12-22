@@ -8,6 +8,10 @@ const DOT = rgb(0.72, 0.68, 0.75);
 let uniq = 0;
 const tag = () => `${Date.now().toString(36)}${(uniq++).toString(36)}`;
 
+// las hojas hechas en la app llevan esta marca: solo esas llevan la firma de Lin al imprimir
+const LIN = PDFName.of("LinPapeleria");
+const markLin = page => { try { page.node.set(LIN, PDFName.of("Si")); } catch {} return page; };
+
 async function load(bytes) {
   return PDFDocument.load(bytes, { ignoreEncryption: true, updateMetadata: false, throwOnInvalidObject: false });
 }
@@ -23,6 +27,7 @@ export const TYPE_GAP = 18, TYPE_FONT = TYPE_GAP / 1.35;
 const TYPING = { tipeable: "rayada", "tipeable-punteada": "punteada", "tipeable-cuadriculada": "cuadriculada" };
 
 export async function drawPaper(page, style, doc = null, bg = null) {
+  markLin(page);
   const { width: w, height: h } = page.getSize();
   const m = 36;
   // color del papel (lo que viene después se dibuja encima)
@@ -616,6 +621,18 @@ const TEMPLATES = {
       }
     }
   },
+  async albumv(page, doc, w, h, m) {
+    // fotos verticales una al lado de la otra (tres si la hoja es apaisada), con renglones abajo
+    const cols = w > h ? 3 : 2, gap = 18, pw = (w - 2 * m - gap * (cols - 1)) / cols;
+    const ph = Math.min(pw * 1.4, (h - 2 * m) * (w > h ? 0.72 : 0.55)), top = h - m;
+    for (let i = 0; i < cols; i++) {
+      const x = m + i * (pw + gap);
+      photoSlot(doc, page, x, top - ph, pw, ph);
+      ruledBox(doc, page, x, pw, top - ph - 24, Math.max(m, top - ph - 24 - 3 * 20), "epigrafe", 20);
+    }
+    const yNotes = top - ph - 24 - 4 * 20;
+    if (yNotes - m > 60) ruledBox(doc, page, m, w - 2 * m, yNotes, m, "notas", 20);
+  },
   async album4(page, doc, w, h, m) {
     const gap = 16, cw = (w - 2 * m - gap) / 2, rh = (h - 2 * m - gap) / 2, cap = 24;
     for (let r = 0; r < 2; r++) for (let c = 0; c < 2; c++) {
@@ -696,7 +713,7 @@ export async function newNotebook(style, count, cover = null, name = "Cuaderno",
   doc.setProducer("Cuaderno Todo en Uno · Lin Papelería Digital");
   if (cover) { // portada: imagen JPG a página completa
     const img = await doc.embedJpg(cover);
-    doc.addPage(size).drawImage(img, { x: 0, y: 0, width: size[0], height: size[1] });
+    markLin(doc.addPage(size)).drawImage(img, { x: 0, y: 0, width: size[0], height: size[1] });
   }
   await drawPages(doc, count, () => drawPaper(doc.addPage(size), style, doc));
   return save(doc);
@@ -892,7 +909,7 @@ export async function setCover(bytes, jpg, replace = false) {
     for (let i = fields.size() - 1; i >= 0; i--) if (gone.has(fields.get(i).toString())) fields.remove(i);
   }
   const img = await doc.embedJpg(jpg);
-  doc.insertPage(0, [width, height]).drawImage(img, { x: 0, y: 0, width, height });
+  markLin(doc.insertPage(0, [width, height])).drawImage(img, { x: 0, y: 0, width, height });
   return save(doc);
 }
 
@@ -908,7 +925,7 @@ export async function setBackCover(bytes, jpg, replace = false) {
     for (let i = fields.size() - 1; i >= 0; i--) if (gone.has(fields.get(i).toString())) fields.remove(i);
   }
   const img = await doc.embedJpg(jpg);
-  doc.addPage([width, height]).drawImage(img, { x: 0, y: 0, width, height });
+  markLin(doc.addPage([width, height])).drawImage(img, { x: 0, y: 0, width, height });
   return save(doc);
 }
 
@@ -1196,7 +1213,7 @@ export async function pageBoxes(bytes) {
   const doc = await load(bytes);
   const info = doc.getPages().map(p => {
     const c = p.getCropBox(), t = trimOf(p);
-    return { crop: [c.x, c.y, c.width, c.height], trim: t ? [t.x, t.y, t.width, t.height] : null };
+    return { crop: [c.x, c.y, c.width, c.height], trim: t ? [t.x, t.y, t.width, t.height] : null, lin: !!p.node.get(LIN) };
   });
   return { bytes, info };
 }

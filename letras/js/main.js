@@ -1,0 +1,396 @@
+// Letras Todo en Uno: pantallas y botones.
+import { GRUPOS, fuenteNueva, letrasDe, tiene, listar, leer, guardar, guardarLuego, guardarYa, borrar, nombreArchivo } from "./datos.js";
+import { formasAD, cajaFormas, BASE, MAYUS, MINUS, nuevoId } from "./vector.js";
+import { Lienzo } from "./lienzo.js";
+import { hojas, pdfPlantilla } from "./plantilla.js";
+import { cargarImagen, buscarMarcas, leerCuadros } from "./escaneo.js";
+import { armarOTF, svgLetra, leerSVG, zipSVG, armarTildes, copiaJSON, leerCopia, medidas } from "./fuente.js";
+import { NATIVO, guardarArchivo } from "./nativo.js";
+
+const $ = (s) => document.querySelector(s);
+const el = (tag, attrs = {}, ...hijos) => { const e = document.createElement(tag); for (const [k, v] of Object.entries(attrs)) { if (k === "class") e.className = v; else if (k.startsWith("on")) e.addEventListener(k.slice(2), v); else if (v !== false && v != null) e.setAttribute(k, v); } for (const h of hijos.flat()) if (h != null) e.append(h.nodeType ? h : document.createTextNode(h)); return e; };
+const esc = (t) => String(t).replace(/[&<>"]/g, (s) => "&#" + s.charCodeAt(0) + ";");
+
+let F = null;      // tipografía abierta
+let CH = null;     // letra abierta
+let lienzo = null;
+
+/* ---------- avisos y ventanitas ---------- */
+let _av;
+function avisar(t, ms = 2600) { const a = $("#aviso"); a.textContent = t; a.classList.remove("oculto"); clearTimeout(_av); _av = setTimeout(() => a.classList.add("oculto"), ms); }
+function abrirVentana(contenido, ancha = false) {
+  const v = $("#ventana"); v.className = "ventana" + (ancha ? " ancha" : ""); v.replaceChildren(...[contenido].flat());
+  $("#velo").classList.remove("oculto");
+}
+function cerrarVentana() { $("#velo").classList.add("oculto"); $("#ventana").replaceChildren(); alCerrar?.(); alCerrar = null; }
+let alCerrar = null;
+$("#velo").addEventListener("pointerdown", (e) => { if (e.target.id === "velo") cerrarVentana(); });
+function menu(titulo, items) {
+  abrirVentana([el("h3", {}, titulo), el("div", { class: "menu-lista" }, items.filter(Boolean).map(([t, fn, extra = {}]) => el("button", { class: extra.peligro ? "peligro" : "", onclick: () => { cerrarVentana(); fn(); } }, t, extra.sub ? el("small", {}, extra.sub) : null)))]);
+}
+function preguntar(titulo, texto, si = "Sí") {
+  return new Promise((ok) => { alCerrar = () => ok(false); abrirVentana([el("h3", {}, titulo), texto ? el("p", {}, texto) : null, el("div", { class: "pie" }, el("button", { class: "btn", onclick: () => cerrarVentana() }, "Cancelar"), el("button", { class: "btn principal", onclick: () => { alCerrar = null; cerrarVentana(); ok(true); } }, si))]); });
+}
+function pedirTexto(titulo, valor = "") {
+  return new Promise((ok) => {
+    const inp = el("input", { type: "text", value: valor, style: "width:100%" });
+    alCerrar = () => ok(null);
+    const listo = () => { alCerrar = null; cerrarVentana(); ok(inp.value.trim()); };
+    inp.addEventListener("keydown", (e) => { if (e.key === "Enter") listo(); });
+    abrirVentana([el("h3", {}, titulo), inp, el("div", { class: "pie" }, el("button", { class: "btn", onclick: () => cerrarVentana() }, "Cancelar"), el("button", { class: "btn principal", onclick: listo }, "Listo"))]);
+    setTimeout(() => inp.focus(), 50);
+  });
+}
+
+/* ---------- pantallas (con el botón atrás del celu) ---------- */
+function mostrar(id) { for (const p of document.querySelectorAll(".pantalla")) p.classList.toggle("oculto", p.id !== id); document.querySelector('meta[name="theme-color"]').content = "#FAF6F2"; }
+function ir(id, datos = {}, reemplazar = false) {
+  const st = { id, ...datos };
+  if (reemplazar) history.replaceState(st, ""); else history.pushState(st, "");
+  return abrirEstado(st);
+}
+async function abrirEstado(st) {
+  if (!$("#velo").classList.contains("oculto")) cerrarVentana();
+  if (st.id === "fuente" || st.id === "letra") {
+    if (!F || F.id !== st.fuente) { await guardarYa(); F = await leer(st.fuente); if (!F) return ir("inicio", {}, true); }
+  }
+  if (st.id === "inicio") { await guardarYa(); F = null; await pintarInicio(); }
+  if (st.id === "fuente") pintarFuente();
+  if (st.id === "letra") abrirLetra(st.ch);
+  mostrar(st.id);
+  if (st.id === "letra") lienzo.medir();
+}
+addEventListener("popstate", (e) => abrirEstado(e.state || { id: "inicio" }));
+
+/* ---------- vista chica de una letra ---------- */
+function svgCelda(f, ch, guias = true) {
+  const g = f.glifos[ch], d = g ? formasAD(g.formas) : "";
+  // si la letra se sale del cuadro (por ejemplo la tilde de una mayúscula), se ve entera
+  const k = g?.formas?.length && cajaFormas(g.formas);
+  let vb = "0 0 1000 1000";
+  if (k && (k.x0 < 0 || k.y0 < 0 || k.x1 > 1000 || k.y1 > 1000)) { const x0 = Math.min(0, k.x0 - 20), y0 = Math.min(0, k.y0 - 20), lado = Math.max(Math.max(1000, k.x1 + 20) - x0, Math.max(1000, k.y1 + 20) - y0); vb = `${x0} ${y0} ${lado} ${lado}`; }
+  const lin = guias ? `<line x1="0" x2="1000" y1="${MAYUS}" y2="${MAYUS}" stroke="#C8D3E8" stroke-width="5" stroke-dasharray="18 14"/><line x1="0" x2="1000" y1="${MINUS}" y2="${MINUS}" stroke="#C8D3E8" stroke-width="5" stroke-dasharray="18 14"/><line x1="0" x2="1000" y1="${BASE}" y2="${BASE}" stroke="#A9B8D6" stroke-width="6"/>` : "";
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${vb}">${lin}<path d="${d}" fill="#2F2A36"/></svg>`;
+}
+function svgMuestra(f, ch) {
+  const m = medidas(f, ch); if (!m) return "";
+  return `<svg viewBox="${-m.mover} 0 ${m.ancho} 1000"><path d="${formasAD(f.glifos[ch].formas)}" fill="#2F2A36"/></svg>`;
+}
+
+/* ---------- inicio ---------- */
+async function pintarInicio() {
+  const lista = await listar(), cont = $("#lista");
+  cont.replaceChildren();
+  if (!lista.length) { cont.append(el("div", { class: "vacio" }, "Todavía no armaste ninguna. Tocá “Nueva tipografía”.")); return; }
+  for (const f of lista) {
+    const hechas = letrasDe(f).filter((ch) => tiene(f, ch));
+    const muestra = el("div", { class: "muestra" });
+    const ver = ["A", "a", "b", "c"].filter((c) => tiene(f, c)).concat(hechas).filter((c, i, a) => a.indexOf(c) === i).slice(0, 4);
+    muestra.innerHTML = ver.map((c) => svgMuestra(f, c)).join("") || '<span style="color:#77707D;font-size:13px">Sin letras todavía</span>';
+    const t = el("div", { class: "tarjeta", onclick: () => ir("fuente", { fuente: f.id }) }, muestra, el("b", {}, f.nombre), el("small", {}, `${hechas.length} de ${letrasDe(f).length} letras`));
+    t.append(el("button", { class: "ico menu", title: "Opciones", onclick: (e) => { e.stopPropagation(); menuTarjeta(f); } }, "⋯"));
+    cont.append(t);
+  }
+}
+function menuTarjeta(f) {
+  menu(f.nombre, [
+    ["Cambiar nombre", async () => { const n = await pedirTexto("Nombre", f.nombre); if (n) { f.nombre = n; await guardar(f); pintarInicio(); } }],
+    ["Hacer una copia", async () => { const c = JSON.parse(JSON.stringify(f)); c.id = nuevoId(); c.nombre = f.nombre + " (copia)"; c.creada = Date.now(); await guardar(c); pintarInicio(); }],
+    ["Guardar copia en un archivo", () => guardarArchivo(new Blob([copiaJSON(f)], { type: "application/json" }), `${f.nombre}.letras.json`), { sub: "Para pasarla a otro aparato o tenerla de respaldo" }],
+    ["Borrar", async () => { if (await preguntar("¿Borrar " + f.nombre + "?", "No se puede deshacer.", "Borrar")) { await borrar(f.id); pintarInicio(); } }, { peligro: true }],
+  ]);
+}
+$("#nueva").onclick = async () => {
+  const n = await pedirTexto("Nombre de la tipografía", "Mi letra"); if (n == null) return;
+  const f = fuenteNueva(n || "Mi letra"); await guardar(f); ir("fuente", { fuente: f.id });
+};
+$("#abrirCopia").onclick = () => $("#archivoCopia").click();
+$("#archivoCopia").onchange = async (e) => {
+  const file = e.target.files[0]; e.target.value = ""; if (!file) return;
+  try {
+    const f = leerCopia(await file.text());
+    const ya = await leer(f.id);
+    if (ya) { f.id = nuevoId(); f.nombre += " (copia)"; }
+    await guardar(f); await pintarInicio(); avisar("Listo: " + f.nombre);
+  } catch (err) { avisar(err.message || "No se pudo abrir"); }
+};
+
+/* ---------- una tipografía ---------- */
+$("#volverInicio").onclick = () => history.back();
+$("#nombreFuente").addEventListener("input", (e) => { F.nombre = e.target.value || "Mi letra"; guardarLuego(F); });
+function pintarFuente() {
+  $("#nombreFuente").value = F.nombre;
+  const cont = $("#grilla"); cont.replaceChildren();
+  for (const g of GRUPOS) {
+    const lleva = F.grupos.includes(g.id);
+    const hechas = g.letras.filter((ch) => tiene(F, ch)).length;
+    const cab = el("div", { class: "grupo-cab" }, el("h2", {}, g.nombre), el("small", {}, lleva ? `${hechas}/${g.letras.length}` : "no va"), el("span", { class: "espacio" }));
+    if (g.id === "acentos" && lleva) cab.append(el("button", { class: "chico", onclick: tildes }, "Armar con la tilde"));
+    cab.append(el("button", { class: "chico" + (lleva ? " activo" : ""), title: "Si va en la plantilla y en la fuente", onclick: () => { F.grupos = lleva ? F.grupos.filter((x) => x !== g.id) : GRUPOS.map((x) => x.id).filter((x) => x === g.id || F.grupos.includes(x)); guardarLuego(F); pintarFuente(); } }, lleva ? "Va ✓" : "No va"));
+    const grilla = el("div", { class: "grilla" });
+    for (const ch of g.letras) {
+      const c = el("button", { class: "celda" + (tiene(F, ch) ? " hecha" : ""), onclick: () => ir("letra", { fuente: F.id, ch }) }, el("div", { class: "et" }, ch));
+      c.insertAdjacentHTML("beforeend", svgCelda(F, ch));
+      grilla.append(c);
+    }
+    cont.append(el("div", { class: "grupo" + (lleva ? "" : " apagado") }, cab, grilla));
+  }
+}
+async function tildes() {
+  const faltan = !["´", "¨", "~"].some((m) => tiene(F, m));
+  if (faltan) { avisar("Primero dibujá la tilde ´ (y si querés ¨ y ~) en Signos", 3600); return; }
+  const pisar = GRUPOS.find((g) => g.id === "acentos").letras.some((ch) => tiene(F, ch)) && await preguntar("¿Rehacer también las que ya tenés?", null, "Rehacer todas");
+  const n = armarTildes(F, pisar);
+  guardarLuego(F); pintarFuente();
+  avisar(n ? `Listas: ${n} letras con tilde` : "No había letras para armar");
+}
+
+/* ---------- plantilla ---------- */
+$("#bPlantilla").onclick = () => {
+  const n = hojas(F).length;
+  const guia = el("input", { type: "checkbox" });
+  abrirVentana([
+    el("h3", {}, "Plantilla para imprimir"),
+    el("p", {}, `${n} ${n === 1 ? "hoja" : "hojas"} A4 con un cuadro por letra. Imprimila, dibujá y después usá Escanear.`),
+    el("label", { class: "campo-fila" }, guia, "Con la letra de guía, muy clarita"),
+    el("div", { class: "pie" }, el("button", { class: "btn", onclick: cerrarVentana }, "Cerrar"), el("button", { class: "btn principal", onclick: async (e) => {
+      e.target.disabled = true; e.target.textContent = "Armando…";
+      try { const pdf = await pdfPlantilla(F, { guia: guia.checked }); await guardarArchivo(pdf, `Plantilla ${F.nombre}.pdf`); cerrarVentana(); }
+      catch (err) { console.error(err); avisar("No se pudo armar la plantilla"); e.target.disabled = false; e.target.textContent = "Bajar PDF"; }
+    } }, "Bajar PDF")),
+  ]);
+};
+
+/* ---------- escanear ---------- */
+$("#bEscanear").onclick = () => {
+  const inp = el("input", { type: "file", accept: "image/*", hidden: true });
+  inp.onchange = () => inp.files[0] && escanear(inp.files[0]);
+  abrirVentana([
+    el("h3", {}, "Escanear la plantilla"),
+    el("p", {}, "Una foto derecha y con buena luz, o un escaneo. Se tienen que ver las cuatro marcas negras."),
+    inp,
+    el("div", { class: "pie" }, el("button", { class: "btn", onclick: cerrarVentana }, "Cerrar"), el("button", { class: "btn principal", onclick: () => inp.click() }, "Elegir foto o escaneo")),
+  ]);
+};
+let hojaSiguiente = 0;
+async function escanear(file) {
+  abrirVentana(el("div", { class: "cargando" }, "Abriendo…"), true);
+  let cv;
+  try { cv = await cargarImagen(file); } catch (e) { avisar(e.message); cerrarVentana(); return; }
+  const lista = hojas(F);
+  const { puntos, todas } = buscarMarcas(cv);
+  const caja = el("div", { class: "escaneo" });
+  const vista = document.createElement("canvas"); vista.width = cv.width; vista.height = cv.height; vista.getContext("2d").drawImage(cv, 0, 0);
+  caja.append(vista);
+  const esquinas = puntos.map((p, i) => {
+    const d = el("div", { class: "esquina" }); caja.append(d);
+    d.addEventListener("pointerdown", (e) => {
+      d.setPointerCapture(e.pointerId);
+      const mover = (ev) => { const r = vista.getBoundingClientRect(); puntos[i] = [Math.max(0, Math.min(cv.width, (ev.clientX - r.left) / r.width * cv.width)), Math.max(0, Math.min(cv.height, (ev.clientY - r.top) / r.height * cv.height))]; ubicar(); };
+      const fin = () => { d.removeEventListener("pointermove", mover); d.removeEventListener("pointerup", fin); };
+      d.addEventListener("pointermove", mover); d.addEventListener("pointerup", fin);
+    });
+    return d;
+  });
+  const ubicar = () => esquinas.forEach((d, i) => { d.style.left = (puntos[i][0] / cv.width * 100) + "%"; d.style.top = (puntos[i][1] / cv.height * 100) + "%"; });
+  ubicar();
+  const sel = el("select", {}, lista.map((h) => el("option", { value: h.n - 1 }, `Hoja ${h.n} de ${lista.length}`)));
+  sel.value = String(Math.min(hojaSiguiente, lista.length - 1));
+  abrirVentana([
+    el("h3", {}, "Marcas en las esquinas"),
+    el("p", {}, todas ? "Revisá que cada círculo esté sobre una marca negra." : "No encontré las cuatro marcas. Arrastrá cada círculo arriba de una marca negra."),
+    caja,
+    el("div", { class: "fila" }, el("span", {}, "Es la"), sel),
+    el("div", { class: "pie" }, el("button", { class: "btn", onclick: cerrarVentana }, "Cancelar"), el("button", { class: "btn principal", onclick: () => {
+      const h = lista[+sel.value];
+      abrirVentana(el("div", { class: "cargando" }, "Leyendo letras…"), true);
+      setTimeout(() => { try { mostrarLeidas(leerCuadros(cv, puntos, h), +sel.value); } catch (e) { console.error(e); avisar("No se pudo leer la hoja"); cerrarVentana(); } }, 30);
+    } }, "Leer letras")),
+  ], true);
+}
+function mostrarLeidas(res, n) {
+  if (!res.length) { abrirVentana([el("h3", {}, "No encontré letras"), el("p", {}, "Probá con más luz o acomodá las marcas."), el("div", { class: "pie" }, el("button", { class: "btn principal", onclick: cerrarVentana }, "Cerrar"))]); return; }
+  const elegidas = new Set(res.map((r) => r.ch));
+  const grid = el("div", { class: "resultados" });
+  for (const r of res) {
+    const d = el("div", { class: "res", title: r.ch });
+    d.innerHTML = `<span>${esc(r.ch)}</span><svg viewBox="0 0 1000 1000"><line x1="0" x2="1000" y1="${BASE}" y2="${BASE}" stroke="#C8D3E8" stroke-width="6"/><path d="${formasAD(r.formas)}" fill="#2F2A36"/></svg>`;
+    d.onclick = () => { if (elegidas.has(r.ch)) elegidas.delete(r.ch); else elegidas.add(r.ch); d.classList.toggle("no", !elegidas.has(r.ch)); };
+    grid.append(d);
+  }
+  const ya = res.filter((r) => tiene(F, r.ch)).length;
+  abrirVentana([
+    el("h3", {}, `Encontré ${res.length} letras`),
+    el("p", {}, ya ? `Tocá las que no quieras. ${ya} ya estaban dibujadas y se van a reemplazar.` : "Tocá las que no quieras."),
+    grid,
+    el("div", { class: "pie" }, el("button", { class: "btn", onclick: cerrarVentana }, "Cancelar"), el("button", { class: "btn principal", onclick: () => {
+      let k = 0; for (const r of res) if (elegidas.has(r.ch)) { const g = (F.glifos[r.ch] ||= { formas: [], izq: 0, der: 0 }); g.formas = r.formas; k++; }
+      hojaSiguiente = n + 1; guardarLuego(F); pintarFuente(); cerrarVentana(); avisar(`Listo: ${k} letras`);
+    } }, "Ponerlas en mi letra")),
+  ], true);
+}
+
+/* ---------- probar ---------- */
+let urlFuentePrueba = null, nPrueba = 0;
+async function cargarFuentePrueba() {
+  const buf = await armarOTF(F);
+  const nombre = "letras-prueba-" + (++nPrueba);
+  const ff = new FontFace(nombre, buf); await ff.load(); document.fonts.add(ff);
+  return nombre;
+}
+$("#bProbar").onclick = async () => {
+  const caja = el("div", { class: "prueba" });
+  const ta = el("textarea", { spellcheck: "false" }); ta.value = localStorage.getItem("letras-texto-prueba") || "Hola, ¿cómo estás? Así se ve mi letra.\nABCDEFGHIJKLMNÑOPQRSTUVWXYZ\nabcdefghijklmnñopqrstuvwxyz 0123456789";
+  ta.oninput = () => localStorage.setItem("letras-texto-prueba", ta.value);
+  caja.append(ta);
+  const tam = el("input", { type: "range", min: 14, max: 90, value: 36 });
+  const esp = el("input", { type: "range", min: -40, max: 220, value: F.espaciado });
+  const blanco = el("input", { type: "range", min: 80, max: 700, value: F.espacio });
+  const poner = async () => { const n = await cargarFuentePrueba(); ta.style.fontFamily = `"${n}", "DM Sans"`; };
+  ta.style.fontSize = "36px";
+  tam.oninput = () => (ta.style.fontSize = tam.value + "px");
+  let t; const cambio = () => { F.espaciado = +esp.value; F.espacio = +blanco.value; guardarLuego(F); clearTimeout(t); t = setTimeout(poner, 150); };
+  esp.oninput = cambio; blanco.oninput = cambio;
+  abrirVentana([
+    el("h3", {}, "Probar tu letra"),
+    caja,
+    el("label", { class: "campo-fila" }, el("span", { style: "width:120px" }, "Tamaño"), tam),
+    el("label", { class: "campo-fila" }, el("span", { style: "width:120px" }, "Entre letras"), esp),
+    el("label", { class: "campo-fila" }, el("span", { style: "width:120px" }, "Espacio"), blanco),
+    el("div", { class: "pie" }, el("button", { class: "btn", onclick: cerrarVentana }, "Cerrar"), el("button", { class: "btn principal", onclick: bajarOTF }, "Bajar fuente")),
+  ], true);
+  try { await poner(); } catch (e) { console.error(e); avisar("No se pudo armar la fuente"); }
+};
+async function bajarOTF() {
+  if (!letrasDe(F).some((ch) => tiene(F, ch))) { avisar("Todavía no hay letras dibujadas"); return; }
+  try { const buf = await armarOTF(F); await guardarArchivo(new Blob([buf], { type: "font/otf" }), `${F.nombre}.otf`); }
+  catch (e) { console.error(e); avisar("No se pudo armar la fuente"); }
+}
+
+/* ---------- bajar ---------- */
+$("#bBajar").onclick = () => menu("Bajar", [
+  ["Fuente (.otf)", bajarOTF, { sub: "Para el Cuaderno, el Teclado, Canva, Word o la compu" }],
+  ["Todas las letras en SVG", async () => { if (!letrasDe(F).some((ch) => tiene(F, ch))) return avisar("Todavía no hay letras dibujadas"); await guardarArchivo(zipSVG(F), `${F.nombre} SVG.zip`); }, { sub: "Un archivo por letra, en un .zip" }],
+  ["Plantilla con tus letras", async () => { const pdf = await pdfConLetras(); await guardarArchivo(pdf, `${F.nombre} muestra.pdf`); }, { sub: "Una hoja para ver todo junto" }],
+  ["Copia para guardar", () => guardarArchivo(new Blob([copiaJSON(F)], { type: "application/json" }), `${F.nombre}.letras.json`), { sub: "Se abre con “Abrir copia”" }],
+]);
+async function pdfConLetras() {
+  const { PDFDocument, StandardFonts, rgb } = await import("../vendor/pdf-lib.esm.min.js");
+  const doc = await PDFDocument.create(), helv = await doc.embedFont(StandardFonts.Helvetica);
+  const mm = 72 / 25.4, tinta = rgb(0.18, 0.16, 0.21);
+  let titulo = F.nombre; try { helv.encodeText(titulo); } catch { titulo = "Mis letras"; }
+  // tus dibujos (vectores) en la grilla de la plantilla
+  for (const h of hojas(F)) {
+    const pg = doc.addPage([210 * mm, 297 * mm]);
+    pg.drawText(titulo, { x: 16 * mm, y: 280 * mm, size: 14, font: helv, color: rgb(0.42, 0.3, 0.52) });
+    for (const c of h.cuadros) {
+      const g = F.glifos[c.ch]; if (!g?.formas?.length) continue;
+      pg.drawSvgPath(formasAD(g.formas), { x: c.x * mm, y: (297 - c.y) * mm, scale: c.lado / 1000 * mm, color: tinta });
+    }
+  }
+  return new Blob([await doc.save()], { type: "application/pdf" });
+}
+
+/* ---------- una letra ---------- */
+const sustituir = (ch) => letrasDe(F).includes(ch) ? letrasDe(F) : GRUPOS.flatMap((g) => g.letras);
+function abrirLetra(ch) {
+  CH = ch;
+  if (!lienzo) crearLienzo();
+  lienzo.abrir(F, ch, (c) => medidas(F, c));
+  lienzo.fondo = null;
+  const g = GRUPOS.find((x) => x.letras.includes(ch));
+  $("#cualLetra").innerHTML = `${esc(ch)}<small>${g ? g.nombre.toLowerCase() : ""}</small>`;
+}
+function irA(paso) {
+  const l = sustituir(CH), i = l.indexOf(CH), ch = l[(i + paso + l.length) % l.length];
+  guardarLuego(F);
+  history.replaceState({ id: "letra", fuente: F.id, ch }, ""); abrirLetra(ch);
+}
+$("#volverFuente").onclick = () => { guardarLuego(F); history.back(); };
+$("#anterior").onclick = () => irA(-1);
+$("#siguiente").onclick = () => irA(1);
+$("#deshacer").onclick = () => lienzo.deshacer();
+$("#rehacer").onclick = () => lienzo.rehacer();
+addEventListener("keydown", (e) => {
+  if ($("#letra").classList.contains("oculto") || e.target.matches("input, textarea")) return;
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") { e.preventDefault(); e.shiftKey ? lienzo.rehacer() : lienzo.deshacer(); }
+  else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "y") { e.preventDefault(); lienzo.rehacer(); }
+  else if (e.key === "Delete" || e.key === "Backspace") { if (lienzo.nodo) lienzo.quitarPunto(); else lienzo.borrarSeleccion(); }
+});
+document.querySelectorAll(".herramientas button").forEach((b) => b.onclick = () => lienzo.usar(b.dataset.h));
+
+const pref = JSON.parse(localStorage.getItem("letras-pref") || "{}");
+const guardarPref = () => localStorage.setItem("letras-pref", JSON.stringify({ grosor: lienzo.grosor, presion: lienzo.presion, suavizado: lienzo.suavizado, conDedo: lienzo.conDedo }));
+function crearLienzo() {
+  lienzo = new Lienzo($("#lienzo"), {
+    alCambiar: () => guardarLuego(F),
+    alSeleccion: pintarOpciones,
+  });
+  Object.assign(lienzo, { grosor: pref.grosor ?? 60, presion: pref.presion ?? true, suavizado: pref.suavizado ?? 0.45, conDedo: pref.conDedo ?? true });
+}
+function pintarOpciones(st) {
+  document.querySelectorAll(".herramientas button").forEach((b) => b.classList.toggle("activo", b.dataset.h === st.herr));
+  $("#deshacer").disabled = !st.puedeAtras; $("#rehacer").disabled = !st.puedeAdelante;
+  const o = $("#opciones"); o.replaceChildren();
+  if (st.herr === "lapiz" || st.herr === "borrador") {
+    const r = el("input", { type: "range", min: 6, max: 220, value: lienzo.grosor });
+    r.oninput = () => { lienzo.grosor = +r.value; guardarPref(); };
+    o.append(el("label", {}, "Grosor", r));
+    if (st.herr === "lapiz") {
+      o.append(el("button", { class: "chico" + (lienzo.presion ? " activo" : ""), title: "Con lápiz de tableta", onclick: () => { lienzo.presion = !lienzo.presion; guardarPref(); pintarOpciones(st); } }, "Presión"));
+      const s = el("input", { type: "range", min: 0, max: 85, value: Math.round(lienzo.suavizado * 100) });
+      s.oninput = () => { lienzo.suavizado = +s.value / 100; guardarPref(); };
+      o.append(el("label", {}, "Suave", s));
+    }
+  } else if (st.herr === "mover") {
+    o.append(el("button", { class: "chico", onclick: () => lienzo.seleccionarTodo() }, "Todo"));
+    if (st.sel) { o.append(el("button", { class: "chico", onclick: () => lienzo.menosPuntos() }, "Menos puntos"), el("button", { class: "chico", onclick: () => lienzo.borrarSeleccion() }, "Borrar")); }
+    else o.append(el("span", { class: "pista" }, "Tocá una parte para moverla"));
+  } else if (st.herr === "puntos") {
+    if (st.nodo) {
+      o.append(el("button", { class: "chico", onclick: () => lienzo.alternarPunta() }, st.nodo.punta ? "Hacer curva" : "Hacer punta"), el("button", { class: "chico", onclick: () => lienzo.quitarPunto() }, "Quitar punto"));
+    } else if (st.sel) {
+      o.append(el("button", { class: "chico", onclick: () => lienzo.menosPuntos() }, "Menos puntos"), el("span", { class: "pista" }, "Doble toque en la línea: punto nuevo"));
+    } else o.append(el("span", { class: "pista" }, "Tocá una parte para ver sus puntos"));
+  }
+}
+
+$("#masLetra").onclick = () => {
+  const g = F.glifos[CH] ||= { formas: [], izq: 0, der: 0 };
+  menu(`Letra ${CH}`, [
+    ["Ver otra letra de fondo", async () => {
+      const v = await pedirTexto("¿Qué letra querés ver de fondo?", lienzo.fondo || (CH === CH.toLowerCase() ? "n" : "H"));
+      if (v == null) return; lienzo.fondo = [...v][0] || null;
+    }, { sub: lienzo.fondo ? `Ahora: ${lienzo.fondo}` : "Para que te queden parejas" }],
+    lienzo.fondo ? ["Sacar la letra de fondo", () => (lienzo.fondo = null)] : null,
+    ["Espacio a los lados", espacioLados, { sub: "Si queda muy pegada o muy separada" }],
+    ["Traer un SVG", () => $("#archivoSVG").click(), { sub: "Reemplaza lo que hay en esta letra" }],
+    tiene(F, CH) ? ["Bajar esta letra en SVG", () => guardarArchivo(new Blob([svgLetra(F, CH)], { type: "image/svg+xml" }), nombreArchivo(CH) + ".svg")] : null,
+    ["Dibujar también con el dedo", () => { lienzo.conDedo = !lienzo.conDedo; lienzo.vioLapiz = false; guardarPref(); avisar(lienzo.conDedo ? "El dedo dibuja si no usás lápiz" : "Solo dibuja el lápiz"); }, { sub: lienzo.conDedo ? "Sí (si aparece un lápiz, el dedo no dibuja)" : "No, solo el lápiz" }],
+    g.formas.length ? ["Borrar toda la letra", () => lienzo.borrarTodo(), { peligro: true }] : null,
+  ]);
+};
+function espacioLados() {
+  const g = F.glifos[CH] ||= { formas: [], izq: 0, der: 0 };
+  const iz = el("input", { type: "range", min: -150, max: 250, value: g.izq || 0 }), de = el("input", { type: "range", min: -150, max: 250, value: g.der || 0 });
+  const upd = () => { g.izq = +iz.value; g.der = +de.value; lienzo.dibujar(); guardarLuego(F); };
+  iz.oninput = upd; de.oninput = upd;
+  abrirVentana([el("h3", {}, `Espacio a los lados de ${CH}`), el("p", {}, "Las líneas punteadas muestran dónde empieza y termina la letra."),
+    el("label", { class: "campo-fila" }, el("span", { style: "width:90px" }, "Izquierda"), iz),
+    el("label", { class: "campo-fila" }, el("span", { style: "width:90px" }, "Derecha"), de),
+    el("div", { class: "pie" }, el("button", { class: "btn", onclick: () => { iz.value = 0; de.value = 0; upd(); } }, "Como estaba"), el("button", { class: "btn principal", onclick: cerrarVentana }, "Listo"))]);
+}
+$("#archivoSVG").onchange = async (e) => {
+  const file = e.target.files[0]; e.target.value = ""; if (!file) return;
+  try { const fs = await leerSVG(await file.text()); if (!fs.length) throw new Error("El SVG no tiene nada para usar"); lienzo.ponerFormas(fs); avisar("Listo"); }
+  catch (err) { avisar(err.message || "No se pudo leer el SVG"); }
+};
+
+/* ---------- arranque ---------- */
+addEventListener("visibilitychange", () => { if (document.hidden) guardarYa(); });
+addEventListener("pagehide", () => guardarYa());
+if (!NATIVO && "serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("sw.js").catch(() => {});
+(async () => {
+  const st = history.state;
+  if (st?.id) await abrirEstado(st); else await ir("inicio", {}, true);
+})();

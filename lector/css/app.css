@@ -327,6 +327,7 @@ svg:not(.pdfViewer *){width:22px;height:22px;fill:none;stroke:currentColor;strok
 #reader.lectura .rd-top{position:absolute;left:0;right:0;top:0;transform:translateY(-110%);transition:transform .25s ease;box-shadow:0 6px 20px rgba(47,42,54,.15)}
 #reader.lectura.barras .rd-top{transform:none}
 #reader.lectura #undoBtn,#reader.lectura #redoBtn,#reader.lectura #addPagesBtn{display:none}
+.rd-top .solo-lectura{display:none}#reader.lectura .rd-top .solo-lectura{display:inline-flex}
 #reader.lectura .annotationLayer :is(.textWidgetAnnotation,.choiceWidgetAnnotation,.buttonWidgetAnnotation:not(.pushButton)){pointer-events:none}
 /* ---------- hoja que pasa como en un libro ---------- */
 .curl{position:fixed;z-index:24;pointer-events:none;overflow:hidden}

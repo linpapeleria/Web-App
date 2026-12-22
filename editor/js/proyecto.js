@@ -38,6 +38,15 @@ export const FORMATOS = [
   { id: "retrato", nombre: "Retrato 4:5", ancho: 1080, alto: 1350, uso: "Post de Instagram" },
 ];
 
+/** Carruseles, posts e historias: cada página dura PAG segundos en la línea de tiempo. */
+export const PAG = 3;
+export const IMAGENES = [
+  { id: "carrusel", nombre: "Carrusel 4:5", ancho: 1080, alto: 1350, uso: "Varias páginas para deslizar", paginas: 3 },
+  { id: "carrusel1", nombre: "Carrusel 1:1", ancho: 1080, alto: 1080, uso: "Varias páginas cuadradas", paginas: 3 },
+  { id: "post", nombre: "Post", ancho: 1080, alto: 1350, uso: "Una imagen 4:5", paginas: 1 },
+  { id: "historia", nombre: "Historia", ancho: 1080, alto: 1920, uso: "Una imagen 9:16", paginas: 1 },
+];
+
 export function proyectoNuevo(formato = FORMATOS[0], nombre = "Video sin nombre") {
   return {
     id: uid(), nombre, ancho: formato.ancho, alto: formato.alto, fps: 30, fondo: "#000000",
@@ -93,9 +102,14 @@ export function duracionTotal(p) {
   let fin = 0;
   for (const pi of p.pistas) for (const c of pi.clips) fin = Math.max(fin, c.ini + c.dur);
   for (const s of p.subs.items) fin = Math.max(fin, s.fin);
+  if (p.imagenes) fin = Math.max(fin, (p.paginas || 1) * PAG);
   return fin;
 }
 export function buscarClip(p, id) {
   for (const pi of p.pistas) { const c = pi.clips.find(x => x.id === id); if (c) return { clip: c, pista: pi }; }
   return null;
+}
+
+export function clipCensura(extra = {}) {
+  return clipBase("censura", { ancho: 0.45, alto: 0.12, forma: "rect", modo: "blur", fuerza: 0.6, color: "#000000", dur: 3, ...extra });
 }

@@ -69,3 +69,24 @@ export async function leerCompartido() {
     return { texto: j.texto || "", archivos };
   } catch { return null; }
 }
+
+/** Guarda varios archivos de una vez. En la app abre "Compartir" con todos juntos. */
+export async function guardarVarios(archivos, alAvanzar = () => {}) {
+  if (!NATIVO) {
+    for (let i = 0; i < archivos.length; i++) { alAvanzar(i + 1); await guardarArchivo(archivos[i], archivos[i].name); await new Promise(r => setTimeout(r, 700)); }
+    return;
+  }
+  const { Filesystem, Share } = window.Capacitor.Plugins;
+  const uris = [];
+  for (let i = 0; i < archivos.length; i++) {
+    alAvanzar(i + 1);
+    const f = archivos[i], PEDAZO = 3 * 1024 * 1024;
+    for (let k = 0; k < f.size; k += PEDAZO) {
+      const data = await aBase64(f.slice(k, k + PEDAZO));
+      if (k === 0) await Filesystem.writeFile({ path: f.name, data, directory: "CACHE" }); else await Filesystem.appendFile({ path: f.name, data, directory: "CACHE" });
+    }
+    uris.push((await Filesystem.getUri({ path: f.name, directory: "CACHE" })).uri);
+  }
+  try { await Share.share({ title: "Tus videos", files: uris, dialogTitle: "Guardar o enviar los videos" }); }
+  catch (e) { if (!/cancel/i.test(String(e?.message))) throw e; }
+}

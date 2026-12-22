@@ -1,6 +1,7 @@
 // Dibuja un cuadro del video en un momento dado: clips, textos y subtítulos.
 import * as M from "./medios.js";
 import * as L from "./letras.js";
+import * as MV from "./movimiento.js";
 
 export const PRESETS = {
   "": { nombre: "Ninguno" },
@@ -16,7 +17,7 @@ export const PRESETS = {
   retro: { nombre: "Retro", sepia: 0.2, temperatura: 0.25, contraste: 0.1, grano: 0.35, vineta: 0.3 },
   vivo: { nombre: "Vivo", saturacion: 0.5, contraste: 0.1, brillo: 0.03 },
 };
-export const ANIMACIONES = { "": "Ninguna", aparecer: "Aparecer", zoom: "Zoom", subir: "Subir", bajar: "Bajar", izquierda: "Desde la izquierda", derecha: "Desde la derecha", pop: "Pop", girar: "Girar", maquina: "Máquina de escribir" };
+export const ANIMACIONES = { "": "Ninguna", aparecer: "Aparecer", zoom: "Zoom", zoomGrande: "Zoom desde grande", subir: "Subir", bajar: "Bajar", izquierda: "Desde la izquierda", derecha: "Desde la derecha", pop: "Pop", rebote: "Rebote", caer: "Caer", estirar: "Estirar", girar: "Girar", vuelta: "Vuelta entera", desenfocar: "Desenfoque", flash: "Destello", maquina: "Máquina de escribir" };
 
 function valoresFiltro(f) {
   const p = PRESETS[f.preset] || {};
@@ -39,7 +40,7 @@ const easeBack = (x) => { const c1 = 1.70158, c3 = c1 + 1; return 1 + c3 * Math.
 const DUR_ANIM = 0.45;
 function animar(tipo, k, salida) {
   // k: 0 = recién empieza la animación, 1 = terminada
-  const r = { opac: 1, esc: 1, dx: 0, dy: 0, rot: 0, letras: 1 };
+  const r = { opac: 1, esc: 1, dx: 0, dy: 0, rot: 0, letras: 1, blur: 0, flash: 0, escX: 1 };
   if (!tipo || k >= 1) return r;
   const e = easeOut(k);
   switch (tipo) {
@@ -52,16 +53,23 @@ function animar(tipo, k, salida) {
     case "pop": r.esc = Math.max(0.01, salida ? e : easeBack(k)); r.opac = Math.min(1, k * 3); break;
     case "girar": r.rot = (1 - e) * (salida ? 1 : -1) * 0.6; r.esc = 0.6 + 0.4 * e; r.opac = e; break;
     case "maquina": r.letras = k; break;
+    case "zoomGrande": r.esc = 1.6 - 0.6 * e; r.opac = e; break;
+    case "rebote": { const b = salida ? e : 1 - Math.abs(Math.cos(k * Math.PI * 2.5)) * (1 - k); r.esc = Math.max(0.01, b); r.opac = Math.min(1, k * 4); break; }
+    case "caer": r.dy = (salida ? 1 : -1) * 0.5 * (1 - easeBack(k)); r.opac = Math.min(1, k * 3); break;
+    case "estirar": r.escX = 0.2 + 0.8 * easeBack(k); r.opac = e; break;
+    case "vuelta": r.rot = (1 - e) * (salida ? 1 : -1) * Math.PI * 2; r.opac = e; break;
+    case "desenfocar": r.blur = 1 - e; r.opac = e; break;
+    case "flash": r.flash = 1 - e; break;
   }
   return r;
 }
 export function estadoAnim(clip, lt) {
-  let a = animar(clip.animEntrada, lt / DUR_ANIM, false);
+  const dEnt = clip.durEntrada || DUR_ANIM, dSal = clip.durSalida || DUR_ANIM;
+  let a = animar(clip.animEntrada, lt / dEnt, false);
   const resta = clip.dur - lt;
-  if (clip.animSalida && resta < DUR_ANIM) {
-    const b = animar(clip.animSalida, resta / DUR_ANIM, true);
-    a = { opac: a.opac * b.opac, esc: a.esc * b.esc, dx: a.dx + b.dx, dy: a.dy + b.dy, rot: a.rot + b.rot, letras: Math.min(a.letras, b.letras) };
-  }
+  const junta = (a, b) => ({ opac: a.opac * b.opac, esc: a.esc * b.esc, dx: a.dx + b.dx, dy: a.dy + b.dy, rot: a.rot + b.rot, letras: Math.min(a.letras ?? 1, b.letras ?? 1), blur: Math.max(a.blur || 0, b.blur || 0), flash: Math.max(a.flash || 0, b.flash || 0), escX: (a.escX ?? 1) * (b.escX ?? 1) });
+  if (clip.animSalida && resta < dSal) a = junta(a, animar(clip.animSalida, resta / dSal, true));
+  if (clip.animBucle) a = junta(a, MV.bucle(clip.animBucle, lt, clip.bucleVel || 1));
   return a;
 }
 
@@ -80,9 +88,44 @@ function texturaGrano() {
   g.putImageData(d, 0, 0); return ruido;
 }
 
+let capaMasc = null;
+function lienzoMascara(w, h) {
+  if (!capaMasc) capaMasc = document.createElement("canvas");
+  if (capaMasc.width !== w || capaMasc.height !== h) { capaMasc.width = w; capaMasc.height = h; }
+  return [capaMasc, capaMasc.getContext("2d")];
+}
+let capaCroma = null;
+function hexRgb(h) { const n = parseInt((h || "#00ff00").slice(1), 16); return [n >> 16 & 255, n >> 8 & 255, n & 255]; }
+/** Saca el fondo de un color (chroma key). Devuelve un lienzo con transparencia. */
+function quitarFondo(fuente, sw, sh, cr, max) {
+  const k = Math.min(1, max / Math.max(sw, sh));
+  const w = Math.max(1, Math.round(sw * k)), h = Math.max(1, Math.round(sh * k));
+  if (!capaCroma) capaCroma = document.createElement("canvas");
+  if (capaCroma.width !== w || capaCroma.height !== h) { capaCroma.width = w; capaCroma.height = h; }
+  const g = capaCroma.getContext("2d", { willReadFrequently: true });
+  g.clearRect(0, 0, w, h); g.drawImage(fuente, 0, 0, w, h);
+  const img = g.getImageData(0, 0, w, h), d = img.data;
+  const [kr, kg, kb] = hexRgb(cr.color);
+  const kcb = -0.169 * kr - 0.331 * kg + 0.5 * kb, kcr = 0.5 * kr - 0.419 * kg - 0.081 * kb;
+  const tol = (cr.tol ?? 0.3) * 120, suave = Math.max(1, (cr.suave ?? 0.1) * 120);
+  const verde = kg > kr && kg > kb, azul = kb > kr && kb > kg;
+  for (let i = 0; i < d.length; i += 4) {
+    const r = d[i], gg = d[i + 1], b = d[i + 2];
+    const cb = -0.169 * r - 0.331 * gg + 0.5 * b, crr = 0.5 * r - 0.419 * gg - 0.081 * b;
+    const dist = Math.hypot(cb - kcb, crr - kcr);
+    const a = Math.max(0, Math.min(1, (dist - tol) / suave));
+    d[i + 3] = d[i + 3] * a;
+    // quitar el reflejo del color en los bordes
+    if (a < 1) { if (verde && gg > Math.max(r, b)) d[i + 1] = Math.max(r, b); if (azul && b > Math.max(r, gg)) d[i + 2] = Math.max(r, gg); }
+  }
+  g.putImageData(img, 0, 0);
+  return capaCroma;
+}
+
 /** Dibuja la fuente (video o imagen) de un clip con sus filtros. */
 function dibujarVisual(ctx, W, H, clip, fuente, sw, sh, lt) {
   if (!fuente || !sw || !sh) return;
+  if (clip.croma?.activo) fuente = quitarFondo(fuente, sw, sh, clip.croma, Math.max(W, H));
   const a = estadoAnim(clip, lt);
   const cubrir = clip.ajuste !== "ajustar";
   const k0 = cubrir ? Math.max(W / sw, H / sh) : Math.min(W / sw, H / sh);
@@ -90,12 +133,14 @@ function dibujarVisual(ctx, W, H, clip, fuente, sw, sh, lt) {
   const k = k0 * clip.escala * a.esc * lento;
   const dw = sw * k, dh = sh * k;
   const f = valoresFiltro(clip.filtro || {});
-  const conCapa = f.temperatura || f.vineta || f.grano;
+  if (a.blur) f.desenfoque = Math.max(f.desenfoque, a.blur * 0.8);
+  const masc = clip.mascara?.forma ? clip.mascara : null;
+  const conCapa = f.temperatura || f.vineta || f.grano || masc || a.flash || clip.brillo;
   ctx.save();
   ctx.globalAlpha = Math.max(0, Math.min(1, clip.opac * a.opac));
   ctx.translate((clip.x + a.dx) * W, (clip.y + a.dy) * H);
   ctx.rotate((clip.rot || 0) * Math.PI / 180 + a.rot);
-  ctx.scale(clip.espejoH ? -1 : 1, clip.espejoV ? -1 : 1);
+  ctx.scale((clip.espejoH ? -1 : 1) * (a.escX ?? 1), clip.espejoV ? -1 : 1);
   if (!conCapa) {
     ctx.filter = cssFiltro(f, W / 1080);
     ctx.drawImage(fuente, -dw / 2, -dh / 2, dw, dh);
@@ -124,7 +169,19 @@ function dibujarVisual(ctx, W, H, clip, fuente, sw, sh, lt) {
       grd.addColorStop(0, "rgba(0,0,0,0)"); grd.addColorStop(1, `rgba(0,0,0,${Math.min(0.95, f.vineta)})`);
       g.globalCompositeOperation = "source-atop"; g.fillStyle = grd; g.fillRect(0, 0, cw, ch); g.globalCompositeOperation = "source-over";
     }
+    if (a.flash) { g.globalCompositeOperation = "source-atop"; g.globalAlpha = a.flash; g.fillStyle = "#fff"; g.fillRect(0, 0, cw, ch); g.globalAlpha = 1; g.globalCompositeOperation = "source-over"; }
+    if (masc) {
+      const [mc, mg] = lienzoMascara(cw, ch);
+      mg.clearRect(0, 0, cw, ch);
+      const suave = (masc.suave || 0) * Math.min(cw, ch) * 0.25;
+      mg.filter = suave > 0.5 ? `blur(${suave}px)` : "none";
+      if (masc.invertir) { mg.fillStyle = "#fff"; mg.fillRect(0, 0, cw, ch); mg.globalCompositeOperation = "destination-out"; }
+      MV.formaMascara(mg, cw, ch, masc);
+      mg.globalCompositeOperation = "source-over"; mg.filter = "none";
+      g.globalCompositeOperation = "destination-in"; g.drawImage(mc, 0, 0); g.globalCompositeOperation = "source-over";
+    }
     ctx.drawImage(cv, -dw / 2, -dh / 2, dw, dh);
+    if (clip.brillo) { ctx.globalCompositeOperation = "lighter"; ctx.globalAlpha *= Math.min(1, clip.brillo); ctx.filter = `blur(${12 * W / 1080}px)`; ctx.drawImage(cv, -dw / 2, -dh / 2, dw, dh); ctx.filter = "none"; ctx.globalCompositeOperation = "source-over"; }
   }
   ctx.restore();
 }
@@ -230,6 +287,38 @@ function dibujarSubtitulo(ctx, W, H, subs, t) {
   ctx.restore();
 }
 
+let capaCensura = null;
+/** Tapa una zona del cuadro: borrosa, pixelada o en negro. */
+function dibujarCensura(ctx, W, H, c) {
+  const w = Math.max(4, c.ancho * W * c.escala), h = Math.max(4, c.alto * H * c.escala);
+  const x = c.x * W - w / 2, y = c.y * H - h / 2;
+  const fuerza = c.fuerza ?? 0.6;
+  ctx.save();
+  ctx.translate(c.x * W, c.y * H); ctx.rotate((c.rot || 0) * Math.PI / 180); ctx.translate(-c.x * W, -c.y * H);
+  ctx.beginPath();
+  if (c.forma === "ovalo") ctx.ellipse(c.x * W, c.y * H, w / 2, h / 2, 0, 0, Math.PI * 2); else ctx.roundRect ? ctx.roundRect(x, y, w, h, Math.min(w, h) * 0.08) : ctx.rect(x, y, w, h);
+  ctx.clip();
+  if (c.modo === "negro") { ctx.fillStyle = c.color || "#000"; ctx.fill(); ctx.restore(); return; }
+  const pad = Math.ceil(Math.max(w, h) * 0.3);
+  const sx = Math.max(0, x - pad), sy = Math.max(0, y - pad), ex = Math.min(W, x + w + pad), ey = Math.min(H, y + h + pad);
+  const sw = Math.max(1, ex - sx), sh = Math.max(1, ey - sy);
+  if (!capaCensura) capaCensura = document.createElement("canvas");
+  const g = capaCensura.getContext("2d");
+  if (c.modo === "pixel") {
+    const bloque = Math.max(4, Math.round((W / 1080) * (6 + fuerza * 40)));
+    capaCensura.width = Math.max(1, Math.ceil(sw / bloque)); capaCensura.height = Math.max(1, Math.ceil(sh / bloque));
+    g.imageSmoothingEnabled = true; g.drawImage(ctx.canvas, sx, sy, sw, sh, 0, 0, capaCensura.width, capaCensura.height);
+    ctx.imageSmoothingEnabled = false; ctx.drawImage(capaCensura, 0, 0, capaCensura.width, capaCensura.height, sx, sy, sw, sh); ctx.imageSmoothingEnabled = true;
+  } else {
+    capaCensura.width = sw; capaCensura.height = sh;
+    g.filter = `blur(${Math.round((W / 1080) * (8 + fuerza * 50))}px)`;
+    g.drawImage(ctx.canvas, sx, sy, sw, sh, 0, 0, sw, sh); g.drawImage(ctx.canvas, sx, sy, sw, sh, 0, 0, sw, sh);
+    g.filter = "none";
+    ctx.drawImage(capaCensura, sx, sy);
+  }
+  ctx.restore();
+}
+
 /** Dibuja el cuadro del momento t. obtenerFuente(clip) devuelve {fuente, w, h}. */
 export function dibujarCuadro(ctx, proyecto, t, obtenerFuente) {
   const W = ctx.canvas.width, H = ctx.canvas.height;
@@ -237,15 +326,58 @@ export function dibujarCuadro(ctx, proyecto, t, obtenerFuente) {
   ctx.fillStyle = proyecto.fondo || "#000"; ctx.fillRect(0, 0, W, H);
   for (const pi of proyecto.pistas) {
     if (pi.tipo !== "visual" || pi.oculta) continue;
-    for (const c of pi.clips) {
-      if (t < c.ini || t >= c.ini + c.dur) continue;
-      const lt = t - c.ini;
+    const trs = MV.transiciones(pi).filter(tr => t >= tr.ini && t < tr.fin);
+    for (const c0 of pi.clips) {
+      if (t < c0.ini || t >= c0.ini + c0.dur) continue;
+      if (trs.some(tr => tr.p === c0 || tr.c === c0)) continue;
+      const lt = t - c0.ini, c = MV.enMomento(c0, lt);
       if (c.tipo === "texto") dibujarTexto(ctx, W, H, c, lt);
-      else { const s = obtenerFuente(c, lt); if (s) dibujarVisual(ctx, W, H, c, s.fuente, s.w, s.h, lt); }
+      else if (c.tipo === "censura") dibujarCensura(ctx, W, H, c);
+      else { const s = obtenerFuente(c0, lt); if (s) dibujarVisual(ctx, W, H, c, s.fuente, s.w, s.h, lt); }
     }
+    for (const tr of trs) dibujarTransicion(ctx, W, H, tr, t, obtenerFuente);
   }
   if (!proyecto.subs.oculto) dibujarSubtitulo(ctx, W, H, proyecto.subs, t);
   ctx.restore();
+}
+
+let capasTr = null;
+function capaTr(i, W, H) {
+  capasTr = capasTr || [document.createElement("canvas"), document.createElement("canvas")];
+  const c = capasTr[i]; if (c.width !== W || c.height !== H) { c.width = W; c.height = H; }
+  const g = c.getContext("2d"); g.setTransform(1, 0, 0, 1, 0, 0); g.globalAlpha = 1; g.filter = "none"; g.clearRect(0, 0, W, H);
+  return [c, g];
+}
+function dibujarTransicion(ctx, W, H, tr, t, obtenerFuente) {
+  const k = Math.max(0, Math.min(1, (t - tr.ini) / Math.max(1e-6, tr.fin - tr.ini)));
+  const e = k < 0.5 ? 4 * k * k * k : 1 - Math.pow(-2 * k + 2, 3) / 2;
+  const capa = (i, c0, lt) => {
+    const [cv, g] = capaTr(i, W, H); const c = MV.enMomento(c0, lt);
+    const s = obtenerFuente(c0, lt); if (s) dibujarVisual(g, W, H, c, s.fuente, s.w, s.h, lt);
+    return cv;
+  };
+  const A = capa(0, tr.p, Math.min(tr.p.dur - 0.001, t - tr.p.ini)), B = capa(1, tr.c, Math.max(0, t - tr.c.ini));
+  const dib = (cv, alfa = 1, f) => { ctx.save(); ctx.globalAlpha = alfa; if (f) f(); ctx.drawImage(cv, 0, 0); ctx.restore(); };
+  const escalar = (s, r = 0) => () => { ctx.translate(W / 2, H / 2); ctx.rotate(r); ctx.scale(s, s); ctx.translate(-W / 2, -H / 2); };
+  switch (tr.tipo) {
+    case "negro": case "blanco": {
+      ctx.save(); ctx.fillStyle = tr.tipo === "negro" ? "#000" : "#fff";
+      if (k < 0.5) { dib(A); ctx.globalAlpha = k * 2; ctx.fillRect(0, 0, W, H); }
+      else { dib(B); ctx.globalAlpha = (1 - k) * 2; ctx.fillRect(0, 0, W, H); }
+      ctx.restore(); break;
+    }
+    case "deslizarIzq": dib(A); dib(B, 1, () => ctx.translate(W * (1 - e), 0)); break;
+    case "deslizarArriba": dib(A); dib(B, 1, () => ctx.translate(0, H * (1 - e))); break;
+    case "empujar": dib(A, 1, () => ctx.translate(-W * e, 0)); dib(B, 1, () => ctx.translate(W * (1 - e), 0)); break;
+    case "zoom": dib(A, 1 - e, escalar(1 + e * 0.6)); dib(B, e, escalar(1.4 - 0.4 * e)); break;
+    case "zoomAfuera": dib(A, 1 - e, escalar(1 - e * 0.4)); dib(B, e, escalar(0.7 + 0.3 * e)); break;
+    case "barrido": dib(A); dib(B, 1, () => { ctx.beginPath(); ctx.rect(0, 0, W * e, H); ctx.clip(); }); break;
+    case "circulo": dib(A); dib(B, 1, () => { ctx.beginPath(); ctx.arc(W / 2, H / 2, Math.hypot(W, H) / 2 * e, 0, Math.PI * 2); ctx.clip(); }); break;
+    case "persiana": dib(A); dib(B, 1, () => { ctx.beginPath(); const n = 8, h = H / n; for (let i = 0; i < n; i++) ctx.rect(0, i * h, W, h * e); ctx.clip(); }); break;
+    case "desenfoque": { const b = (k < 0.5 ? k : 1 - k) * 2 * 30 * W / 1080; dib(k < 0.5 ? A : B, 1, () => { ctx.filter = `blur(${b}px)`; }); break; }
+    case "girar": dib(A, 1 - e, escalar(1 - 0.5 * e, e * Math.PI / 2)); dib(B, e, escalar(0.5 + 0.5 * e, -(1 - e) * Math.PI / 2)); break;
+    default: dib(A); dib(B, e); // fundido
+  }
 }
 
 /** Fuente para la vista previa: el reproductor del clip o la imagen. */
@@ -267,6 +399,7 @@ export function cajaDe(ctx, proyecto, clip) {
     const h = px * 1.18 * ls.length;
     return { cx: clip.x * W, cy: clip.y * H, w: w * clip.escala, h: h * clip.escala };
   }
+  if (clip.tipo === "censura") return { cx: clip.x * W, cy: clip.y * H, w: clip.ancho * W * clip.escala, h: clip.alto * H * clip.escala };
   const m = M.ficha(clip.medioId);
   const sw = m?.ancho || W, sh = m?.alto || H;
   const k0 = clip.ajuste !== "ajustar" ? Math.max(W / sw, H / sh) : Math.min(W / sw, H / sh);

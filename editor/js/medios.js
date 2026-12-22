@@ -9,7 +9,7 @@ const sonidos = new Map(); // medioId -> AudioBuffer (para exportar y sincroniza
 export function tipoDe(file) {
   const t = file.type || "";
   if (t.startsWith("video/") || /\.(mp4|mov|webm|m4v|mkv)$/i.test(file.name)) return "video";
-  if (t.startsWith("image/") || /\.(jpe?g|png|webp|gif|avif)$/i.test(file.name)) return "imagen";
+  if (t.startsWith("image/") || /\.(jpe?g|png|webp|gif|avif|svg)$/i.test(file.name)) return "imagen";
   if (t.startsWith("audio/") || /\.(mp3|wav|m4a|aac|ogg|opus|flac)$/i.test(file.name)) return "audio";
   return null;
 }
@@ -24,12 +24,42 @@ async function miniatura(fuente, w, h) {
   return new Promise(ok => c.toBlob(ok, "image/jpeg", 0.7));
 }
 
+const esSvg = (f) => f.type === "image/svg+xml" || /\.svg$/i.test(f.name);
+
+/** Pasa un SVG a PNG grande y nítido (lado largo 2048 px), con fondo transparente. */
+async function svgAPng(file) {
+  const texto = await file.text();
+  const doc = new DOMParser().parseFromString(texto, "image/svg+xml");
+  const svg = doc.documentElement;
+  if (!svg || svg.nodeName.toLowerCase() !== "svg") throw new Error(`${file.name}: el SVG está dañado`);
+  const num = (v) => { const n = parseFloat(v); return /%$/.test(v || "") || !(n > 0) ? 0 : n; };
+  const vb = (svg.getAttribute("viewBox") || "").trim().split(/[\s,]+/).map(Number);
+  let w = num(svg.getAttribute("width")), h = num(svg.getAttribute("height"));
+  if (vb.length === 4 && vb[2] > 0 && vb[3] > 0) { if (!w && !h) { w = vb[2]; h = vb[3]; } else if (!w) w = h * vb[2] / vb[3]; else if (!h) h = w * vb[3] / vb[2]; }
+  if (!w || !h) { w = w || h || 1024; h = h || w; }
+  if (!svg.getAttribute("viewBox")) svg.setAttribute("viewBox", `0 0 ${w} ${h}`);
+  const k = 2048 / Math.max(w, h);
+  const W = Math.round(w * k), H = Math.round(h * k);
+  svg.setAttribute("width", W); svg.setAttribute("height", H);
+  if (!svg.getAttribute("xmlns")) svg.setAttribute("xmlns", "http://www.w3.org/2000/svg");
+  const url = URL.createObjectURL(new Blob([new XMLSerializer().serializeToString(svg)], { type: "image/svg+xml" }));
+  try {
+    const img = new Image(); img.src = url; await img.decode();
+    const c = document.createElement("canvas"); c.width = W; c.height = H;
+    c.getContext("2d").drawImage(img, 0, 0, W, H);
+    const png = await new Promise(ok => c.toBlob(ok, "image/png"));
+    return new File([png], file.name.replace(/\.svg$/i, "") + ".png", { type: "image/png" });
+  } finally { URL.revokeObjectURL(url); }
+}
+
 /** Suma un archivo a la biblioteca. Devuelve su ficha. */
 export async function importar(file) {
+  const nombreOriginal = file.name;
+  if (esSvg(file)) file = await svgAPng(file);
   const tipo = tipoDe(file);
   if (!tipo) throw new Error(`${file.name}: ese tipo de archivo no se puede usar`);
   const url = URL.createObjectURL(file);
-  const m = { id: P.uid(), nombre: file.name, tipo, dur: 0, ancho: 0, alto: 0, blob: file, mini: null, creado: Date.now() };
+  const m = { id: P.uid(), nombre: nombreOriginal, tipo, dur: 0, ancho: 0, alto: 0, blob: file, mini: null, creado: Date.now() };
   if (tipo === "video") {
     const v = document.createElement("video"); v.muted = true; v.preload = "auto"; v.playsInline = true; v.src = url;
     await esperar(v, "loadeddata");
@@ -109,4 +139,12 @@ export async function sonido(id, ctx) {
   try { buf = await ac.decodeAudioData(await e.meta.blob.arrayBuffer()); } catch { buf = null; }
   sonidos.set(id, buf);
   return buf;
+}
+
+/** Borra un archivo de la biblioteca y del dispositivo. */
+export async function borrar(id) {
+  const e = cache.get(id);
+  if (e) { URL.revokeObjectURL(e.url); cache.delete(id); }
+  sonidos.delete(id);
+  await P.borrarMedio(id);
 }

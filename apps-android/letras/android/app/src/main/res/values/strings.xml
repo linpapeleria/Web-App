@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Letras Todo en Uno</string>
+    <string name="title_activity_main">Letras Todo en Uno</string>
+    <string name="package_name">com.linpapeleria.letras</string>
+    <string name="custom_url_scheme">com.linpapeleria.letras</string>
+</resources>

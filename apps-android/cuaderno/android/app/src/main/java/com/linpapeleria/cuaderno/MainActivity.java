@@ -19,6 +19,7 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        registerPlugin(Guardar.class);
         super.onCreate(savedInstanceState);
         EdgeToEdge.enable(this);
         // si Android rearma la app (desde recientes o después de cerrarla para liberar memoria)

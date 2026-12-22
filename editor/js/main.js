@@ -6,8 +6,12 @@ import * as L from "./letras.js";
 import * as S from "./subs.js";
 import { crearLinea } from "./linea.js";
 import { exportar, cuadroPng } from "./exportar.js";
-import { NATIVO, guardarArchivo, leerCompartido } from "./nativo.js";
+import { NATIVO, guardarArchivo, guardarVarios, leerCompartido } from "./nativo.js";
 import * as T from "./traer.js";
+import * as G from "./grabar.js";
+import * as TD from "./tanda.js";
+import * as MV from "./movimiento.js";
+import { tomarPendientes } from "./al-editor.js";
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, props = {}, ...hijos) => {
@@ -41,13 +45,28 @@ function dibujarFormatos() {
       el("b", {}, f.nombre), el("small", {}, f.uso)));
   }
 }
+function dibujarFormatosImg() {
+  const c = $("formatosImg"); c.innerHTML = "";
+  for (const f of P.IMAGENES) {
+    const k = 48 / Math.max(f.ancho, f.alto);
+    c.append(el("button", { class: "formato" + (f.paginas > 1 ? " img" : ""), onclick: () => crearImagenes(f) },
+      el("div", { class: "forma", style: `width:${f.ancho * k * (f.paginas > 1 ? 1.6 : 1)}px;height:${f.alto * k}px` }),
+      el("b", {}, f.nombre), el("small", {}, f.uso)));
+  }
+}
+async function crearImagenes(f) {
+  const p = P.proyectoNuevo(f, f.paginas > 1 ? "Carrusel sin nombre" : f.nombre + " sin nombre");
+  p.imagenes = true; p.paginas = f.paginas; p.fondo = "#ffffff";
+  await P.guardarProyecto(p);
+  abrir(p.id);
+}
 async function dibujarProyectos() {
   const c = $("proyectos"); c.innerHTML = "";
   const l = await P.listarProyectos();
   if (!l.length) c.append(el("div", { class: "vacio" }, "Todavía no hay proyectos."));
   for (const p of l) {
     const d = el("div", { class: "proyecto", onclick: () => abrir(p.id) },
-      el("b", {}, p.nombre), el("small", {}, `${p.ancho}×${p.alto} · ${new Date(p.editado).toLocaleDateString("es-AR")}`),
+      el("b", {}, p.nombre), el("small", {}, `${p.imagenes ? (p.paginas > 1 ? p.paginas + " páginas · " : "Imagen · ") : ""}${p.ancho}×${p.alto} · ${new Date(p.editado).toLocaleDateString("es-AR")}`),
       el("button", { class: "ico mas", title: "Más", onclick: (e) => { e.stopPropagation(); menuProyecto(p); } }, "⋯"));
     c.append(d);
   }
@@ -85,7 +104,9 @@ async function abrir(id) {
     alZoom: (v) => { $("zoom").value = v; },
   });
   if (!esCelu()) abrirPanel("archivos"); else cerrarPaneles();
-  ajustarMarco(); todo();
+  $("transporte").classList.toggle("oculto", !!p.imagenes); $("paginador").classList.toggle("oculto", !p.imagenes);
+  if (p.imagenes) estado.t = P.PAG / 2;
+  ajustarMarco(); todo(); dibujarPaginador();
   dibujarBiblioteca();
 }
 function volver() {
@@ -93,7 +114,7 @@ function volver() {
   guardarYa();
   $("editor").classList.add("oculto"); $("inicio").classList.remove("oculto");
   estado.proyecto = null;
-  dibujarProyectos();
+  dibujarProyectos(); dibujarPlantillas();
 }
 $("volver").onclick = () => history.back();
 window.addEventListener("popstate", () => { if (estado.proyecto) volver(); });
@@ -102,8 +123,21 @@ window.addEventListener("popstate", () => { if (estado.proyecto) volver(); });
 let tGuardar = 0;
 function guardar() { clearTimeout(tGuardar); tGuardar = setTimeout(guardarYa, 700); }
 function guardarYa() { clearTimeout(tGuardar); if (estado.proyecto) P.guardarProyecto(estado.proyecto).catch(e => aviso("No se pudo guardar: " + e.message)); }
+/* fotogramas clave: los valores del clip siguen al cursor, y al cambiarlos se guarda un fotograma */
+function syncClave(c) {
+  if (!c?.claves?.length) return;
+  const lt = estado.t - c.ini; if (lt < 0 || lt > c.dur) return;
+  const v = MV.valoresClave(c, lt); for (const p of MV.PROPS) c[p] = v[p];
+}
+function autoClave(c) {
+  if (!c?.claves?.length) return false;
+  const lt = estado.t - c.ini; if (lt < 0 || lt > c.dur) return false;
+  const v = MV.valoresClave(c, lt);
+  if (MV.PROPS.some(p => Math.abs((c[p] ?? 0) - v[p]) > 1e-4)) { MV.fijarClave(c, lt); return true; }
+  return false;
+}
 function cambio(fn) {
-  if (fn) { estado.historial(); fn(); }
+  if (fn) { estado.historial(); fn(); autoClave(clipSel()); }
   guardar(); todo();
 }
 function todo() {
@@ -160,17 +194,26 @@ function clipsActivos(t) {
 function sincronizarMedios(forzar = false) {
   const p = estado.proyecto, t = estado.t;
   const activos = new Set();
+  const quietos = new Map(MV.congeladosEn(p, t).map(x => [x.c.id, x.lt]));
   for (const pi of p.pistas) for (const c of pi.clips) {
     if (c.tipo !== "video" && c.tipo !== "audio") continue;
     const el = c.tipo === "video" ? M.videoDe(c) : M.audioDe(c);
     if (!el) continue;
+    if (quietos.has(c.id) && (t < c.ini || t >= c.ini + c.dur)) {
+      // quieto en una transición: primer o último cuadro
+      if (!el.paused) el.pause();
+      const fq = MV.tiempoFuente(c, quietos.get(c.id));
+      if (Math.abs(el.currentTime - fq) > 0.04) { el.currentTime = fq; el.addEventListener("seeked", dibujarVista, { once: true }); }
+      continue;
+    }
     const activo = t >= c.ini && t < c.ini + c.dur && !(pi.tipo === "visual" && pi.oculta && c.tipo === "video" && c.vol === 0);
     if (!activo) { if (!el.paused) el.pause(); continue; }
     activos.add(c.id);
-    const fuente = c.entrada + (t - c.ini) * c.vel;
-    const mudo = pi.muda || c.vol === 0;
+    const fuente = MV.tiempoFuente(c, t - c.ini);
+    const mudo = pi.muda || c.vol === 0 || !!c.rampa;
     el.muted = mudo; el.volume = Math.min(1, c.vol);
-    if (el.playbackRate !== c.vel) el.playbackRate = c.vel;
+    const vel = Math.max(0.0625, Math.min(16, MV.velEn(c, t - c.ini)));
+    if (Math.abs(el.playbackRate - vel) > 0.01) el.playbackRate = vel;
     if (estado.reproduciendo) {
       if (el.paused) { el.currentTime = fuente; el.play().catch(() => {}); }
       else if (Math.abs(el.currentTime - fuente) > 0.3) el.currentTime = fuente;
@@ -212,6 +255,8 @@ function irA(t, sinRedibujar) {
   if (!estado.reproduciendo) sincronizarMedios();
   dibujarVista(); actualizarTiempos();
   if (marcarSubActual) marcarSubActual();
+  if (estado.proyecto?.imagenes) dibujarPaginador();
+  const sc = $("secClaves"), cs = clipSel(); if (sc && cs && !estado.reproduciendo) sc.replaceWith(seccionClaves(cs));
 }
 
 /* ===================== Tocar y mover en la vista ===================== */
@@ -219,7 +264,7 @@ function clipEnPunto(x, y) {
   const lista = [];
   for (const pi of estado.proyecto.pistas) if (pi.tipo === "visual" && !pi.oculta) for (const c of pi.clips) if (estado.t >= c.ini && estado.t < c.ini + c.dur) lista.push(c);
   for (let i = lista.length - 1; i >= 0; i--) {
-    const c = lista[i], b = R.cajaDe(ctx, estado.proyecto, c);
+    const c = lista[i], b = R.cajaDe(ctx, estado.proyecto, MV.enMomento(c, estado.t - c.ini));
     const a = -(c.rot || 0) * Math.PI / 180, dx = x - b.cx, dy = y - b.cy;
     const rx = dx * Math.cos(a) - dy * Math.sin(a), ry = dx * Math.sin(a) + dy * Math.cos(a);
     if (Math.abs(rx) <= b.w / 2 && Math.abs(ry) <= b.h / 2) return c;
@@ -230,7 +275,8 @@ function clipSel() { const r = estado.sel && !String(estado.sel).startsWith("sub
 function marcarSeleccion() {
   const c = clipSel(), s = $("seleccion");
   if (!c || c.tipo === "audio" || estado.t < c.ini || estado.t >= c.ini + c.dur) return s.classList.add("oculto");
-  const b = R.cajaDe(ctx, estado.proyecto, c), k = $("marco").clientWidth / vista.width;
+  if (!tocando && !estado.arrastrando) syncClave(c);
+  const b = R.cajaDe(ctx, estado.proyecto, MV.enMomento(c, estado.t - c.ini)), k = $("marco").clientWidth / vista.width;
   s.classList.remove("oculto");
   s.style.width = b.w * k + "px"; s.style.height = b.h * k + "px";
   s.style.left = (b.cx - b.w / 2) * k + "px"; s.style.top = (b.cy - b.h / 2) * k + "px";
@@ -253,6 +299,7 @@ function marcarSeleccion() {
     }
     if (!c) return;
     const b = R.cajaDe(ctx, estado.proyecto, c);
+    estado.arrastrando = true;
     inicio = { modo, c, p: punto(e), x: c.x, y: c.y, escala: c.escala, rot: c.rot || 0, cx: b.cx, cy: b.cy, guardado: false, d0: 0 };
     if (dedos.size === 2) { const [a, bb] = [...dedos.values()]; inicio.modo = "pellizco"; inicio.d0 = Math.hypot(a[0] - bb[0], a[1] - bb[1]); inicio.ang0 = Math.atan2(bb[1] - a[1], bb[0] - a[0]); }
   });
@@ -278,12 +325,13 @@ function marcarSeleccion() {
       c.escala = Math.max(0.05, inicio.escala * Math.hypot(a[0] - b[0], a[1] - b[1]) / Math.max(1, inicio.d0));
       c.rot = Math.round(inicio.rot + (Math.atan2(b[1] - a[1], b[0] - a[0]) - inicio.ang0) * 180 / Math.PI);
     }
+    autoClave(c);
     dibujarVista();
   });
-  const fin = (e) => { dedos.delete(e.pointerId); if (inicio && dedos.size === 0) { if (inicio.guardado) { guardar(); dibujarInspector(); } inicio = null; } };
+  const fin = (e) => { dedos.delete(e.pointerId); if (dedos.size === 0) estado.arrastrando = false; if (inicio && dedos.size === 0) { if (inicio.guardado) { guardar(); dibujarInspector(); linea.dibujar(); } inicio = null; } };
   marco.addEventListener("pointerup", fin); marco.addEventListener("pointercancel", fin);
   marco.addEventListener("dblclick", () => { if (clipSel()) abrirInspector(); });
-  marco.addEventListener("wheel", (e) => { const c = clipSel(); if (!c) return; e.preventDefault(); estado.historial(); c.escala = Math.max(0.05, c.escala * (e.deltaY < 0 ? 1.06 : 0.94)); dibujarVista(); guardar(); }, { passive: false });
+  marco.addEventListener("wheel", (e) => { const c = clipSel(); if (!c) return; e.preventDefault(); estado.historial(); c.escala = Math.max(0.05, c.escala * (e.deltaY < 0 ? 1.06 : 0.94)); autoClave(c); dibujarVista(); guardar(); }, { passive: false });
 })();
 
 /* ===================== Selección ===================== */
@@ -295,6 +343,11 @@ function seleccionar(id) {
 function abrirInspector() { $("inspector").classList.add("abierto"); cerrarPaneles(); }
 function cerrarInspector() { $("inspector").classList.remove("abierto"); }
 $("cerrarInsp").onclick = cerrarInspector;
+$("espejarSel").onclick = () => {
+  const c = clipSel();
+  if (!c || !["video", "imagen", "texto"].includes(c.tipo)) return aviso("Tocá un video, foto o texto primero");
+  cambio(() => { c.espejoH = !c.espejoH; });
+};
 $("editarSel").onclick = () => { if (!estado.sel) return aviso("Tocá un clip primero"); abrirInspector(); };
 
 /* ===================== Paneles ===================== */
@@ -304,6 +357,7 @@ function abrirPanel(nombre) {
   if (nombre === "subtitulos") dibujarSubs();
   if (nombre === "herramientas") dibujarHerramientas();
   if (nombre === "textos") dibujarTextos();
+  if (nombre === "grabar") dibujarGrabar();
   if (esCelu()) cerrarInspector();
 }
 function cerrarPaneles() {
@@ -318,19 +372,50 @@ document.querySelectorAll("#pestanas button").forEach(b => b.onclick = () => {
 ["escenario", "linea"].forEach(id => $(id).addEventListener("pointerdown", () => { if (esCelu()) cerrarPaneles(); }));
 
 /* ===================== Archivos ===================== */
+let eligiendo = null; // Set de ids cuando se eligen archivos para borrar
 async function dibujarBiblioteca() {
   const c = $("biblioteca"); c.innerHTML = "";
   const lista = (await P.listarMedios()).sort((a, b) => b.creado - a.creado);
+  const barra = el("div", { class: "fila", style: "grid-column:1/-1;justify-content:space-between" });
+  if (lista.length) {
+    if (!eligiendo) barra.append(el("span", { class: "aviso-chico" }, `${lista.length} archivos`), el("button", { class: "chico", onclick: () => { eligiendo = new Set(); dibujarBiblioteca(); } }, "Elegir para borrar"));
+    else barra.append(
+      el("button", { class: "chico", onclick: () => { eligiendo = eligiendo.size === lista.length ? new Set() : new Set(lista.map(m => m.id)); dibujarBiblioteca(); } }, eligiendo.size === lista.length ? "Ninguno" : "Todos"),
+      el("button", { class: "chico", onclick: () => { eligiendo = null; dibujarBiblioteca(); } }, "Cancelar"),
+      el("button", { class: "chico peligro", onclick: () => borrarElegidos(lista) }, `Borrar ${eligiendo.size || ""}`.trim()));
+    c.append(barra);
+  }
   if (!lista.length) c.append(el("div", { class: "vacio", style: "grid-column:1/-1" }, "Todavía no subiste nada."));
   for (const m of lista) {
     const u = M.miniUrl(m);
-    const d = el("div", { class: "medio", style: u ? `background-image:url(${u})` : "", onclick: () => sumarMedio(m) },
+    const elegido = eligiendo?.has(m.id);
+    const d = el("div", { class: "medio" + (elegido ? " sel" : ""), style: u ? `background-image:url(${u})` : "", onclick: () => {
+        if (eligiendo) { elegido ? eligiendo.delete(m.id) : eligiendo.add(m.id); dibujarBiblioteca(); } else sumarMedio(m);
+      } },
       el("span", { class: "tipo" }, m.tipo === "video" ? "🎬" : m.tipo === "imagen" ? "🖼" : "🎵"),
       m.tipo !== "imagen" ? el("small", {}, fmt(m.dur)) : null,
       m.tipo === "audio" ? el("span", { class: "nom" }, m.nombre) : null,
+      eligiendo ? el("span", { class: "tilde" }, elegido ? "✓" : "") :
       m.tipo !== "audio" ? el("button", { class: "enc", onclick: (e) => { e.stopPropagation(); sumarMedio(m, true); } }, "Encima") : null);
     c.append(d);
   }
+}
+async function borrarElegidos(lista) {
+  if (!eligiendo?.size) return aviso("Elegí qué borrar");
+  const ids = [...eligiendo];
+  const usados = estado.proyecto ? ids.filter(id => estado.proyecto.pistas.some(pi => pi.clips.some(c => c.medioId === id))) : [];
+  const txt = `¿Borrar ${ids.length} ${ids.length === 1 ? "archivo" : "archivos"}?` + " Si los usaste en algún video, también salen de ahí.";
+  if (!confirm(txt)) return;
+  if (usados.length) cambio(() => { for (const pi of estado.proyecto.pistas) pi.clips = pi.clips.filter(c => !ids.includes(c.medioId)); });
+  // también de los otros proyectos, así no quedan huecos
+  for (const q of await P.listarProyectos()) {
+    if (q.id === estado.proyecto?.id) continue;
+    let cambiado = false;
+    for (const pi of q.pistas) { const antes = pi.clips.length; pi.clips = pi.clips.filter(c => !ids.includes(c.medioId)); if (pi.clips.length !== antes) cambiado = true; }
+    if (cambiado) await P.guardarProyecto(q);
+  }
+  for (const id of ids) await M.borrar(id);
+  eligiendo = null; aviso("Borrados"); dibujarBiblioteca();
 }
 $("subir").onchange = async (e) => {
   const files = [...e.target.files]; e.target.value = "";
@@ -354,8 +439,102 @@ function pistaLibre(tipo, ini, dur, preferida) {
   if (tipo === "visual") estado.proyecto.pistas.splice(estado.proyecto.pistas.lastIndexOf(ps[ps.length - 1]) + 1, 0, n); else estado.proyecto.pistas.push(n);
   return n;
 }
+/* ===================== Fotogramas clave y congelar ===================== */
+function seccionClaves(c) {
+  const lt = estado.t - c.ini, dentro = lt >= 0 && lt <= c.dur, ahora = () => estado.t - c.ini;
+  const ks = c.claves || [], aca = MV.claveEn(c, lt);
+  const prev = [...ks].reverse().find(k => k.t < lt - 1 / 60), sig2 = ks.find(k => k.t > lt + 1 / 60);
+  const ir = (k) => irA(c.ini + k.t + 0.0005);
+  const box = el("details", { class: "mas-ajustes", id: "secClaves", open: true }, el("summary", {}, `Fotogramas clave${ks.length ? " · " + ks.length : ""}`),
+    el("div", { class: "fila" },
+      el("button", { class: "chico", disabled: !prev, onclick: () => prev && ir(prev) }, "‹"),
+      aca ? el("button", { class: "chico peligro", onclick: () => cambio(() => { c.claves = ks.filter(k => k !== aca); }) }, "◆ Quitar")
+        : el("button", { class: "chico activo", disabled: !dentro, onclick: () => cambio(() => { MV.fijarClave(c, ahora()); }) }, "◆ Agregar acá"),
+      el("button", { class: "chico", disabled: !sig2, onclick: () => sig2 && ir(sig2) }, "›"),
+      ks.length ? el("button", { class: "chico", onclick: () => cambio(() => { c.claves = []; }) }, "Quitar todos") : null),
+    el("div", { class: "aviso-chico" }, ks.length ? "Mové el cursor y cambiá posición, tamaño, giro u opacidad: se guarda otro fotograma solo." : "Agregá uno, mové el cursor y cambiá el clip: se anima entre los dos."));
+  const tramo = aca || prev;
+  if (tramo && ks.indexOf(tramo) < ks.length - 1) box.append(grupo("Movimiento hasta el próximo", segmentos(Object.entries(MV.CURVAS_CLAVE), tramo.curva || "suave", v => tramo.curva = v)));
+  return box;
+}
+async function congelarCuadro(c) {
+  const t = estado.t;
+  if (t <= c.ini + 0.05 || t >= c.ini + c.dur - 0.05) return aviso("Poné el cursor en el medio del video");
+  pausar();
+  const v = M.videoDe(c); if (!v || v.readyState < 2) return aviso("Esperá a que cargue el video");
+  const cv = document.createElement("canvas"); cv.width = v.videoWidth; cv.height = v.videoHeight;
+  cv.getContext("2d").drawImage(v, 0, 0);
+  const b = await new Promise(ok => cv.toBlob(ok, "image/png"));
+  const m = await M.importar(new File([b], `Cuadro ${fmt(t)}.png`, { type: "image/png" }));
+  const DUR = 2;
+  cambio(() => {
+    const { pista } = P.buscarClip(estado.proyecto, c.id);
+    const corte = t - c.ini;
+    const resto = JSON.parse(JSON.stringify(c)); resto.id = P.uid();
+    resto.ini = t + DUR; resto.dur = c.dur - corte; resto.entrada = MV.tiempoFuente(c, corte); resto.animEntrada = ""; resto.fadeIn = 0; resto.claves = []; resto.rampa = "";
+    for (const x of pista.clips) if (x !== c && x.ini >= c.ini + c.dur - 0.01) x.ini += DUR;
+    c.dur = corte; c.animSalida = ""; c.fadeOut = 0; c.rampa = "";
+    const quieto = P.clipBase("imagen", { medioId: m.id, ini: t, dur: DUR, x: c.x, y: c.y, escala: c.escala, rot: c.rot, ajuste: c.ajuste, espejoH: c.espejoH, espejoV: c.espejoV, filtro: JSON.parse(JSON.stringify(c.filtro)) });
+    pista.clips.push(quieto, resto); estado.sel = quieto.id;
+  });
+  dibujarBiblioteca(); aviso("Cuadro congelado por 2 s");
+}
+
+/* ===================== Páginas (carruseles, posts, historias) ===================== */
+const PAG = P.PAG;
+const paginaActual = () => Math.max(0, Math.min((estado.proyecto.paginas || 1) - 1, Math.floor(estado.t / PAG)));
+function enPagina(c) {
+  if (!estado.proyecto?.imagenes) return c;
+  c.ini = paginaActual() * PAG; c.dur = PAG; c.zoomLento = 0; c.animSalida = "";
+  return c;
+}
+function irPagina(i) {
+  const p = estado.proyecto; i = Math.max(0, Math.min(p.paginas - 1, i));
+  pausar(); irA(i * PAG + PAG / 2); dibujarPaginador();
+}
+function dibujarPaginador() {
+  const p = estado.proyecto; if (!p?.imagenes) return;
+  $("pagTexto").textContent = `${paginaActual() + 1} / ${p.paginas}`;
+  $("pagAnt").disabled = paginaActual() === 0; $("pagSig").disabled = paginaActual() >= p.paginas - 1;
+  $("pagBorrar").disabled = p.paginas <= 1;
+}
+function clipsDePagina(i) {
+  const a = i * PAG, b = a + PAG, r = [];
+  for (const pi of estado.proyecto.pistas) for (const c of pi.clips) if (c.ini < b - 0.01 && c.ini + c.dur > a + 0.01) r.push({ pi, c });
+  return r;
+}
+function nuevaPagina(copiar) {
+  const i = paginaActual();
+  cambio(() => {
+    const p = estado.proyecto, desde = (i + 1) * PAG;
+    // correr lo que viene después
+    for (const pi of p.pistas) for (const c of pi.clips) if (c.ini >= desde - 0.01) c.ini += PAG;
+    if (copiar) for (const { pi, c } of clipsDePagina(i)) { const n = JSON.parse(JSON.stringify(c)); n.id = P.uid(); n.ini = desde; n.dur = PAG; pi.clips.push(n); }
+    p.paginas++;
+  });
+  irPagina(i + 1);
+}
+function borrarPagina() {
+  const p = estado.proyecto; if (p.paginas <= 1) return;
+  const i = paginaActual();
+  if (clipsDePagina(i).length && !confirm(`¿Borrar la página ${i + 1}?`)) return;
+  cambio(() => {
+    const a = i * PAG, b = a + PAG;
+    for (const pi of p.pistas) pi.clips = pi.clips.filter(c => !(c.ini >= a - 0.01 && c.ini + c.dur <= b + 0.01));
+    for (const pi of p.pistas) for (const c of pi.clips) if (c.ini >= b - 0.01) c.ini -= PAG;
+    p.paginas--;
+  });
+  irPagina(Math.min(i, p.paginas - 1));
+}
+$("pagAnt").onclick = () => irPagina(paginaActual() - 1);
+$("pagSig").onclick = () => irPagina(paginaActual() + 1);
+$("pagNueva").onclick = () => nuevaPagina(false);
+$("pagCopiar").onclick = () => nuevaPagina(true);
+$("pagBorrar").onclick = borrarPagina;
+
 async function sumarMedio(m, encima = false, enTanda = false) {
   if (!estado.proyecto) return;
+  if (/\.svg$/i.test(m.nombre)) encima = true; // logos y dibujos van encima del video
   await M.cargar(m.id);
   const p = estado.proyecto;
   const run = () => {
@@ -369,7 +548,8 @@ async function sumarMedio(m, encima = false, enTanda = false) {
       const principal = p.pistas.find(x => x.tipo === "visual");
       const dur = m.tipo === "imagen" ? 4 : m.dur;
       c = P.clipBase(m.tipo, { medioId: m.id, dur });
-      if (encima) { const pi = pistaLibre("visual", estado.t, dur, pistaPor("Encima", "visual")); c.ini = estado.t; c.ajuste = "ajustar"; c.escala = 0.8; pi.clips.push(c); }
+      if (p.imagenes) { enPagina(c); const pi = pistaLibre("visual", c.ini, c.dur, encima ? pistaPor("Encima", "visual") : principal); if (encima || pi !== principal) { c.ajuste = "ajustar"; c.escala = 0.8; } pi.clips.push(c); }
+      else if (encima) { const pi = pistaLibre("visual", estado.t, dur, pistaPor("Encima", "visual")); c.ini = estado.t; c.ajuste = "ajustar"; c.escala = 0.8; pi.clips.push(c); }
       else { c.ini = finDe(principal); principal.clips.push(c); }
     }
     if (!enTanda) estado.sel = c.id;
@@ -440,6 +620,14 @@ async function guardarTraido(sumar) {
   aviso(fallas ? `Listo. ${fallas} no se pudieron traer.` : "Listo", 3500);
   dibujarBiblioteca();
 }
+/** Grabaciones que manda el Cuaderno desde la misma página web. */
+async function recibirDeOtraApp() {
+  let fs = []; try { fs = await tomarPendientes(); } catch { return; }
+  if (!fs.length) return;
+  let n = 0;
+  for (const f of fs) { aviso(`Sumando ${++n} de ${fs.length}…`, 0); try { const m = await M.importar(f); if (estado.proyecto) await sumarMedio(m, false, true); } catch (e) { aviso(e.message, 4000); } }
+  aviso(estado.proyecto ? "Listo: está en tu video y en Archivos" : "Listo: está en Archivos de cualquier proyecto", 4000); dibujarBiblioteca();
+}
 async function recibirCompartido() {
   const c = await leerCompartido(); if (!c) return;
   if (c.archivos.length) {
@@ -468,16 +656,34 @@ function dibujarTextos() {
     if (e.t.borde) b.style.webkitTextStroke = "1px #000";
     c.append(b);
   }
+  c.append(el("button", { class: "estilo-texto censura", onclick: sumarCensura }, "▒ Censurar una zona"));
   const mias = L.todas().filter(l => l.mia);
   $("misLetras").textContent = mias.length ? "Tus letras: " + mias.map(l => l.nombre).join(", ") : "";
 }
 function sumarTexto(extra) {
   cambio(() => {
-    const c = P.clipTexto({ ...extra, ini: estado.t });
+    const c = enPagina(P.clipTexto({ ...extra, ini: estado.t }));
     const pi = pistaLibre("visual", c.ini, c.dur, pistaPor("Textos", "visual"));
     pi.clips.push(c); estado.sel = c.id;
   });
   if (esCelu()) { cerrarPaneles(); abrirInspector(); }
+}
+function sumarCensura() {
+  cambio(() => {
+    const c = enPagina(P.clipCensura({ ini: estado.t }));
+    const pi = pistaLibre("visual", c.ini, c.dur, pistaPor("Encima", "visual"));
+    pi.clips.push(c); estado.sel = c.id;
+  });
+  if (esCelu()) { cerrarPaneles(); abrirInspector(); }
+  aviso("Movela arriba de lo que querés tapar");
+}
+function separarSonido(c) {
+  cambio(() => {
+    const a = P.clipBase("audio", { medioId: c.medioId, ini: c.ini, dur: c.dur, entrada: c.entrada, vel: c.vel, vol: c.vol || 1, fadeIn: c.fadeIn, fadeOut: c.fadeOut, limpieza: c.limpieza });
+    const pi = pistaLibre("audio", a.ini, a.dur, pistaPor("Música", "audio"));
+    pi.clips.push(a); c.vol = 0;
+  });
+  aviso("Listo: ahora el video y su sonido tienen velocidad propia");
 }
 $("subirLetra").onchange = async (e) => {
   const f = e.target.files[0]; e.target.value = ""; if (!f) return;
@@ -489,7 +695,7 @@ let tocando = false;
 function deslizador(nombre, valor, min, max, paso, mostrar, alCambiar) {
   const out = el("output", {}, mostrar(valor));
   const r = el("input", { type: "range", min, max, step: paso, value: valor });
-  r.addEventListener("input", () => { if (!tocando) { estado.historial(); tocando = true; } const v = +r.value; alCambiar(v); out.textContent = mostrar(v); dibujarVista(); });
+  r.addEventListener("input", () => { if (!tocando) { estado.historial(); tocando = true; } const v = +r.value; alCambiar(v); autoClave(clipSel()); out.textContent = mostrar(v); dibujarVista(); });
   r.addEventListener("change", () => { tocando = false; guardar(); linea.dibujar(); actualizarTiempos(); });
   r.addEventListener("dblclick", () => { const d = +r.defaultValue; });
   return el("label", { class: "deslizador" }, el("span", {}, nombre), r, out);
@@ -520,8 +726,19 @@ function dibujarInspector() {
   if (String(estado.sel).startsWith("sub:")) return inspectorSub(cuerpo, +estado.sel.slice(4));
   const c = clipSel();
   if (!c) { $("inspTitulo").textContent = "Ajustes"; cuerpo.append(el("div", { class: "vacio" }, "Tocá un clip para editarlo.")); return; }
-  $("inspTitulo").textContent = { video: "Video", imagen: "Foto", audio: "Audio", texto: "Texto" }[c.tipo];
-  const visual = c.tipo !== "audio";
+  $("inspTitulo").textContent = { video: "Video", imagen: "Foto", audio: "Audio", texto: "Texto", censura: "Zona tapada" }[c.tipo];
+  const visual = c.tipo !== "audio" && c.tipo !== "censura";
+  if (c.tipo === "censura") {
+    cuerpo.append(
+      grupo("Cómo se tapa", segmentos([["blur", "Borroso"], ["pixel", "Pixelado"], ["negro", "Color"]], c.modo, v => c.modo = v)),
+      c.modo === "negro" ? grupo("Color", color(c.color || "#000000", v => c.color = v)) : deslizador("Fuerza", c.fuerza, 0, 1, 0.01, pct, v => c.fuerza = v),
+      grupo("Forma", segmentos([["rect", "Rectángulo"], ["ovalo", "Óvalo"]], c.forma, v => c.forma = v)),
+      deslizador("Ancho", c.ancho, 0.03, 1, 0.01, pct, v => c.ancho = v),
+      deslizador("Alto", c.alto, 0.02, 1, 0.01, pct, v => c.alto = v),
+      deslizador("Girar", c.rot || 0, -180, 180, 1, v => v + "°", v => c.rot = v),
+      deslizador("Duración", c.dur, 0.3, 60, 0.1, v => v.toFixed(1) + " s", v => c.dur = v),
+      el("div", { class: "aviso-chico" }, "Arrastrala en la vista para ponerla arriba de lo que querés tapar."));
+  }
   if (c.tipo === "texto") {
     const ta = el("textarea", { rows: 3 }); ta.value = c.texto;
     ta.addEventListener("input", () => { if (!tocando) { estado.historial(); tocando = true; } c.texto = ta.value; dibujarVista(); });
@@ -542,6 +759,7 @@ function dibujarInspector() {
     cuerpo.append(deslizador("Aparece", c.fadeIn, 0, 3, 0.1, v => v.toFixed(1) + " s", v => c.fadeIn = v));
     cuerpo.append(deslizador("Se va", c.fadeOut, 0, 3, 0.1, v => v.toFixed(1) + " s", v => c.fadeOut = v));
     cuerpo.append(grupo("Limpieza básica de voz", segmentos([[false, "No"], [true, "Sí"]], !!c.limpieza, v => c.limpieza = v), el("div", { class: "aviso-chico" }, "Saca zumbidos graves y empareja el volumen. Se nota al exportar.")));
+    if (c.tipo === "video") cuerpo.append(grupo("", el("button", { class: "btn ancho", onclick: () => separarSonido(c) }, "Separar el sonido"), el("div", { class: "aviso-chico" }, "Así podés acelerar el video sin acelerar su sonido, o al revés.")));
     cuerpo.append(grupo("", el("button", { class: "btn ancho", onclick: () => usarParaSubs(c) }, "Usar esta voz para los subtítulos")));
   }
   if (c.tipo === "imagen" || c.tipo === "texto") cuerpo.append(deslizador("Duración", c.dur, 0.3, 30, 0.1, v => v.toFixed(1) + " s", v => c.dur = v));
@@ -557,9 +775,51 @@ function dibujarInspector() {
     const anims = Object.entries(R.ANIMACIONES).filter(([k]) => k !== "maquina" || c.tipo === "texto");
     cuerpo.append(grupo("Animación al entrar", selector(anims, c.animEntrada, v => c.animEntrada = v)));
     cuerpo.append(grupo("Animación al salir", selector(anims.filter(([k]) => k !== "maquina"), c.animSalida, v => c.animSalida = v)));
+    if (c.animEntrada) cuerpo.append(deslizador("Dura al entrar", c.durEntrada || 0.45, 0.15, 3, 0.05, v => v.toFixed(2) + " s", v => c.durEntrada = v));
+    if (c.animSalida) cuerpo.append(deslizador("Dura al salir", c.durSalida || 0.45, 0.15, 3, 0.05, v => v.toFixed(2) + " s", v => c.durSalida = v));
+    cuerpo.append(grupo("Animación en bucle", selector(Object.entries(MV.BUCLES), c.animBucle || "", v => c.animBucle = v)));
+    if (c.animBucle) cuerpo.append(deslizador("Ritmo", c.bucleVel || 1, 0.25, 4, 0.05, v => v.toFixed(2) + "×", v => c.bucleVel = v));
     if (c.tipo !== "texto") cuerpo.append(deslizador("Zoom lento", c.zoomLento, -1, 1, 0.05, sig, v => c.zoomLento = v));
+    if (c.tipo !== "texto") cuerpo.append(deslizador("Resplandor", c.brillo || 0, 0, 1, 0.01, pct, v => c.brillo = v));
+  }
+  if (visual || c.tipo === "censura") cuerpo.append(seccionClaves(c));
+  if (c.tipo === "video") {
+    cuerpo.append(grupo("Curva de velocidad", el("div", { class: "chips" }, ...Object.entries(MV.RAMPAS).map(([k, v]) => el("button", { class: (c.rampa || "") === k ? "activo" : "", onclick: () => cambio(() => { c.rampa = k; }) }, v.nombre))),
+      c.rampa ? el("div", { class: "aviso-chico" }, "Con curva, el sonido de este clip se silencia. Si lo querés, tocá Separar el sonido antes.") : null));
+    cuerpo.append(grupo("", el("button", { class: "btn ancho", onclick: () => congelarCuadro(c) }, "Congelar este cuadro")));
   }
   if (c.tipo === "video" || c.tipo === "imagen") {
+    const { pista } = P.buscarClip(estado.proyecto, c.id);
+    const previo = pista.clips.find(x => x !== c && (x.tipo === "video" || x.tipo === "imagen") && Math.abs(x.ini + x.dur - c.ini) < 0.05);
+    if (previo) {
+      c.trans = c.trans || { tipo: "", dur: 0.6 };
+      cuerpo.append(grupo("Transición con el clip anterior", selector(Object.entries(MV.TRANSICIONES), c.trans.tipo, v => c.trans.tipo = v)));
+      if (c.trans.tipo) cuerpo.append(deslizador("Dura", c.trans.dur, 0.2, 2, 0.05, v => v.toFixed(2) + " s", v => c.trans.dur = v));
+    }
+    const m = c.mascara || { forma: "", ancho: 0.7, alto: 0.7, x: 0, y: 0, rot: 0, suave: 0.05, invertir: false };
+    const masc = el("details", { class: "mas-ajustes", open: !!m.forma }, el("summary", {}, "Máscara"),
+      grupo("", el("div", { class: "chips" }, ...Object.entries(MV.MASCARAS).map(([k, v]) => el("button", { class: (m.forma || "") === k ? "activo" : "", onclick: () => cambio(() => { c.mascara = { ...m, forma: k }; }) }, v)))));
+    if (m.forma) masc.append(
+      deslizador("Ancho", m.ancho, 0.05, 1.5, 0.01, pct, v => m.ancho = v),
+      deslizador("Alto", m.alto, 0.05, 1.5, 0.01, pct, v => m.alto = v),
+      deslizador("Mover ←→", m.x, -0.6, 0.6, 0.01, sig, v => m.x = v),
+      deslizador("Mover ↑↓", m.y, -0.6, 0.6, 0.01, sig, v => m.y = v),
+      deslizador("Girar", m.rot, -180, 180, 1, v => v + "°", v => m.rot = v),
+      deslizador("Borde suave", m.suave, 0, 1, 0.01, pct, v => m.suave = v),
+      grupo("", segmentos([[false, "Adentro"], [true, "Afuera"]], !!m.invertir, v => m.invertir = v)));
+    cuerpo.append(masc);
+  }
+  if (c.tipo === "video" || c.tipo === "imagen") {
+    if (!c.croma) c.croma = { activo: false, color: "#00b140", tol: 0.3, suave: 0.1 };
+    const cr = c.croma;
+    const croma = el("details", { class: "mas-ajustes", open: cr.activo }, el("summary", {}, "Chroma (sacar fondo verde o azul)"),
+      grupo("", segmentos([[false, "Apagado"], [true, "Prendido"]], !!cr.activo, v => cr.activo = v)),
+      grupo("Color del fondo", el("div", { class: "fila" }, color(cr.color, v => cr.color = v),
+        el("button", { class: "chico", onclick: () => cambio(() => { cr.color = "#00b140"; cr.activo = true; }) }, "Verde"),
+        el("button", { class: "chico", onclick: () => cambio(() => { cr.color = "#0047bb"; cr.activo = true; }) }, "Azul"))),
+      deslizador("Tolerancia", cr.tol, 0, 1, 0.01, pct, v => cr.tol = v),
+      deslizador("Suavidad", cr.suave, 0, 1, 0.01, pct, v => cr.suave = v));
+    cuerpo.append(croma);
     const f = c.filtro;
     cuerpo.append(grupo("Filtros", el("div", { class: "chips" }, ...Object.entries(R.PRESETS).map(([k, v]) => el("button", { class: f.preset === k ? "activo" : "", onclick: () => cambio(() => { f.preset = k; }) }, v.nombre)))));
     const ajustes = el("details", { class: "mas-ajustes", open: true }, el("summary", {}, "Ajustes de color"),
@@ -612,7 +872,12 @@ function cortarSel() {
     const corte = t - c.ini;
     c.dur = corte; c.animSalida = ""; c.fadeOut = 0;
     b.ini = t; b.dur -= corte; b.animEntrada = ""; b.fadeIn = 0;
-    if (b.tipo === "video" || b.tipo === "audio") b.entrada += corte * b.vel;
+    if (b.tipo === "video" || b.tipo === "audio") { b.entrada = MV.tiempoFuente(c, corte); if (c.rampa) { c.rampa = ""; b.rampa = ""; } }
+    if (c.claves?.length) {
+      const enCorte = MV.valoresClave(c, corte);
+      b.claves = [{ ...enCorte, t: 0, curva: "suave" }, ...c.claves.filter(k => k.t > corte).map(k => ({ ...k, t: k.t - corte }))];
+      c.claves = [...c.claves.filter(k => k.t < corte), { ...enCorte, t: corte, curva: "suave" }];
+    }
     pista.clips.push(b); estado.sel = b.id;
   });
 }
@@ -761,24 +1026,76 @@ function empezarMarcar() {
   irA(0); marcando = { tick() {} }; reproducir();
 }
 
-/* ===================== Más herramientas ===================== */
-function dibujarHerramientas() {
-  const p = $("p-herramientas"); p.innerHTML = "";
-  const enlace = (ic, titulo, sub, url) => el("a", { class: "herramienta", href: url, target: "_blank", rel: "noopener" }, el("span", { class: "ic" }, ic), el("div", {}, el("b", {}, titulo), el("small", {}, sub)));
+/* ===================== Grabar con teleprompter ===================== */
+function dibujarGrabar() {
+  const p = $("p-grabar"); p.innerHTML = "";
+  const s = estado.proyecto.subs;
+  if (s.prompter === undefined) s.prompter = s.guion || "";
+  const ta = el("textarea", { rows: 6, placeholder: "Pegá el guion acá" }); ta.value = s.prompter;
+  ta.oninput = () => { s.prompter = ta.value; guardar(); };
+  const link = el("input", { type: "text", placeholder: "Link de Google Docs" });
+  const poner = (t) => { s.prompter = t; ta.value = t; guardar(); aviso("Guion listo"); };
+  const terminar = async (f) => {
+    aviso("Guardando la grabación…", 0);
+    try { const m = await M.importar(f); await sumarMedio(m, false, true); aviso("Listo: está en tu video y en Archivos"); dibujarBiblioteca(); }
+    catch (e) { aviso("No se pudo guardar: " + e.message, 5000); }
+  };
   p.append(
-    el("div", { class: "titulito" }, "Afuera del editor"),
+    grupo("Guion", ta),
+    el("div", { class: "fila" },
+      el("label", { class: "chico" }, "Subir .docx o .txt", el("input", { type: "file", hidden: true, accept: ".docx,.txt,.md,text/plain,application/vnd.openxmlformats-officedocument.wordprocessingml.document", onchange: async (e) => { const f = e.target.files[0]; e.target.value = ""; if (!f) return; try { poner(await G.leerGuion(f)); } catch (err) { aviso(err.message, 4000); } } })),
+      el("button", { class: "chico", onclick: () => { if (!s.guion) return aviso("No hay guion en Subtítulos"); poner(s.guion); } }, "Usar el de Subtítulos")),
+    el("div", { class: "fila", style: "margin-top:8px" }, link, el("button", { class: "chico", onclick: async () => { try { poner(await G.leerGoogleDoc(link.value.trim())); } catch (e) { aviso(e.message, 5000); } } }, "Traer")),
+    el("div", { class: "aviso-chico" }, "Desde Google Docs: compartí el documento con cualquier persona con el link y pegalo acá, o bajalo como .docx y subilo."),
+    el("div", { class: "fila", style: "margin-top:12px" },
+      el("button", { class: "btn principal", onclick: () => { if (esCelu()) cerrarPaneles(); G.abrirGrabacion({ guion: ta.value, alTerminar: terminar, aviso }); } }, "🎥 Grabar video"),
+      el("button", { class: "btn", onclick: () => { if (esCelu()) cerrarPaneles(); G.abrirGrabacion({ guion: ta.value, soloVoz: true, alTerminar: terminar, aviso }); } }, "🎙 Grabar solo voz")),
+    el("div", { class: "aviso-chico" }, "Al terminar, la grabación se suma al video y queda en Archivos."));
+}
+
+/* ===================== Más herramientas ===================== */
+function abrirWeb(url) {
+  if (!/^https?:\/\//i.test(url)) url = /\s/.test(url) || !/\./.test(url) ? "https://www.google.com/search?q=" + encodeURIComponent(url) : "https://" + url;
+  const B = window.Capacitor?.Plugins?.Browser;
+  if (NATIVO && B) B.open({ url }); else window.open(url, "_blank", "noopener");
+}
+async function dibujarHerramientas() {
+  const p = $("p-herramientas"); p.innerHTML = "";
+  const enlace = (ic, titulo, sub, url) => el("button", { class: "herramienta", onclick: () => abrirWeb(url) }, el("span", { class: "ic" }, ic), el("div", {}, el("b", {}, titulo), el("small", {}, sub)));
+  const favs = await P.leerPref("favoritos", []);
+  const dir = el("input", { type: "text", placeholder: "Dirección o búsqueda", enterkeyhint: "go" });
+  const ir = () => { const v = dir.value.trim(); if (v) abrirWeb(v); };
+  dir.addEventListener("keydown", (e) => { if (e.key === "Enter") ir(); });
+  const guardarFav = async () => {
+    let v = dir.value.trim(); if (!v) return aviso("Escribí una dirección");
+    if (!/^https?:\/\//i.test(v)) v = "https://" + v;
+    const n = prompt("Nombre del botón", new URL(v).hostname.replace(/^www\./, "")); if (!n) return;
+    favs.push({ nombre: n.slice(0, 30), url: v }); await P.guardarPref("favoritos", favs); dibujarHerramientas();
+  };
+  p.append(...[
+    el("div", { class: "titulito" }, "Navegador"),
+    el("div", { class: "fila" }, dir, el("button", { class: "chico activo", onclick: ir }, "Ir"), el("button", { class: "chico", onclick: guardarFav }, "＋ Botón")),
+    favs.length ? el("div", { class: "chips", style: "margin:8px 0 4px" }, ...favs.map((f, i) => el("button", { onclick: () => abrirWeb(f.url), oncontextmenu: async (e) => { e.preventDefault(); if (confirm(`¿Sacar "${f.nombre}"?`)) { favs.splice(i, 1); await P.guardarPref("favoritos", favs); dibujarHerramientas(); } } }, f.nombre))) : null,
+    favs.length ? el("div", { class: "aviso-chico" }, "Mantené apretado un botón para sacarlo.") : null,
+    el("div", { class: "titulito", style: "margin-top:14px" }, "Afuera del editor"),
     enlace("🎙", "Voces de Gemini", "Generá la voz y subila acá", "https://aistudio.google.com/generate-speech"),
+    enlace("🎬", "Google AI Studio", "Para generar videos con Veo", "https://aistudio.google.com/"),
+    enlace("🌀", "Google Flow", "Escenas y clips con Veo", "https://flow.google/"),
     enlace("✨", "Limpiar voz en Adobe Podcast", "Subí la voz, bajala limpia y subila acá", "https://podcast.adobe.com/enhance"),
-    el("div", { class: "herramienta" }, el("span", { class: "ic" }, "⬇"), el("div", {}, el("b", {}, "Fotos y videos de MercadoLibre"), el("small", {}, "En la PC, con el Bajador de multimedia. En el celu va a venir en la app instalable."))),
-    el("div", { class: "titulito", style: "margin-top:16px" }, "Este video"),
+    enlace("👽", "Reddit", "Ideas, historias y tendencias", "https://www.reddit.com/"),
+    el("div", { class: "herramienta" }, el("span", { class: "ic" }, "⬇"), el("div", {}, el("b", {}, "Fotos y videos de MercadoLibre"), el("small", {}, NATIVO ? "En Archivos, pegá el link del producto." : "En la PC, con el Bajador de multimedia. En la app del celu, pegando el link en Archivos."))),
+    ...(await (async () => { const cks = await P.leerPref("checklists", []); return cks.length ? [el("div", { class: "titulito", style: "margin-top:14px" }, "Checklists"), el("div", { class: "chips" }, ...cks.map(k => el("button", { onclick: () => abrirChecklist(k.id) }, `${k.nombre} · ${k.items.filter(i => !i.titulo && i.hecho).length}/${k.items.filter(i => !i.titulo).length}`)))] : []; })()),
+    el("div", { class: "titulito", style: "margin-top:16px" }, estado.proyecto.imagenes ? "Esta imagen" : "Este video"),
     grupo("Tamaño", el("div", { class: "chips" }, ...P.FORMATOS.map(f => el("button", { class: estado.proyecto.ancho === f.ancho && estado.proyecto.alto === f.alto ? "activo" : "", onclick: () => cambiarTam(f.ancho, f.alto) }, f.nombre)))),
     (() => {
       const a = el("input", { type: "number", value: estado.proyecto.ancho, min: 64, max: 3840 }), h = el("input", { type: "number", value: estado.proyecto.alto, min: 64, max: 3840 });
       return grupo("Tamaño a medida", el("div", { class: "fila" }, a, "×", h, el("button", { class: "chico", onclick: () => cambiarTam(+a.value, +h.value) }, "Usar")));
     })(),
     grupo("Color de fondo", color(estado.proyecto.fondo, v => estado.proyecto.fondo = v)),
+    grupo("Plantilla", el("button", { class: "btn ancho", onclick: guardarComoPlantilla }, "Guardar como plantilla"),
+      el("div", { class: "aviso-chico" }, "Lo que pongas en la pista Video se cambia por las fotos de cada video, y la Voz por cada voz. En los textos podés usar {titulo}, {precio} y {n}.")),
     grupo("", el("button", { class: "btn ancho", onclick: async () => bajar(await cuadroPng(estado.proyecto, estado.t), (estado.proyecto.nombre || "portada") + ".png") }, "Guardar este cuadro como imagen")),
-  );
+  ].filter(Boolean));
 }
 function cambiarTam(a, h) {
   a = Math.max(64, Math.min(3840, a | 0)); h = Math.max(64, Math.min(3840, h | 0));
@@ -797,6 +1114,8 @@ $("abrirExportar").onclick = () => {
   if (d <= 0) return aviso("Sumá algo al video primero");
   $("expInfo").textContent = `${p.ancho}×${p.alto} · ${fmt(d)}`;
   $("expProgreso").classList.add("oculto"); $("expListo").classList.add("oculto"); $("expIr").classList.remove("oculto");
+  $("expImgs").classList.toggle("oculto", !p.imagenes);
+  if (p.imagenes) $("expInfo").textContent = `${p.ancho}×${p.alto} · ${p.paginas} ${p.paginas > 1 ? "páginas" : "página"}`;
   $("dlgExportar").showModal();
 };
 let calidad = "alta";
@@ -825,6 +1144,191 @@ $("expCompartir").onclick = () => ultimoArchivo && navigator.share({ files: [ult
 $("expSrt").onclick = () => bajar(new Blob([S.aSrt(estado.proyecto.subs.items)], { type: "text/plain" }), (estado.proyecto.nombre || "subtitulos") + ".srt");
 $("expPortada").onclick = async () => bajar(await cuadroPng(estado.proyecto, estado.t), (estado.proyecto.nombre || "portada") + ".png");
 
+$("expImagenes").onclick = async () => {
+  const p = estado.proyecto; guardarYa();
+  $("expImagenes").disabled = true;
+  try {
+    const fs = [];
+    for (let i = 0; i < p.paginas; i++) {
+      aviso(`Imagen ${i + 1} de ${p.paginas}…`, 0);
+      const f = await cuadroPng(p, i * PAG + PAG / 2);
+      fs.push(new File([f], `${p.nombre || "imagen"}${p.paginas > 1 ? " " + (i + 1) : ""}.png`, { type: "image/png" }));
+    }
+    await guardarVarios(fs, (k) => aviso(`Guardando ${k} de ${fs.length}…`, 0));
+    aviso(`Listas ${fs.length} ${fs.length > 1 ? "imágenes" : "imagen"}`);
+  } catch (e) { aviso("No se pudo: " + e.message, 6000); }
+  $("expImagenes").disabled = false;
+};
+
+/* ===================== Checklists de contenido ===================== */
+function leerChecklist(texto, nombre) {
+  const items = [];
+  for (let l of texto.replace(/\r/g, "").split("\n")) {
+    l = l.trim(); if (!l) continue;
+    const hecho = /^(?:[-*•]\s*)?\[[xX✓]\]|^[✓✔☑]/.test(l);
+    const limpio = l.replace(/^(?:[-*•]\s*)?\[[ xX✓]?\]\s*/, "").replace(/^[-*•☐☑✓✔□■▪◦]\s*/, "").replace(/^\d+[.)]\s+/, "").trim();
+    if (!limpio) continue;
+    if (/^#+\s/.test(l) || (/:$/.test(limpio) && limpio.length < 60)) items.push({ titulo: true, t: limpio.replace(/^#+\s*/, "").replace(/:$/, "") });
+    else items.push({ t: limpio, hecho });
+  }
+  return { id: P.uid(), nombre: (nombre || "Checklist").slice(0, 60), items, creado: Date.now() };
+}
+async function dibujarChecklists() {
+  const c = $("checklists"); c.innerHTML = "";
+  const lista = await P.leerPref("checklists", []);
+  if (!lista.length) c.append(el("div", { class: "vacio" }, "Subí un .txt, .docx o pegá tu lista."));
+  for (const k of lista) {
+    const tot = k.items.filter(i => !i.titulo).length, hechos = k.items.filter(i => !i.titulo && i.hecho).length;
+    c.append(el("div", { class: "ck-card", onclick: () => abrirChecklist(k.id) },
+      el("b", {}, k.nombre), el("small", {}, `${hechos} de ${tot}`),
+      el("div", { class: "barrita" }, el("i", { style: `width:${tot ? hechos / tot * 100 : 0}%` }))));
+  }
+}
+let ckAbierta = null;
+async function guardarChecklists(lista) { await P.guardarPref("checklists", lista); dibujarChecklists(); }
+async function abrirChecklist(id) {
+  ckAbierta = id; await pintarChecklist(); if (!$("dlgChecklist").open) $("dlgChecklist").showModal();
+}
+async function pintarChecklist() {
+  const lista = await P.leerPref("checklists", []); const k = lista.find(x => x.id === ckAbierta); if (!k) return $("dlgChecklist").close();
+  const guardarK = () => guardarChecklists(lista).then(pintarChecklist);
+  $("ckNombre").value = k.nombre; $("ckNombre").onchange = (e) => { k.nombre = e.target.value.trim() || k.nombre; guardarK(); };
+  const tot = k.items.filter(i => !i.titulo).length, hechos = k.items.filter(i => !i.titulo && i.hecho).length;
+  $("ckCuenta").textContent = `${hechos} de ${tot}`; $("ckBarra").style.width = (tot ? hechos / tot * 100 : 0) + "%";
+  const box = $("ckLista"); box.innerHTML = "";
+  k.items.forEach((it, i) => {
+    if (it.titulo) return box.append(el("div", { class: "ck-titulo" }, it.t));
+    const chk = el("input", { type: "checkbox" }); chk.checked = !!it.hecho;
+    box.append(el("label", { class: "ck-item" + (it.hecho ? " hecho" : "") }, chk, el("span", {}, it.t),
+      el("button", { class: "x", title: "Sacar", onclick: (e) => { e.preventDefault(); k.items.splice(i, 1); guardarK(); } }, "✕")));
+    chk.onchange = () => { it.hecho = chk.checked; guardarK(); };
+  });
+  const sumar = () => { const v = $("ckNuevo").value.trim(); if (!v) return; k.items.push({ t: v }); $("ckNuevo").value = ""; guardarK(); };
+  $("ckSumar").onclick = sumar; $("ckNuevo").onkeydown = (e) => { if (e.key === "Enter") sumar(); };
+  $("ckDesmarcar").onclick = () => { k.items.forEach(x => x.hecho = false); guardarK(); };
+  $("ckBorrar").onclick = async () => { if (!confirm(`¿Borrar "${k.nombre}"?`)) return; await guardarChecklists(lista.filter(x => x.id !== k.id)); $("dlgChecklist").close(); };
+}
+async function sumarChecklist(texto, nombre) {
+  const k = leerChecklist(texto, nombre);
+  if (!k.items.length) return aviso("No encontré puntos en ese texto");
+  const lista = await P.leerPref("checklists", []); lista.unshift(k); await guardarChecklists(lista);
+  abrirChecklist(k.id);
+}
+$("ckCerrar").onclick = () => { $("dlgChecklist").close(); if (estado.proyecto && !$("p-herramientas").classList.contains("oculto")) dibujarHerramientas(); };
+$("subirChecklist").onchange = async (e) => {
+  for (const f of e.target.files) { try { await sumarChecklist(await G.leerGuion(f), f.name.replace(/\.[^.]+$/, "")); } catch (er) { aviso(f.name + ": " + er.message, 4000); } }
+  e.target.value = "";
+};
+$("nuevaChecklist").onclick = () => {
+  const n = prompt("Nombre de la checklist", "Checklist de contenido"); if (!n) return;
+  sumarChecklist("Primer punto", n).then(async () => {
+    const lista = await P.leerPref("checklists", []); lista[0].items = []; await guardarChecklists(lista); pintarChecklist(); $("ckNuevo").focus();
+  });
+};
+$("checklistDoc").onclick = async () => {
+  const link = prompt("Pegá el link del Google Doc (compartido con cualquier persona con el link)"); if (!link) return;
+  try { aviso("Abriendo…", 0); await sumarChecklist(await G.leerGoogleDoc(link), "Checklist de Docs"); aviso("Lista"); } catch (er) { aviso(er.message, 5000); }
+};
+
+/* ===================== Plantillas y tanda ===================== */
+async function guardarComoPlantilla() {
+  const n = prompt("Nombre de la plantilla", estado.proyecto.nombre || "Mi plantilla"); if (!n) return;
+  guardarYa(); await TD.guardarPlantilla(estado.proyecto, n.slice(0, 40)); aviso("Plantilla guardada");
+}
+async function dibujarPlantillas() {
+  const c = $("plantillas"); c.innerHTML = "";
+  for (const t of await TD.plantillas()) {
+    c.append(el("div", { class: "plantilla" },
+      el("b", {}, t.nombre), el("small", {}, `${t.ancho}×${t.alto}${t.incluida ? " · incluida" : ""}`),
+      el("div", { class: "fila", style: "margin-top:8px" },
+        el("button", { class: "chico", onclick: () => usarPlantilla(t) }, "Usar"),
+        el("button", { class: "chico", onclick: () => abrirTanda(t.id) }, "Tanda"),
+        t.incluida ? null : el("button", { class: "chico", onclick: async () => { if (confirm(`¿Borrar la plantilla "${t.nombre}"?`)) { await TD.borrarPlantilla(t.id); dibujarPlantillas(); } } }, "Borrar"))));
+  }
+}
+async function usarPlantilla(t) {
+  const p = JSON.parse(JSON.stringify(t));
+  p.id = P.uid(); p.nombre = t.nombre; p.esPlantilla = false; p.incluida = false; p.creado = p.editado = Date.now(); delete p.relleno;
+  await P.guardarProyecto(p); abrir(p.id);
+}
+const tanda = { items: [], hechos: [], armando: false };
+async function abrirTanda(idPlantilla) {
+  const sel = $("tdPlantilla"); sel.innerHTML = "";
+  for (const t of await TD.plantillas()) sel.append(el("option", { value: t.id }, t.nombre));
+  if (idPlantilla) sel.value = idPlantilla;
+  tanda.hechos = []; $("tdExportar").classList.add("oculto"); $("tdArmar").classList.remove("oculto"); $("tdProgreso").textContent = "";
+  pintarTanda();
+  $("dlgTanda").showModal();
+}
+function leerTanda() {
+  const nuevos = TD.separarGuiones($("tdGuiones").value);
+  // conservar voces y fotos ya elegidas
+  nuevos.forEach((it, i) => { const v = tanda.items[i]; if (v) { it.voz = v.voz; it.medios = v.medios; } });
+  tanda.items = nuevos; tanda.hechos = []; $("tdExportar").classList.add("oculto"); pintarTanda();
+}
+function pintarTanda() {
+  const c = $("tdLista"); c.innerHTML = "";
+  if (!tanda.items.length) { c.append(el("div", { class: "aviso-chico" }, "Pegá los guiones y tocá Ver los videos.")); return; }
+  tanda.items.forEach((it, i) => {
+    const titulo = el("input", { type: "text", value: it.titulo, oninput: (e) => it.titulo = e.target.value });
+    const precio = el("input", { type: "text", value: it.precio, placeholder: "Precio", style: "width:90px", oninput: (e) => it.precio = e.target.value });
+    const fotos = el("input", { type: "file", multiple: true, accept: "image/*,video/*,.svg", hidden: true, onchange: (e) => { it.medios = [...e.target.files]; pintarTanda(); } });
+    const voz = el("input", { type: "file", accept: "audio/*,video/*", hidden: true, onchange: (e) => { it.voz = e.target.files[0] || null; pintarTanda(); } });
+    const hecho = tanda.hechos[i];
+    c.append(el("div", { class: "td-item" },
+      el("div", {}, el("div", { class: "fila" }, el("b", {}, `${i + 1}.`), titulo, precio),
+        el("small", {}, `${it.guion.split(/\s+/).filter(Boolean).length} palabras · `,
+          el("span", { class: it.voz ? "ok" : "" }, it.voz ? "🎙 " + it.voz.name : "sin voz"), " · ",
+          el("span", { class: it.medios.length ? "ok" : "" }, it.medios.length ? `🖼 ${it.medios.length}` : "sin fotos"),
+          hecho ? el("span", { class: "ok" }, " · ✓ armado") : "")),
+      el("div", { class: "fila" },
+        el("label", { class: "chico" }, "Voz", voz),
+        el("label", { class: "chico" }, "Fotos", fotos),
+        hecho ? el("button", { class: "chico", onclick: () => { $("dlgTanda").close(); abrir(hecho.id); } }, "Abrir") : null)));
+  });
+}
+$("abrirTanda").onclick = () => abrirTanda();
+$("tdLeer").onclick = leerTanda;
+$("tdCerrar").onclick = () => { if (!tanda.armando) $("dlgTanda").close(); };
+$("tdVoces").onchange = (e) => {
+  if (!tanda.items.length) leerTanda();
+  const vs = [...e.target.files].sort((a, b) => a.name.localeCompare(b.name, "es", { numeric: true }));
+  vs.forEach((f, i) => { if (tanda.items[i]) tanda.items[i].voz = f; });
+  if (vs.length !== tanda.items.length) aviso(`Subiste ${vs.length} voces para ${tanda.items.length} videos`, 4000);
+  e.target.value = ""; pintarTanda();
+};
+$("tdArmar").onclick = async () => {
+  if (!tanda.items.length) leerTanda();
+  if (!tanda.items.length) return aviso("Pegá al menos un guion");
+  const t = (await TD.plantillas()).find(x => x.id === $("tdPlantilla").value);
+  tanda.armando = true; $("tdArmar").disabled = true; tanda.hechos = [];
+  try {
+    for (let i = 0; i < tanda.items.length; i++) {
+      const p = await TD.armarUno(t, tanda.items[i], i + 1, (m) => $("tdProgreso").textContent = `Video ${i + 1} de ${tanda.items.length}: ${m}`);
+      tanda.hechos[i] = p; pintarTanda();
+    }
+    $("tdProgreso").textContent = `Listos ${tanda.hechos.length} proyectos. Podés abrir cada uno para retocarlo o exportarlos todos.`;
+    $("tdArmar").classList.add("oculto"); $("tdExportar").classList.remove("oculto");
+  } catch (e) { aviso("No se pudo: " + e.message, 6000); }
+  tanda.armando = false; $("tdArmar").disabled = false; dibujarProyectos();
+};
+$("tdExportar").onclick = async () => {
+  tanda.armando = true; $("tdExportar").disabled = true;
+  const archivos = [];
+  try {
+    for (let i = 0; i < tanda.hechos.length; i++) {
+      const p = await P.leerProyecto(tanda.hechos[i].id);
+      await M.cargarTodos(p);
+      const f = await exportar(p, { calidad, progreso: (txt, k) => $("tdProgreso").textContent = `Exportando ${i + 1} de ${tanda.hechos.length}: ${Math.round((k || 0) * 100)}%`, cancelado: () => false });
+      archivos.push(f);
+    }
+    $("tdProgreso").textContent = "Guardando…";
+    await guardarVarios(archivos, (k) => $("tdProgreso").textContent = `Guardando ${k} de ${archivos.length}…`);
+    $("tdProgreso").textContent = `Listos ${archivos.length} videos.`;
+  } catch (e) { aviso("No se pudo: " + e.message, 6000); }
+  tanda.armando = false; $("tdExportar").disabled = false;
+};
+
 /* ===================== Teclado (compu) ===================== */
 document.addEventListener("keydown", (e) => {
   if (!estado.proyecto || marcando) return;
@@ -843,12 +1347,16 @@ document.addEventListener("keydown", (e) => {
 
 /* ===================== Arranque ===================== */
 (async () => {
-  dibujarFormatos();
+  dibujarFormatos(); dibujarFormatosImg(); dibujarChecklists();
   await L.cargarLetras();
   dibujarProyectos();
+  dibujarPlantillas();
   dibujarTraer();
   recibirCompartido();
   window.addEventListener("compartido", recibirCompartido);
+  recibirDeOtraApp();
+  try { new BroadcastChannel("editor-recibir").onmessage = () => recibirDeOtraApp(); } catch {}
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) recibirDeOtraApp(); });
   if (!NATIVO && "serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("sw.js").catch(() => {});
 })();
-window.__editor = { estado, abrir, sumarMedio, M, P, irA, seleccionar };
+window.__editor = { estado, abrir, sumarMedio, M, P, irA, seleccionar, TD, tanda, irPagina, nuevaPagina, sumarChecklist };
