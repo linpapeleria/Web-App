@@ -6,12 +6,13 @@ export const GRUPOS = [
   { id: "minus", nombre: "Minúsculas", letras: [..."abcdefghijklmnñopqrstuvwxyz"] },
   { id: "num", nombre: "Números", letras: [..."0123456789"] },
   { id: "signos", nombre: "Signos", letras: [".", ",", ";", ":", "¡", "!", "¿", "?", "'", "\"", "(", ")", "-", "_", "/", "&", "@", "#", "$", "%", "+", "=", "*", "°", "€", "´", "¨", "~"] },
+  { id: "mas", nombre: "Más signos", letras: ["[", "]", "{", "}", "<", ">", "\\", "|", "^", "`", "«", "»", "…", "•", "·", "¢", "£", "¥", "©", "®", "™", "§", "¶", "±", "×", "÷", "ª", "º", "¬", "‰"] },
   { id: "acentos", nombre: "Con tilde", letras: [..."ÁÉÍÓÚÜáéíóúü"] },
 ];
 export const TODAS = GRUPOS.flatMap((g) => g.letras);
 export const grupoDe = (ch) => GRUPOS.find((g) => g.letras.includes(ch));
 
-const NOMBRES = { ".": "punto", ",": "coma", ";": "punto-y-coma", ":": "dos-puntos", "¡": "abre-exclamacion", "!": "exclamacion", "¿": "abre-pregunta", "?": "pregunta", "'": "apostrofo", "\"": "comillas", "(": "abre-parentesis", ")": "parentesis", "-": "guion", "_": "guion-bajo", "/": "barra", "&": "y", "@": "arroba", "#": "numeral", "$": "pesos", "%": "porcentaje", "+": "mas", "=": "igual", "*": "asterisco", "°": "grado", "€": "euro", "´": "tilde", "¨": "dieresis", "~": "virgulilla" };
+const NOMBRES = { ".": "punto", ",": "coma", ";": "punto-y-coma", ":": "dos-puntos", "¡": "abre-exclamacion", "!": "exclamacion", "¿": "abre-pregunta", "?": "pregunta", "'": "apostrofo", "\"": "comillas", "(": "abre-parentesis", ")": "parentesis", "-": "guion", "_": "guion-bajo", "/": "barra", "&": "y", "@": "arroba", "#": "numeral", "$": "pesos", "%": "porcentaje", "+": "mas", "=": "igual", "*": "asterisco", "°": "grado", "€": "euro", "´": "tilde", "¨": "dieresis", "~": "virgulilla", "[": "abre-corchete", "]": "corchete", "{": "abre-llave", "}": "llave", "<": "menor", ">": "mayor", "\\": "barra-invertida", "|": "barra-vertical", "^": "circunflejo", "`": "acento-grave", "«": "abre-comillas-latinas", "»": "comillas-latinas", "…": "puntos-suspensivos", "•": "vineta", "·": "punto-medio", "¢": "centavo", "£": "libra", "¥": "yen", "©": "copyright", "®": "registrado", "™": "marca", "§": "parrafo", "¶": "calderon", "±": "mas-menos", "×": "por", "÷": "dividido", "ª": "ordinal-a", "º": "ordinal-o", "¬": "negacion", "‰": "por-mil" };
 /** Nombre de archivo que no se pisa en Windows (A y a son distintos). */
 export function nombreArchivo(ch) {
   if (/[A-ZÑÁÉÍÓÚÜ]/.test(ch)) return ch + "-mayuscula";
@@ -21,9 +22,11 @@ export function nombreArchivo(ch) {
 }
 
 export function fuenteNueva(nombre) {
-  return { id: nuevoId(), nombre: nombre || "Mi letra", creada: Date.now(), cambiada: Date.now(), grupos: GRUPOS.map((g) => g.id), espaciado: 50, espacio: 280, glifos: {} };
+  return { id: nuevoId(), nombre: nombre || "Mi letra", creada: Date.now(), cambiada: Date.now(), grupos: GRUPOS.map((g) => g.id), v2: true, espaciado: 50, espacio: 280, glifos: {} };
 }
 export const letrasDe = (f) => GRUPOS.filter((g) => f.grupos.includes(g.id)).flatMap((g) => g.letras);
+/** Tipografías hechas antes de que existiera "Más signos" lo suman. */
+export function ponerAlDia(f) { if (!f.v2) { if (!f.grupos.includes("mas")) f.grupos = GRUPOS.map((g) => g.id).filter((id) => id === "mas" || f.grupos.includes(id)); f.v2 = true; } return f; }
 export const glifo = (f, ch) => (f.glifos[ch] ||= { formas: [], izq: 0, der: 0 });
 export const tiene = (f, ch) => !!f.glifos[ch]?.formas?.length;
 

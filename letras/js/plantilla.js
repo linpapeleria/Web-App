@@ -1,5 +1,5 @@
 // Plantilla para imprimir (A4): cuadros con guías y cuatro marcas en las esquinas para leerla después.
-import { letrasDe } from "./datos.js";
+import { GRUPOS } from "./datos.js";
 
 // todo en milímetros, desde arriba a la izquierda
 export const HOJA = { ancho: 210, alto: 297 };
@@ -11,13 +11,20 @@ export const TAMANOS = {
   grande: { cols: 4, filas: 5, cuadro: 40, hueco: 4 },   // 20 por hoja
 };
 const ETIQ = 4, Y0 = 28;
-export const opcionesDe = (f) => ({ tam: "normal", grilla: "cuadricula", muestra: "imprenta", ...(f.plantilla || {}) });
+export const opcionesDe = (f) => ({ tam: "normal", grilla: "cuadricula", muestra: "imprenta", juego: "todo", ...(f.plantilla || {}) });
+// qué letras lleva cada plantilla
+export const JUEGOS = {
+  todo: { nombre: "Todo", grupos: null },
+  letras: { nombre: "Letras y números", grupos: ["mayus", "minus", "num"] },
+  especiales: { nombre: "Caracteres especiales", grupos: ["signos", "mas", "acentos"] },
+};
+export const letrasDelJuego = (f, juego = "todo") => GRUPOS.filter((g) => f.grupos.includes(g.id) && (!JUEGOS[juego]?.grupos || JUEGOS[juego].grupos.includes(g.id))).flatMap((g) => g.letras);
 
 /** Hojas de la plantilla: [{ n, cuadros: [{ ch, x, y, lado }] }] */
-export function hojas(fuente, tam = opcionesDe(fuente).tam) {
+export function hojas(fuente, tam = opcionesDe(fuente).tam, juego = opcionesDe(fuente).juego) {
   const T = TAMANOS[tam] || TAMANOS.normal, por = T.cols * T.filas;
   const X0 = (210 - (T.cols * T.cuadro + (T.cols - 1) * T.hueco)) / 2;
-  const letras = letrasDe(fuente), out = [];
+  const letras = letrasDelJuego(fuente, juego), out = [];
   for (let i = 0; i < letras.length; i += por) {
     const cuadros = letras.slice(i, i + por).map((ch, k) => ({
       ch, lado: T.cuadro,
@@ -32,7 +39,8 @@ export function hojas(fuente, tam = opcionesDe(fuente).tam) {
 // guías dentro del cuadro, como fracción del lado (igual que en la app: 1000 unidades)
 export const GUIAS = [{ y: 0.1, tipo: "mayus" }, { y: 0.3, tipo: "minus" }, { y: 0.8, tipo: "base" }];
 
-export async function pdfPlantilla(fuente, op = opcionesDe(fuente)) {
+export async function pdfPlantilla(fuente, opciones = {}) {
+  const op = { ...opcionesDe(fuente), ...opciones };
   const { PDFDocument, StandardFonts, rgb } = await import("../vendor/pdf-lib.esm.min.js");
   const doc = await PDFDocument.create();
   doc.setTitle(`Plantilla · ${fuente.nombre}`); doc.setCreator("Letras Todo en Uno");
@@ -43,12 +51,14 @@ export async function pdfPlantilla(fuente, op = opcionesDe(fuente)) {
   const P = (x, y) => ({ x: x * mm, y: H - y * mm });
   // colores claros: se ven al dibujar pero no se leen al escanear
   const lila = rgb(0xB8 / 255, 0xC6 / 255, 0xE0 / 255), fina = rgb(0xDD / 255, 0xE4 / 255, 0xF0 / 255), borde = rgb(0xC9 / 255, 0xBF / 255, 0xD0 / 255), gris = rgb(0.52, 0.49, 0.55), gm = rgb(0.86, 0.85, 0.88);
-  const lista = hojas(fuente, op.tam);
+  const lista = hojas(fuente, op.tam, op.juego);
   const seguro = (f, t) => { try { f.encodeText(t); return t; } catch { return ""; } };
   for (const h of lista) {
     const pg = doc.addPage([HOJA.ancho * mm, H]);
     for (const [cx, cy] of MARCAS) { const p = P(cx - MARCA / 2, cy + MARCA / 2); pg.drawRectangle({ x: p.x, y: p.y, width: MARCA * mm, height: MARCA * mm, color: rgb(0, 0, 0) }); }
-    const tt = seguro(negrita, `${fuente.nombre}  ·  hoja ${h.n} de ${lista.length}`) || `hoja ${h.n} de ${lista.length}`, tw = negrita.widthOfTextAtSize(tt, 11);
+    const que = [op.juego !== "todo" ? JUEGOS[op.juego].nombre : "", { imprenta: "sans", serif: "serif" }[op.muestra] || ""].filter(Boolean).join(" ");
+    const cola = `${que ? que + "  ·  " : ""}hoja ${h.n} de ${lista.length}`;
+    const tt = seguro(negrita, `${fuente.nombre}  ·  ${cola}`) || cola, tw = negrita.widthOfTextAtSize(tt, 11);
     pg.drawText(tt, { ...P(105 - tw / mm / 2, 19.5), size: 11, font: negrita, color: rgb(0.42, 0.3, 0.52) });
     const sub = "Letras Todo en Uno  ·  dibujá con lapicera o fibra negra dentro de cada cuadro";
     pg.drawText(sub, { ...P(105 - helv.widthOfTextAtSize(sub, 7.5) / mm / 2, 24), size: 7.5, font: helv, color: gris });
