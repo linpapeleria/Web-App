@@ -1,0 +1,6 @@
+{
+  "appId": "com.linpapeleria.letras",
+  "appName": "Letras Todo en Uno",
+  "webDir": "www",
+  "android": { "backgroundColor": "#FAF6F2" }
+}

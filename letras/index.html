@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<meta name="theme-color" content="#FAF6F2">
+<title>Letras Todo en Uno</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" type="image/svg+xml" href="icons/icono.svg">
+<link rel="icon" type="image/png" href="icons/icono-192.png">
+<link rel="apple-touch-icon" href="icons/icono-192.png">
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+
+<!-- Inicio: tus tipografías -->
+<section id="inicio" class="pantalla">
+  <header class="inicio-cab">
+    <img src="icons/icono-192.png" alt="">
+    <div><h1>Letras Todo en Uno</h1><div class="mano">Lin Papelería Digital</div></div>
+  </header>
+  <div class="fila acciones-inicio">
+    <button class="btn principal" id="nueva">+ Nueva tipografía</button>
+    <button class="btn" id="abrirCopia">Abrir copia</button>
+    <input type="file" id="archivoCopia" accept=".json,application/json" hidden>
+  </div>
+  <h2>Tus tipografías</h2>
+  <div id="lista" class="lista"></div>
+</section>
+
+<!-- Una tipografía: todas sus letras, como en la plantilla -->
+<section id="fuente" class="pantalla oculto">
+  <header class="barra">
+    <button class="ico" id="volverInicio" title="Tus tipografías">‹</button>
+    <input id="nombreFuente" class="nombre" spellcheck="false" aria-label="Nombre">
+  </header>
+  <div class="botonera">
+    <button class="boton-grande" id="bPlantilla"><span>🖨</span>Plantilla</button>
+    <button class="boton-grande" id="bEscanear"><span>📷</span>Escanear</button>
+    <button class="boton-grande" id="bProbar"><span>Aa</span>Probar</button>
+    <button class="boton-grande" id="bBajar"><span>⤓</span>Bajar</button>
+  </div>
+  <div id="grilla" class="grilla-cont"></div>
+</section>
+
+<!-- Una letra -->
+<section id="letra" class="pantalla oculto">
+  <header class="barra">
+    <button class="ico" id="volverFuente" title="Todas las letras">‹</button>
+    <button class="ico" id="anterior" title="Anterior">←</button>
+    <div id="cualLetra" class="cual"></div>
+    <button class="ico" id="siguiente" title="Siguiente">→</button>
+    <span class="espacio"></span>
+    <button class="ico" id="deshacer" title="Deshacer">↶</button>
+    <button class="ico" id="rehacer" title="Rehacer">↷</button>
+    <button class="ico" id="masLetra" title="Más">⋯</button>
+  </header>
+  <div class="hoja-cont"><canvas id="lienzo"></canvas></div>
+  <div class="opciones" id="opciones"></div>
+  <nav class="herramientas">
+    <button data-h="lapiz" class="activo"><span>✎</span>Lápiz</button>
+    <button data-h="borrador"><span>⌫</span>Borrador</button>
+    <button data-h="mover"><span>✥</span>Mover</button>
+    <button data-h="puntos"><span>◇</span>Puntos</button>
+  </nav>
+  <input type="file" id="archivoSVG" accept=".svg,image/svg+xml" hidden>
+</section>
+
+<!-- Ventanitas -->
+<div id="velo" class="velo oculto"><div id="ventana" class="ventana" role="dialog"></div></div>
+<div id="aviso" class="aviso oculto"></div>
+
+<script type="module" src="js/main.js"></script>
+</body>
+</html>
