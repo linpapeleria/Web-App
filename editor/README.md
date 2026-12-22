@@ -20,7 +20,7 @@ De terceros: [mp4-muxer](https://github.com/Vanilagy/mp4-muxer) (MIT), [mux.js](
 - **Exportar → Guardar las imágenes** saca un PNG por página. "Armar MP4" lo saca como video.
 
 ## Checklists de contenido
-- Subí un .txt o .docx, pegá la lista o traela de un Google Doc. Las líneas que terminan en ":" o empiezan con # son títulos. Se marcan tocando y quedan a mano en **Más** mientras editás.
+- Subí un .txt, .docx o .html (por ejemplo exportado de Notion), pegá la lista o traela de un Google Doc. En HTML se respetan los títulos y lo que ya estaba tildado. Las líneas que terminan en ":" o empiezan con # son títulos. Se marcan tocando y quedan a mano en **Más** mientras editás.
 
 ## SVG
 - Los SVG se suben como cualquier foto: se pasan a una imagen grande y nítida con fondo transparente, y van a la pista Encima.
@@ -36,3 +36,17 @@ De terceros: [mp4-muxer](https://github.com/Vanilagy/mp4-muxer) (MIT), [mux.js](
 - **Transiciones** entre clips seguidos: fundido, por negro, destello, deslizar, empujar, zoom, barrido, círculo, persianas, desenfoque, giro.
 - **Máscaras:** rectángulo, círculo, estrella, corazón, lineal o franja, con borde suave y adentro/afuera.
 - **Resplandor** y **Congelar este cuadro**.
+- **Fondo borroso** en Encuadre, para videos o fotos que no llenan el cuadro.
+- **Estilos de subtítulos** listos (Karaoke, Lin lavanda, Impacto, Palabra en caja, Minimal, Pastel) y guardar los tuyos. La palabra que se dice puede ir en color, en caja o más grande.
+- **Ritmo:** en un audio, "Marcar el ritmo" pone marcas en cada golpe; los clips se pegan a ellas y "Fotos al ritmo" cambia de foto en cada golpe.
+- **Efectos guardados:** guardá las animaciones, fotogramas clave, filtro, máscara y transición de un clip como efecto, y subí o bajá paquetes .json. Trae efectos de logo listos.
+- **Logo animado:** en el inicio, subí tu logo y se arma un video 1:1 con el efecto que elijas.
+- **Capa de ajuste** (en Textos): cambia el color y los efectos de todo lo que está abajo; con máscara, solo una zona.
+- **Al revés** para videos (el MP4 sale fluido; la vista previa va a saltos).
+
+## Packs y recursos propios
+- **Subir pack (.zip o varios)** en Archivos: suma videos, fotos, stickers, sonidos, letras y efectos de un pack. Los ordena por carpeta o nombre en Transiciones, Para poner encima, Stickers, Sonidos y Música.
+- Tocar una **transición** del pack la pone en el corte más cercano al cursor; lo que va **encima** (luces, polvo) se pone con fusión Pantalla para sacar el negro.
+- **Fusión** en cada video o foto: Pantalla, Multiplicar, Superponer, Luz suave y más.
+- **Crear los tuyos:** en un video o foto, "Guardar como recurso" (Mi transición o Para poner encima) guarda el archivo con sus ajustes en Mis recursos. "Bajar este pack" arma un .zip con todo para guardarlo o pasarlo.
+- **Letras:** en Textos se pueden subir varias juntas o un .zip.

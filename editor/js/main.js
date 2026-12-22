@@ -11,6 +11,8 @@ import * as T from "./traer.js";
 import * as G from "./grabar.js";
 import * as TD from "./tanda.js";
 import * as MV from "./movimiento.js";
+import * as X from "./extras.js";
+import * as PK from "./packs.js";
 import { tomarPendientes } from "./al-editor.js";
 
 const $ = (id) => document.getElementById(id);
@@ -47,12 +49,26 @@ function dibujarFormatos() {
 }
 function dibujarFormatosImg() {
   const c = $("formatosImg"); c.innerHTML = "";
+  const logo = el("input", { type: "file", accept: "image/*,.svg", hidden: true, onchange: (e) => { const f = e.target.files[0]; e.target.value = ""; if (f) crearLogo(f); } });
+  c.append(el("label", { class: "formato" }, logo, el("div", { class: "forma", style: "width:40px;height:40px;border-radius:50%" }), el("b", {}, "Logo animado"), el("small", {}, "Subí tu logo y elegí cómo se mueve")));
   for (const f of P.IMAGENES) {
     const k = 48 / Math.max(f.ancho, f.alto);
     c.append(el("button", { class: "formato" + (f.paginas > 1 ? " img" : ""), onclick: () => crearImagenes(f) },
       el("div", { class: "forma", style: `width:${f.ancho * k * (f.paginas > 1 ? 1.6 : 1)}px;height:${f.alto * k}px` }),
       el("b", {}, f.nombre), el("small", {}, f.uso)));
   }
+}
+async function crearLogo(file) {
+  const p = P.proyectoNuevo({ ancho: 1080, alto: 1080 }, "Logo animado"); p.fondo = "#ffffff";
+  await P.guardarProyecto(p); await abrir(p.id);
+  const m = await M.importar(file);
+  cambio(() => {
+    const c = P.clipBase("imagen", { medioId: m.id, ini: 0, dur: 3, ajuste: "ajustar", escala: 0.6 });
+    estado.proyecto.pistas[0].clips.push(c); X.ponerEfecto(c, X.EFECTOS_INCLUIDOS[0]); estado.sel = c.id;
+  });
+  dibujarBiblioteca(); abrirInspector();
+  setTimeout(() => { const d = $("secEfectos"); if (d) { d.open = true; d.scrollIntoView({ block: "start" }); } }, 300);
+  aviso("Probá los efectos de logo en Efectos guardados", 4000);
 }
 async function crearImagenes(f) {
   const p = P.proyectoNuevo(f, f.paginas > 1 ? "Carrusel sin nombre" : f.nombre + " sin nombre");
@@ -137,7 +153,13 @@ function autoClave(c) {
   return false;
 }
 function cambio(fn) {
-  if (fn) { estado.historial(); fn(); autoClave(clipSel()); }
+  if (fn) {
+    estado.historial();
+    const c0 = clipSel(), antes = c0 && MV.PROPS.map(k => c0[k]);
+    fn();
+    // si el cambio movió, agrandó o giró el clip, se guarda en el fotograma clave de este momento
+    const c1 = clipSel(); if (c1 && c1 === c0 && MV.PROPS.some((k, i) => c1[k] !== antes[i])) autoClave(c1);
+  }
   guardar(); todo();
 }
 function todo() {
@@ -210,7 +232,8 @@ function sincronizarMedios(forzar = false) {
     if (!activo) { if (!el.paused) el.pause(); continue; }
     activos.add(c.id);
     const fuente = MV.tiempoFuente(c, t - c.ini);
-    const mudo = pi.muda || c.vol === 0 || !!c.rampa;
+    const mudo = pi.muda || c.vol === 0 || !!c.rampa || !!c.invertir;
+    if (c.invertir) { if (!el.paused) el.pause(); if (Math.abs(el.currentTime - fuente) > (estado.reproduciendo ? 0.12 : 0.04)) { el.currentTime = fuente; el.addEventListener("seeked", dibujarVista, { once: true }); } continue; }
     el.muted = mudo; el.volume = Math.min(1, c.vol);
     const vel = Math.max(0.0625, Math.min(16, MV.velEn(c, t - c.ini)));
     if (Math.abs(el.playbackRate - vel) > 0.01) el.playbackRate = vel;
@@ -373,9 +396,20 @@ document.querySelectorAll("#pestanas button").forEach(b => b.onclick = () => {
 
 /* ===================== Archivos ===================== */
 let eligiendo = null; // Set de ids cuando se eligen archivos para borrar
+let filtroBiblio = "";
 async function dibujarBiblioteca() {
   const c = $("biblioteca"); c.innerHTML = "";
-  const lista = (await P.listarMedios()).sort((a, b) => b.creado - a.creado);
+  const todos = (await P.listarMedios()).sort((a, b) => b.creado - a.creado);
+  const packs = [...new Set(todos.map(m => m.pack).filter(Boolean))];
+  const cats = [...new Set(todos.map(m => m.categoria).filter(Boolean))];
+  const f = $("filtroBiblio"); f.innerHTML = "";
+  if (packs.length || cats.length) {
+    const op = [["", "Todo"], ["subidas", "Mis subidas"], ...cats.map(k => ["cat:" + k, PK.CATEGORIAS[k] || k]), ...packs.map(k => ["pack:" + k, "📦 " + k])];
+    if (!op.some(([k]) => k === filtroBiblio)) filtroBiblio = "";
+    f.append(...op.map(([k, n]) => el("button", { class: filtroBiblio === k ? "activo" : "", onclick: () => { filtroBiblio = k; eligiendo = null; dibujarBiblioteca(); } }, n)));
+    if (filtroBiblio.startsWith("pack:")) f.append(el("button", { onclick: async () => { const n = filtroBiblio.slice(5); aviso("Armando el pack…", 0); bajar(await PK.bajarPack(n), n + ".zip"); aviso("Listo"); } }, "⬇ Bajar este pack"));
+  }
+  const lista = todos.filter(m => !filtroBiblio || (filtroBiblio === "subidas" ? !m.pack : filtroBiblio.startsWith("cat:") ? m.categoria === filtroBiblio.slice(4) : m.pack === filtroBiblio.slice(5)));
   const barra = el("div", { class: "fila", style: "grid-column:1/-1;justify-content:space-between" });
   if (lista.length) {
     if (!eligiendo) barra.append(el("span", { class: "aviso-chico" }, `${lista.length} archivos`), el("button", { class: "chico", onclick: () => { eligiendo = new Set(); dibujarBiblioteca(); } }, "Elegir para borrar"));
@@ -389,9 +423,10 @@ async function dibujarBiblioteca() {
   for (const m of lista) {
     const u = M.miniUrl(m);
     const elegido = eligiendo?.has(m.id);
-    const d = el("div", { class: "medio" + (elegido ? " sel" : ""), style: u ? `background-image:url(${u})` : "", onclick: () => {
-        if (eligiendo) { elegido ? eligiendo.delete(m.id) : eligiendo.add(m.id); dibujarBiblioteca(); } else sumarMedio(m);
+    const d = el("div", { class: "medio" + (elegido ? " sel" : "") + (m.categoria === "transicion" ? " transicion" : ""), style: u ? `background-image:url(${u})` : "", onclick: () => {
+        if (eligiendo) { elegido ? eligiendo.delete(m.id) : eligiendo.add(m.id); dibujarBiblioteca(); } else usarRecurso(m);
       } },
+      m.categoria && m.pack ? el("span", { class: "cat" }, (PK.CATEGORIAS[m.categoria] || "").split(" ")[0]) : null,
       el("span", { class: "tipo" }, m.tipo === "video" ? "🎬" : m.tipo === "imagen" ? "🖼" : "🎵"),
       m.tipo !== "imagen" ? el("small", {}, fmt(m.dur)) : null,
       m.tipo === "audio" ? el("span", { class: "nom" }, m.nombre) : null,
@@ -400,6 +435,58 @@ async function dibujarBiblioteca() {
     c.append(d);
   }
 }
+/** Tocar un archivo: los recursos de packs van a su lugar (transición en el corte, encima, sonido). */
+async function usarRecurso(m) {
+  if (m.categoria === "transicion" && m.tipo !== "audio") return ponerTransicion(m);
+  const encima = (m.categoria === "encima" || m.categoria === "sticker") && m.tipo !== "audio";
+  await sumarMedio(m, encima);
+  const c = clipSel();
+  if (c && c.medioId === m.id) cambio(() => { aplicarAjustes(c, m); if (encima && !m.ajustes && m.tipo === "video") { c.fusion = "pantalla"; c.ajuste = "llenar"; c.escala = 1; } });
+}
+const CAMPOS_RECURSO = ["fusion", "croma", "escala", "x", "y", "rot", "opac", "ajuste", "filtro", "mascara", "brillo", "animEntrada", "durEntrada", "animSalida", "durSalida", "animBucle", "bucleVel", "vel", "vol", "claves"];
+function aplicarAjustes(c, m) {
+  if (!m.ajustes) return;
+  for (const k of CAMPOS_RECURSO) if (m.ajustes[k] !== undefined) c[k] = JSON.parse(JSON.stringify(m.ajustes[k]));
+  if (m.ajustes.claves?.length && m.ajustes.durOriginal) c.claves = m.ajustes.claves.map(k => ({ ...k, t: +(k.t / m.ajustes.durOriginal * c.dur).toFixed(3) }));
+}
+/** Pone un video o imagen de transición en el corte más cercano al cursor. */
+async function ponerTransicion(m) {
+  const p = estado.proyecto; if (!p) return;
+  const principal = p.pistas.find(x => x.tipo === "visual");
+  const cortes = principal.clips.flatMap(c => [c.ini, c.ini + c.dur]).filter((t, i, a) => principal.clips.some(c => Math.abs(c.ini - t) < 0.05) && principal.clips.some(c => Math.abs(c.ini + c.dur - t) < 0.05));
+  const corte = cortes.length ? cortes.reduce((a, b) => Math.abs(b - estado.t) < Math.abs(a - estado.t) ? b : a) : estado.t;
+  await M.cargar(m.id);
+  const dur = m.tipo === "video" ? m.dur : 1;
+  cambio(() => {
+    const c = P.clipBase(m.tipo, { medioId: m.id, ini: Math.max(0, corte - dur / 2), dur, ajuste: "llenar", vol: m.tipo === "video" ? 0.8 : 1 });
+    if (!m.ajustes && m.tipo === "video") c.fusion = "pantalla";
+    aplicarAjustes(c, m);
+    const pi = pistaLibre("visual", c.ini, c.dur, pistaPor("Encima", "visual"));
+    pi.clips.push(c); estado.sel = c.id;
+  });
+  aviso(cortes.length ? "Transición puesta en el corte" : "No hay cortes: la puse en el cursor", 3000);
+}
+async function guardarComoRecurso(c, categoria) {
+  const m = await P.leerMedio(c.medioId); if (!m) return;
+  const aj = {}; for (const k of CAMPOS_RECURSO) if (c[k] !== undefined) aj[k] = JSON.parse(JSON.stringify(c[k]));
+  if (aj.claves?.length) aj.durOriginal = c.dur;
+  const n = prompt("Nombre", m.nombre.replace(/\.[^.]+$/, "")); if (!n) return;
+  const ext = m.nombre.match(/\.[a-z0-9]{2,5}$/i)?.[0] || "";
+  const copia = { ...m, id: P.uid(), nombre: n.slice(0, 40) + ext, pack: "Mis recursos", categoria, ajustes: aj, creado: Date.now() };
+  delete copia._mini;
+  await P.guardarMedio(copia); await M.cargar(copia.id);
+  aviso(categoria === "transicion" ? "Guardada en Mis recursos › Transiciones" : "Guardado en Mis recursos", 3500); dibujarBiblioteca();
+}
+$("subirPack").onchange = async (e) => {
+  const fs = [...e.target.files]; e.target.value = ""; if (!fs.length) return;
+  const sug = fs.length === 1 ? fs[0].name.replace(/\.[^.]+$/, "") : "Mi pack";
+  const n = (prompt("Nombre del pack", sug) || sug).slice(0, 40);
+  try {
+    const r = await PK.subirPack(fs, n, (t) => aviso(t, 0));
+    aviso([r.medios && `${r.medios} ${r.medios === 1 ? "recurso" : "recursos"}`, r.letras && `${r.letras} ${r.letras === 1 ? "letra" : "letras"}`, r.efectos && `${r.efectos} ${r.efectos === 1 ? "efecto" : "efectos"}`].filter(Boolean).join(", ") + (r.fallas ? ` · ${r.fallas} no se pudieron` : "") || "No encontré nada para usar", 5000);
+    filtroBiblio = "pack:" + n; dibujarBiblioteca(); dibujarTextos();
+  } catch (er) { aviso(er.message, 5000); }
+};
 async function borrarElegidos(lista) {
   if (!eligiendo?.size) return aviso("Elegí qué borrar");
   const ids = [...eligiendo];
@@ -439,6 +526,62 @@ function pistaLibre(tipo, ini, dur, preferida) {
   if (tipo === "visual") estado.proyecto.pistas.splice(estado.proyecto.pistas.lastIndexOf(ps[ps.length - 1]) + 1, 0, n); else estado.proyecto.pistas.push(n);
   return n;
 }
+/* ===================== Efectos guardados y ritmo ===================== */
+function seccionEfectos(c) {
+  const box = el("details", { class: "mas-ajustes", id: "secEfectos" }, el("summary", {}, "Efectos guardados"));
+  P.leerPref("misEfectos", []).then(mios => {
+    const chip = (e, mio, i) => el("button", { title: mio ? "Mantené apretado para borrarlo" : "", onclick: () => { cambio(() => X.ponerEfecto(c, e)); aviso(e.nombre); },
+      oncontextmenu: mio ? async (ev) => { ev.preventDefault(); if (!confirm(`¿Borrar el efecto "${e.nombre}"?`)) return; mios.splice(i, 1); await P.guardarPref("misEfectos", mios); dibujarInspector(); } : null }, (mio ? "★ " : "") + e.nombre);
+    box.append(
+      el("div", { class: "chips" }, ...mios.map((e, i) => chip(e, true, i)), ...X.EFECTOS_INCLUIDOS.map(e => chip(e, false))),
+      el("div", { class: "fila", style: "margin-top:8px" },
+        el("button", { class: "chico activo", onclick: async () => { const n = prompt("Nombre del efecto", "Mi efecto"); if (!n) return; mios.unshift(X.sacarEfecto(c, n.slice(0, 40))); await P.guardarPref("misEfectos", mios); aviso("Efecto guardado"); dibujarInspector(); } }, "Guardar este como efecto"),
+        el("label", { class: "chico" }, "Subir paquete", el("input", { type: "file", accept: ".json,application/json", hidden: true, onchange: async (ev) => {
+          try { const d = JSON.parse(await ev.target.files[0].text()); const lista = (Array.isArray(d) ? d : d.efectos || [d]).filter(x => x && x.nombre); if (!lista.length) throw new Error("No encontré efectos"); mios.unshift(...lista); await P.guardarPref("misEfectos", mios); aviso(`Sumé ${lista.length} efectos`); dibujarInspector(); } catch (er) { aviso("Ese paquete no se pudo leer: " + er.message, 5000); }
+        } })),
+        mios.length ? el("button", { class: "chico", onclick: () => bajar(new Blob([JSON.stringify({ paquete: "Mis efectos", efectos: mios }, null, 1)], { type: "application/json" }), "mis-efectos.json") }, "Bajar mis efectos") : null),
+      el("div", { class: "aviso-chico" }, "Un efecto guarda animaciones, fotogramas clave, filtro, máscara y transición. Los paquetes son archivos .json para compartir o sumar."));
+  });
+  return box;
+}
+function seccionRitmo(c) {
+  const p = estado.proyecto, n = (p.marcas || []).length;
+  return el("details", { class: "mas-ajustes" }, el("summary", {}, `Ritmo${n ? " · " + n + " marcas" : ""}`),
+    el("div", { class: "fila" },
+      el("button", { class: "chico activo", onclick: () => marcarRitmo(c) }, "Marcar el ritmo"),
+      el("button", { class: "chico", onclick: () => cambio(() => { p.marcas = [...new Set([...(p.marcas || []), +estado.t.toFixed(3)])].sort((a, b) => a - b); }) }, "＋ Marca acá"),
+      n ? el("button", { class: "chico", onclick: () => acomodarAlRitmo() }, "Fotos al ritmo") : null,
+      n ? el("button", { class: "chico", onclick: () => cambio(() => { p.marcas = []; }) }, "Borrar marcas") : null),
+    el("div", { class: "aviso-chico" }, "Las marcas salen en la regla y los clips se pegan a ellas. \"Fotos al ritmo\" cambia de foto en cada golpe."));
+}
+async function marcarRitmo(c) {
+  aviso("Escuchando el ritmo…", 0);
+  const buf = await M.sonido(c.medioId); if (!buf) return aviso("No pude leer el sonido");
+  const desde = c.entrada || 0, hasta = Math.min(buf.duration, desde + c.dur * (c.vel || 1));
+  const golpes = X.detectarRitmo(buf, desde, hasta).map(s => +(c.ini + (s - desde) / (c.vel || 1)).toFixed(3));
+  if (!golpes.length) return aviso("No encontré golpes claros. Podés marcar a mano con ＋ Marca acá", 5000);
+  cambio(() => { estado.proyecto.marcas = [...new Set([...(estado.proyecto.marcas || []), ...golpes])].sort((a, b) => a - b); });
+  aviso(`${golpes.length} marcas de ritmo`);
+}
+function acomodarAlRitmo() {
+  const p = estado.proyecto, principal = p.pistas.find(x => x.tipo === "visual");
+  const cs = principal.clips.filter(c => c.tipo === "imagen" || c.tipo === "video").sort((a, b) => a.ini - b.ini);
+  if (!cs.length) return aviso("Sumá fotos a la pista Video primero");
+  const ms = (p.marcas || []).filter(m => m > cs[0].ini + 0.2);
+  // golpes con al menos 0,4 s entre sí
+  const usar = []; let ult = cs[0].ini; for (const m of ms) if (m - ult >= 0.4) { usar.push(m); ult = m; }
+  cambio(() => {
+    let t = cs[0].ini;
+    cs.forEach((c, i) => {
+      const fin = usar[i] ?? (t + (c.tipo === "video" ? c.dur : 1));
+      c.ini = t; const d = Math.max(0.3, fin - t);
+      if (c.tipo === "video") c.dur = Math.min(d, c.dur); else c.dur = d;
+      t = c.ini + c.dur;
+    });
+  });
+  aviso(usar.length < cs.length - 1 ? `Hay más fotos que golpes: ${usar.length} siguen el ritmo` : "Fotos acomodadas al ritmo", 4000);
+}
+
 /* ===================== Fotogramas clave y congelar ===================== */
 function seccionClaves(c) {
   const lt = estado.t - c.ini, dentro = lt >= 0 && lt <= c.dur, ahora = () => estado.t - c.ini;
@@ -657,6 +800,7 @@ function dibujarTextos() {
     c.append(b);
   }
   c.append(el("button", { class: "estilo-texto censura", onclick: sumarCensura }, "▒ Censurar una zona"));
+  c.append(el("button", { class: "estilo-texto ajuste", onclick: sumarAjuste }, "◐ Capa de ajuste"));
   const mias = L.todas().filter(l => l.mia);
   $("misLetras").textContent = mias.length ? "Tus letras: " + mias.map(l => l.nombre).join(", ") : "";
 }
@@ -667,6 +811,15 @@ function sumarTexto(extra) {
     pi.clips.push(c); estado.sel = c.id;
   });
   if (esCelu()) { cerrarPaneles(); abrirInspector(); }
+}
+function sumarAjuste() {
+  cambio(() => {
+    const c = enPagina(P.clipAjuste({ ini: estado.t }));
+    const pi = pistaLibre("visual", c.ini, c.dur, pistaPor("Encima", "visual"));
+    pi.clips.push(c); estado.sel = c.id;
+  });
+  if (esCelu()) { cerrarPaneles(); abrirInspector(); }
+  aviso("Cambia el color y los efectos de todo lo que está abajo");
 }
 function sumarCensura() {
   cambio(() => {
@@ -686,8 +839,16 @@ function separarSonido(c) {
   aviso("Listo: ahora el video y su sonido tienen velocidad propia");
 }
 $("subirLetra").onchange = async (e) => {
-  const f = e.target.files[0]; e.target.value = ""; if (!f) return;
-  try { const n = await L.subirLetra(f); aviso(`Lista: ${n}`); dibujarTextos(); dibujarInspector(); } catch (err) { aviso(err.message, 4000); }
+  const fs = [...e.target.files]; e.target.value = ""; if (!fs.length) return;
+  let ok = 0, mal = 0;
+  for (const f of fs) {
+    try {
+      if (/\.zip$/i.test(f.name)) { for (const x of await PK.leerZip(f)) if (/\.(ttf|otf|woff2?)$/i.test(x.ruta)) { try { await L.subirLetra(new File([x.datos], x.ruta.split("/").pop())); ok++; } catch { mal++; } } }
+      else { await L.subirLetra(f); ok++; }
+    } catch { mal++; }
+  }
+  aviso(ok ? `${ok} ${ok === 1 ? "letra lista" : "letras listas"}${mal ? ` · ${mal} no se pudieron` : ""}` : "No encontré letras .ttf, .otf o .woff", 4000);
+  dibujarTextos(); dibujarInspector();
 };
 
 /* ===================== Controles del inspector ===================== */
@@ -726,7 +887,7 @@ function dibujarInspector() {
   if (String(estado.sel).startsWith("sub:")) return inspectorSub(cuerpo, +estado.sel.slice(4));
   const c = clipSel();
   if (!c) { $("inspTitulo").textContent = "Ajustes"; cuerpo.append(el("div", { class: "vacio" }, "Tocá un clip para editarlo.")); return; }
-  $("inspTitulo").textContent = { video: "Video", imagen: "Foto", audio: "Audio", texto: "Texto", censura: "Zona tapada" }[c.tipo];
+  $("inspTitulo").textContent = { video: "Video", imagen: "Foto", audio: "Audio", texto: "Texto", censura: "Zona tapada", ajuste: "Capa de ajuste" }[c.tipo];
   const visual = c.tipo !== "audio" && c.tipo !== "censura";
   if (c.tipo === "censura") {
     cuerpo.append(
@@ -762,9 +923,9 @@ function dibujarInspector() {
     if (c.tipo === "video") cuerpo.append(grupo("", el("button", { class: "btn ancho", onclick: () => separarSonido(c) }, "Separar el sonido"), el("div", { class: "aviso-chico" }, "Así podés acelerar el video sin acelerar su sonido, o al revés.")));
     cuerpo.append(grupo("", el("button", { class: "btn ancho", onclick: () => usarParaSubs(c) }, "Usar esta voz para los subtítulos")));
   }
-  if (c.tipo === "imagen" || c.tipo === "texto") cuerpo.append(deslizador("Duración", c.dur, 0.3, 30, 0.1, v => v.toFixed(1) + " s", v => c.dur = v));
+  if (c.tipo === "imagen" || c.tipo === "texto" || c.tipo === "ajuste") cuerpo.append(deslizador("Duración", c.dur, 0.3, 30, 0.1, v => v.toFixed(1) + " s", v => c.dur = v));
   if (visual) {
-    if (c.tipo !== "texto") cuerpo.append(grupo("Encuadre", segmentos([["llenar", "Llenar"], ["ajustar", "Entero"]], c.ajuste, v => c.ajuste = v)));
+    if (c.tipo !== "texto" && c.tipo !== "ajuste") cuerpo.append(grupo("Encuadre", segmentos([["llenar", "Llenar"], ["ajustar", "Entero"], ["borroso", "Fondo borroso"]], c.ajuste === "ajustar" && c.fondoBorroso ? "borroso" : c.ajuste, v => { c.ajuste = v === "llenar" ? "llenar" : "ajustar"; c.fondoBorroso = v === "borroso"; })));
     cuerpo.append(grupo("Espejar", el("div", { class: "fila" },
       el("button", { class: "chico" + (c.espejoH ? " activo" : ""), onclick: () => cambio(() => { c.espejoH = !c.espejoH; }) }, "⇋ Horizontal"),
       el("button", { class: "chico" + (c.espejoV ? " activo" : ""), onclick: () => cambio(() => { c.espejoV = !c.espejoV; }) }, "⇵ Vertical"),
@@ -781,16 +942,28 @@ function dibujarInspector() {
     if (c.animBucle) cuerpo.append(deslizador("Ritmo", c.bucleVel || 1, 0.25, 4, 0.05, v => v.toFixed(2) + "×", v => c.bucleVel = v));
     if (c.tipo !== "texto") cuerpo.append(deslizador("Zoom lento", c.zoomLento, -1, 1, 0.05, sig, v => c.zoomLento = v));
     if (c.tipo !== "texto") cuerpo.append(deslizador("Resplandor", c.brillo || 0, 0, 1, 0.01, pct, v => c.brillo = v));
+    if (c.tipo === "video" || c.tipo === "imagen") {
+      cuerpo.append(grupo("Fusión", selector(Object.entries(R.FUSIONES).map(([k, v]) => [k, v[0]]), c.fusion || "", v => c.fusion = v),
+        el("div", { class: "aviso-chico" }, "Para luces, polvo o transiciones de packs con fondo negro, usá Pantalla.")));
+      cuerpo.append(grupo("Guardar como recurso", el("div", { class: "fila" },
+        el("button", { class: "chico", onclick: () => guardarComoRecurso(c, "transicion") }, "Mi transición"),
+        el("button", { class: "chico", onclick: () => guardarComoRecurso(c, c.tipo === "imagen" ? "sticker" : "encima") }, "Para poner encima")),
+        el("div", { class: "aviso-chico" }, "Se guarda con sus ajustes (fusión, chroma, tamaño, animación). Lo encontrás en Archivos › Mis recursos y lo podés bajar como pack.")));
+    }
   }
   if (visual || c.tipo === "censura") cuerpo.append(seccionClaves(c));
+  if (visual) cuerpo.append(seccionEfectos(c));
+  if (c.tipo === "audio" || c.tipo === "video") cuerpo.append(seccionRitmo(c));
   if (c.tipo === "video") {
     cuerpo.append(grupo("Curva de velocidad", el("div", { class: "chips" }, ...Object.entries(MV.RAMPAS).map(([k, v]) => el("button", { class: (c.rampa || "") === k ? "activo" : "", onclick: () => cambio(() => { c.rampa = k; }) }, v.nombre))),
       c.rampa ? el("div", { class: "aviso-chico" }, "Con curva, el sonido de este clip se silencia. Si lo querés, tocá Separar el sonido antes.") : null));
+    cuerpo.append(grupo("Al revés", segmentos([[false, "Normal"], [true, "Al revés"]], !!c.invertir, v => c.invertir = v),
+      c.invertir ? el("div", { class: "aviso-chico" }, "En la vista previa se ve a saltos; el MP4 sale fluido. El sonido de este clip se silencia.") : null));
     cuerpo.append(grupo("", el("button", { class: "btn ancho", onclick: () => congelarCuadro(c) }, "Congelar este cuadro")));
   }
-  if (c.tipo === "video" || c.tipo === "imagen") {
+  if (c.tipo === "video" || c.tipo === "imagen" || c.tipo === "ajuste") {
     const { pista } = P.buscarClip(estado.proyecto, c.id);
-    const previo = pista.clips.find(x => x !== c && (x.tipo === "video" || x.tipo === "imagen") && Math.abs(x.ini + x.dur - c.ini) < 0.05);
+    const previo = c.tipo !== "ajuste" && pista.clips.find(x => x !== c && (x.tipo === "video" || x.tipo === "imagen") && Math.abs(x.ini + x.dur - c.ini) < 0.05);
     if (previo) {
       c.trans = c.trans || { tipo: "", dur: 0.6 };
       cuerpo.append(grupo("Transición con el clip anterior", selector(Object.entries(MV.TRANSICIONES), c.trans.tipo, v => c.trans.tipo = v)));
@@ -809,7 +982,7 @@ function dibujarInspector() {
       grupo("", segmentos([[false, "Adentro"], [true, "Afuera"]], !!m.invertir, v => m.invertir = v)));
     cuerpo.append(masc);
   }
-  if (c.tipo === "video" || c.tipo === "imagen") {
+  if (c.tipo === "video" || c.tipo === "imagen" || c.tipo === "ajuste") {
     if (!c.croma) c.croma = { activo: false, color: "#00b140", tol: 0.3, suave: 0.1 };
     const cr = c.croma;
     const croma = el("details", { class: "mas-ajustes", open: cr.activo }, el("summary", {}, "Chroma (sacar fondo verde o azul)"),
@@ -819,7 +992,7 @@ function dibujarInspector() {
         el("button", { class: "chico", onclick: () => cambio(() => { cr.color = "#0047bb"; cr.activo = true; }) }, "Azul"))),
       deslizador("Tolerancia", cr.tol, 0, 1, 0.01, pct, v => cr.tol = v),
       deslizador("Suavidad", cr.suave, 0, 1, 0.01, pct, v => cr.suave = v));
-    cuerpo.append(croma);
+    if (c.tipo !== "ajuste") cuerpo.append(croma);
     const f = c.filtro;
     cuerpo.append(grupo("Filtros", el("div", { class: "chips" }, ...Object.entries(R.PRESETS).map(([k, v]) => el("button", { class: f.preset === k ? "activo" : "", onclick: () => cambio(() => { f.preset = k; }) }, v.nombre)))));
     const ajustes = el("details", { class: "mas-ajustes", open: true }, el("summary", {}, "Ajustes de color"),
@@ -951,6 +1124,13 @@ function dibujarSubs() {
   );
   // estilo
   const e = s.estilo;
+  const estilos = el("div", { class: "chips" });
+  P.leerPref("estilosSubs", []).then(mios => {
+    estilos.append(...[...mios.map(x => ["★ " + x.nombre, x]), ...Object.values(X.ESTILOS_SUBS).map(x => [x.nombre, x])].map(([n, x]) =>
+      el("button", { onclick: () => cambio(() => { const { nombre, ...r } = x; Object.assign(s.estilo, r); }) }, n)),
+      el("button", { class: "activo", onclick: async () => { const n = prompt("Nombre del estilo", "Mi estilo"); if (!n) return; mios.unshift({ ...JSON.parse(JSON.stringify(s.estilo)), nombre: n.slice(0, 30) }); await P.guardarPref("estilosSubs", mios); aviso("Estilo guardado"); dibujarSubs(); } }, "＋ Guardar el mío"));
+  });
+  panel.append(grupo("Estilos", estilos));
   const est = el("details", { class: "mas-ajustes" }, el("summary", {}, "Estilo"),
     grupo("Letra", selector(L.todas().map(l => [l.nombre, l.nombre]), e.fuente, v => e.fuente = v)),
     deslizador("Tamaño", e.tam, 24, 160, 1, v => v, v => e.tam = v),
@@ -960,6 +1140,8 @@ function dibujarSubs() {
     grupo("Caja", segmentos([[true, "Con caja"], [false, "Sin caja"]], e.caja, v => e.caja = v)),
     deslizador("Borde", e.borde, 0, 3, 0.1, v => v.toFixed(1), v => e.borde = v),
     grupo("Mayúsculas", segmentos([[false, "Normal"], [true, "MAYÚSCULAS"]], e.mayus, v => e.mayus = v)),
+    grupo("Palabra que se dice", segmentos([["color", "Color"], ["caja", "En caja"], ["grande", "Más grande"]], e.cajaPalabra ? "caja" : e.palabraGrande ? "grande" : "color", v => { e.cajaPalabra = v === "caja"; e.palabraGrande = v === "grande"; })),
+    grupo("Borde y sombra", el("div", { class: "fila" }, "Borde", color(e.bordeColor || "#000000", v => e.bordeColor = v), segmentos([[false, "Sin sombra"], [true, "Sombra"]], !!e.sombra, v => e.sombra = v))),
     grupo("Al aparecer", segmentos([["", "Nada"], ["pop", "Pop"], ["subir", "Subir"]], e.anim, v => e.anim = v)));
   panel.append(est);
   // lista
@@ -1173,6 +1355,31 @@ function leerChecklist(texto, nombre) {
   }
   return { id: P.uid(), nombre: (nombre || "Checklist").slice(0, 60), items, creado: Date.now() };
 }
+/** Checklist desde una página HTML (Notion, Google Docs, guardada del navegador…). */
+function checklistDeHtml(html, nombre) {
+  const doc = new DOMParser().parseFromString(html, "text/html");
+  const titulo = (doc.querySelector("title")?.textContent || "").trim();
+  doc.querySelectorAll("script,style,noscript,head").forEach(n => n.remove());
+  const items = [];
+  const limpio = (t) => t.replace(/\s+/g, " ").trim();
+  const hecho = (n) => !!(n.querySelector("input[type=checkbox]:checked, input[type=checkbox][checked], .checkbox-on, [aria-checked=true]") || n.matches?.(".checked, .done, .completed"));
+  const vistos = new Set();
+  for (const n of doc.body.querySelectorAll("h1,h2,h3,h4,h5,h6,li,label,tr,p")) {
+    if ([...vistos].some(v => v.contains(n))) continue;
+    // si adentro tiene una lista, la lista manda
+    if (n.tagName === "P" && (n.closest("li,label,td") || !n.querySelector("input[type=checkbox]"))) continue;
+    if (n.tagName === "LABEL" && (n.closest("li") || !n.querySelector("input[type=checkbox]") && !n.htmlFor)) continue;
+    if (n.tagName === "TR" && !n.querySelector("input[type=checkbox]")) continue;
+    const copia = n.cloneNode(true); copia.querySelectorAll("ul,ol").forEach(x => x.remove());
+    const t = limpio(copia.textContent).replace(/^[☐☑✓✔□■▪◦•\-*]\s*/, "");
+    if (!t) continue;
+    if (/^H\d$/.test(n.tagName)) { if (t !== titulo || items.length) items.push({ titulo: true, t: t.slice(0, 120) }); }
+    else items.push({ t: t.slice(0, 300), hecho: hecho(copia) || /^[☑✓✔]/.test(limpio(n.textContent)) });
+    if (n.tagName !== "LI") vistos.add(n);
+  }
+  if (!items.some(i => !i.titulo)) return leerChecklist(doc.body.innerText || doc.body.textContent || "", titulo || nombre);
+  return { id: P.uid(), nombre: (titulo || nombre || "Checklist").slice(0, 60), items, creado: Date.now() };
+}
 async function dibujarChecklists() {
   const c = $("checklists"); c.innerHTML = "";
   const lista = await P.leerPref("checklists", []);
@@ -1208,15 +1415,15 @@ async function pintarChecklist() {
   $("ckDesmarcar").onclick = () => { k.items.forEach(x => x.hecho = false); guardarK(); };
   $("ckBorrar").onclick = async () => { if (!confirm(`¿Borrar "${k.nombre}"?`)) return; await guardarChecklists(lista.filter(x => x.id !== k.id)); $("dlgChecklist").close(); };
 }
-async function sumarChecklist(texto, nombre) {
-  const k = leerChecklist(texto, nombre);
+async function sumarChecklist(texto, nombre, esHtml) {
+  const k = esHtml || /^\uFEFF?\s*(<!--[\s\S]*?-->\s*)?(<!doctype|<html|<head|<meta|<body|<ul|<ol|<div|<table|<h\d)/i.test(texto) ? checklistDeHtml(texto, nombre) : leerChecklist(texto, nombre);
   if (!k.items.length) return aviso("No encontré puntos en ese texto");
   const lista = await P.leerPref("checklists", []); lista.unshift(k); await guardarChecklists(lista);
   abrirChecklist(k.id);
 }
 $("ckCerrar").onclick = () => { $("dlgChecklist").close(); if (estado.proyecto && !$("p-herramientas").classList.contains("oculto")) dibujarHerramientas(); };
 $("subirChecklist").onchange = async (e) => {
-  for (const f of e.target.files) { try { await sumarChecklist(await G.leerGuion(f), f.name.replace(/\.[^.]+$/, "")); } catch (er) { aviso(f.name + ": " + er.message, 4000); } }
+  for (const f of e.target.files) { try { const html = /\.html?$/i.test(f.name) || f.type === "text/html"; await sumarChecklist(html ? await f.text() : await G.leerGuion(f), f.name.replace(/\.[^.]+$/, ""), html); } catch (er) { aviso(f.name + ": " + er.message, 4000); } }
   e.target.value = "";
 };
 $("nuevaChecklist").onclick = () => {
@@ -1359,4 +1566,4 @@ document.addEventListener("keydown", (e) => {
   document.addEventListener("visibilitychange", () => { if (!document.hidden) recibirDeOtraApp(); });
   if (!NATIVO && "serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("sw.js").catch(() => {});
 })();
-window.__editor = { estado, abrir, sumarMedio, M, P, irA, seleccionar, TD, tanda, irPagina, nuevaPagina, sumarChecklist };
+window.__editor = { estado, abrir, sumarMedio, M, P, irA, seleccionar, TD, tanda, irPagina, nuevaPagina, sumarChecklist, X, MV, marcarRitmo, acomodarAlRitmo, crearLogo };

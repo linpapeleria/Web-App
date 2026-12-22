@@ -1,5 +1,5 @@
 // Arma la carpeta www de cada app de Android a partir de lo que se publica en la web.
-// Uso: node apps-android/preparar.mjs cuaderno | agenda | editor | letras
+// Uso: node apps-android/preparar.mjs cuaderno | agenda | editor | letras | dibujo
 import { cpSync, rmSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -8,10 +8,10 @@ const app = process.argv[2];
 const here = dirname(fileURLToPath(import.meta.url));
 const repo = join(here, "..");
 const www = join(here, app, "www");
-if (!["cuaderno", "agenda", "editor", "letras"].includes(app)) { console.error("Uso: node preparar.mjs cuaderno|agenda|editor|letras"); process.exit(1); }
+if (!["cuaderno", "agenda", "editor", "letras", "dibujo"].includes(app)) { console.error("Uso: node preparar.mjs cuaderno|agenda|editor|letras|dibujo"); process.exit(1); }
 
-// El editor de video y Letras ya saben cuándo corren como app (guardan con "Compartir"), así que se copian tal cual.
-if (app === "editor" || app === "letras") {
+// El editor de video, Letras y Dibujo ya saben cuándo corren como app (guardan con "Compartir"), así que se copian tal cual.
+if (app === "editor" || app === "letras" || app === "dibujo") {
   rmSync(www, { recursive: true, force: true });
   cpSync(join(repo, app), www, { recursive: true });
   const run = process.env.GITHUB_RUN_NUMBER || "local";

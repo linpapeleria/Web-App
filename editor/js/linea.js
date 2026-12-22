@@ -38,6 +38,7 @@ export function crearLinea(opc) {
       const s = document.createElement("span"); s.style.left = t2x(t) + "px"; s.textContent = fmt(t); regla.append(s);
       const i = document.createElement("i"); i.style.left = t2x(t) + "px"; regla.append(i);
     }
+    for (const m of p.marcas || []) { const r = document.createElement("b"); r.className = "marca-ritmo"; r.style.left = t2x(m) + "px"; regla.append(r); }
     regla.addEventListener("pointerdown", (e) => arrastrarCursor(e));
     contenido.append(regla);
     for (const pi of ordenPistas()) {
@@ -64,9 +65,10 @@ export function crearLinea(opc) {
 
   function etiqueta(c) {
     if (c.tipo === "censura") return "▒ Zona tapada";
+    if (c.tipo === "ajuste") return "◐ Capa de ajuste";
     if (c.tipo === "texto") return "T  " + (c.texto || "").replace(/\n/g, " ");
     const m = M.ficha(c.medioId);
-    return (c.rampa ? "⤳ " : c.vel !== 1 ? `${c.vel}× ` : "") + (m?.nombre || c.tipo);
+    return (c.invertir ? "⟲ " : "") + (c.rampa ? "⤳ " : c.vel !== 1 ? `${c.vel}× ` : "") + (m?.nombre || c.tipo);
   }
 
   function bloqueClip(c, pi) {
@@ -144,7 +146,7 @@ export function crearLinea(opc) {
 
   /* ---------- imán ---------- */
   function bordes(excepto) {
-    const l = [0, estado.t];
+    const l = [0, estado.t, ...(estado.proyecto.marcas || [])];
     estado.proyecto.pistas.forEach(pi => pi.clips.forEach(c => { if (c.id !== excepto) l.push(c.ini, c.ini + c.dur); }));
     return l;
   }

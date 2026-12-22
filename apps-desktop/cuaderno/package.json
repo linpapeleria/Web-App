@@ -1,0 +1,44 @@
+{
+  "name": "cuaderno-todo-en-uno",
+  "productName": "Cuaderno Todo en Uno",
+  "version": "1.0.0",
+  "description": "Cuaderno Todo en Uno, de Lin Papelería Digital",
+  "author": "Lin Papelería Digital",
+  "license": "UNLICENSED",
+  "private": true,
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "instalador": "electron-builder --win nsis --publish never"
+  },
+  "devDependencies": {
+    "electron": "^45.8.2",
+    "electron-builder": "^26.0.12"
+  },
+  "build": {
+    "appId": "com.linpapeleria.cuaderno",
+    "productName": "Cuaderno Todo en Uno",
+    "copyright": "Lin Papelería Digital",
+    "directories": { "output": "dist", "buildResources": "build" },
+    "files": ["main.js", "preload.js", "www/**/*"],
+    "win": {
+      "target": [{ "target": "nsis", "arch": ["x64"] }],
+      "icon": "build/icon.ico",
+      "artifactName": "Cuaderno-Todo-en-Uno-Instalador.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Cuaderno Todo en Uno",
+      "installerIcon": "build/icon.ico",
+      "uninstallerIcon": "build/icon.ico",
+      "language": "3082"
+    },
+    "fileAssociations": [
+      { "ext": "pdf", "name": "PDF", "description": "Documento PDF", "role": "Editor", "icon": "build/pdf.ico" }
+    ]
+  }
+}

@@ -1368,6 +1368,21 @@ export async function compressPdf(bytes, { maxDim = 1600, quality = 0.72 } = {})
 }
 
 /* ---------- PDF desde fotos (escaneos): una foto por hoja ---------- */
+/* imágenes como hojas: cada imagen en su hoja, entera y centrada. size = [ancho, alto] de las hojas
+   del cuaderno, o null para una hoja A4 vertical u horizontal según la imagen */
+export async function imagesToPages(items, size = null) {
+  const doc = await PDFDocument.create();
+  for (const it of items) {
+    const buf = it.bytes instanceof Uint8Array ? it.bytes : new Uint8Array(it.bytes);
+    const img = /png/i.test(it.type) ? await doc.embedPng(buf) : await doc.embedJpg(buf);
+    const land = img.width > img.height;
+    const [pw, ph] = size || (land ? [841.89, 595.28] : [595.28, 841.89]);
+    const page = doc.addPage([pw, ph]);
+    const k = Math.min(pw / img.width, ph / img.height), w = img.width * k, h = img.height * k;
+    page.drawImage(img, { x: (pw - w) / 2, y: (ph - h) / 2, width: w, height: h });
+  }
+  return save(doc);
+}
 export async function imagesToPdf(jpegs, size = "a4") {
   const doc = await PDFDocument.create();
   for (const j of jpegs) {
@@ -1381,4 +1396,37 @@ export async function imagesToPdf(jpegs, size = "a4") {
     page.drawImage(img, { x: (pw - w) / 2, y: (ph - h) / 2, width: w, height: h });
   }
   return doc.save();
+}
+
+/** Imágenes y texto escrito: las imágenes van detrás de los campos para tipear, salvo las que se
+    pidieron delante (fronts: [{ page, rect }], en puntos). Así se ven igual en la app y en otros lectores. */
+export async function stampLayers(bytes, fronts = []) {
+  const doc = await load(bytes);
+  const near = (a, b) => a && b && a.every((v, i) => Math.abs(v - b[i]) < 2.5);
+  let changed = 0;
+  doc.getPages().forEach((page, pi) => {
+    const annots = page.node.lookup(PDFName.of("Annots"));
+    if (!(annots instanceof PDFArray) || annots.size() < 2) return;
+    const mine = fronts.filter(f => f.page === pi + 1).map(f => f.rect);
+    const behind = [], other = [], front = [];
+    let widgets = 0;
+    for (let i = 0; i < annots.size(); i++) {
+      const ref = annots.get(i), d = annots.lookup(i);
+      const sub = d instanceof PDFDict ? d.get(PDFName.of("Subtype"))?.toString() : "";
+      if (sub === "/Widget") widgets++;
+      if (sub !== "/Stamp") { other.push(ref); continue; }
+      const r = d.lookup(PDFName.of("Rect"));
+      const rect = r instanceof PDFArray ? [0, 1, 2, 3].map(k => r.lookup(k)?.asNumber?.() ?? 0) : null;
+      const box = rect && [Math.min(rect[0], rect[2]), Math.min(rect[1], rect[3]), Math.max(rect[0], rect[2]), Math.max(rect[1], rect[3])];
+      (mine.some(m => near(m, box)) ? front : behind).push(ref);
+    }
+    if (!widgets) return;
+    const order = [...behind, ...other, ...front];
+    let same = true;
+    for (let i = 0; i < order.length; i++) if (annots.get(i) !== order[i]) { same = false; break; }
+    if (same) return;
+    page.node.set(PDFName.of("Annots"), doc.context.obj(order));
+    changed++;
+  });
+  return changed ? save(doc) : bytes;
 }

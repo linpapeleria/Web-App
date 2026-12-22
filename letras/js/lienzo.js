@@ -8,7 +8,7 @@ export class Lienzo {
   constructor(cv, op = {}) {
     this.cv = cv; this.ctx = cv.getContext("2d");
     this.op = op;
-    this.herr = "lapiz"; this.grosor = 60; this.presion = true; this.suavizado = 0.45; this.conDedo = true;
+    this.herr = "lapiz"; this.grosor = 60; this.presion = true; this.curva = 1; this.suavizado = 0.45; this.conDedo = true;
     this.vioLapiz = false;
     this.sel = []; this.nodo = null;
     this.trazo = null; this.accion = null;
@@ -49,6 +49,20 @@ export class Lienzo {
     this.tx(x);
     x.fillStyle = COL.papel; x.fillRect(0, 0, CAJA, CAJA);
     const lw = 1 / this.s * this.dpr;
+    if (this.cuadricula) {
+      x.strokeStyle = "#E3E9F3"; x.lineWidth = lw;
+      for (let i = 100; i < CAJA; i += 100) { x.lineWidth = i === 500 ? lw * 1.8 : lw; x.beginPath(); x.moveTo(i, 0); x.lineTo(i, CAJA); x.moveTo(0, i); x.lineTo(CAJA, i); x.stroke(); }
+    }
+    if (this.muestra && this.muestra !== "no" && this.ch) {
+      // letra de muestra en gris: su altura de mayúscula llega justo a la guía
+      const fam = this.muestra === "serif" ? "'Times New Roman', Times, serif" : "Arial, Helvetica, sans-serif";
+      x.font = `1000px ${fam}`;
+      const cap = x.measureText("H").actualBoundingBoxAscent || 716;
+      let tam = 1000 * (BASE - MAYUS) / cap; x.font = `${tam}px ${fam}`;
+      const w = x.measureText(this.ch).width; if (w > CAJA * 0.92) { tam *= CAJA * 0.92 / w; x.font = `${tam}px ${fam}`; }
+      x.fillStyle = "#E7E3EB"; x.textAlign = "center"; x.textBaseline = "alphabetic";
+      x.fillText(this.ch, CAJA / 2, BASE);
+    }
     x.lineWidth = lw * 1.2;
     for (const [y, tipo] of [[MAYUS, "g"], [MINUS, "g"], [BASE, "b"]]) {
       x.strokeStyle = tipo === "b" ? COL.base : COL.guia; x.setLineDash(tipo === "b" ? [] : [8, 8]);
@@ -77,7 +91,7 @@ export class Lienzo {
     }
     x.fillStyle = COL.tinta;
     if (this.g.formas.length) x.fill(new Path2D(formasAD(this.g.formas)), "nonzero");
-    if (this.trazo) { x.fillStyle = this.herr === "borrador" ? "rgba(255,255,255,.85)" : COL.tinta; pintarTrazo(x, this.trazo.pts); if (this.herr === "borrador") { x.strokeStyle = COL.sel; x.lineWidth = px; } }
+    if (this.trazo) { x.fillStyle = this.trazo.modo === "borrador" ? "rgba(255,255,255,.85)" : COL.tinta; pintarTrazo(x, this.trazo.pts); }
     if (this.herr === "mover" && this.sel.length) {
       const k = cajaFormas(this.sel); if (k) {
         x.strokeStyle = COL.sel; x.lineWidth = 1.5 * px; x.setLineDash([6 * px, 5 * px]); x.strokeRect(k.x0, k.y0, k.x1 - k.x0, k.y1 - k.y0); x.setLineDash([]);
@@ -112,14 +126,16 @@ export class Lienzo {
   /* ---------- puntero ---------- */
   pointerdown(e) {
     if (e.pointerType === "pen") this.vioLapiz = true;
-    if (e.button > 0) return;
-    const dibuja = this.herr === "lapiz" || this.herr === "borrador";
+    // la goma del lápiz (en las tabletas que la tienen) borra sin cambiar de herramienta
+    const goma = e.pointerType === "pen" && (e.button === 5 || (e.buttons & 32) === 32);
+    if (e.button > 0 && !goma) return;
+    const dibuja = goma || this.herr === "lapiz" || this.herr === "borrador";
     if (dibuja && e.pointerType === "touch" && (this.vioLapiz || !this.conDedo)) return; // la palma no dibuja si hay lápiz
     if (this.accion || this.trazo) return;
     e.preventDefault(); try { this.cv.setPointerCapture(e.pointerId); } catch {}
     const p = this.aUnid(e);
     this.radioToque = (e.pointerType === "touch" ? 26 : 13) * this.dpr / this.s;
-    if (dibuja) { this.trazo = { id: e.pointerId, pts: [], ult: null, pen: e.pointerType === "pen" }; this.sumar(e); this.dibujar(); return; }
+    if (dibuja) { this.trazo = { id: e.pointerId, pts: [], ult: null, pen: e.pointerType === "pen", conPresion: false, modo: goma ? "borrador" : this.herr === "borrador" ? "borrador" : "lapiz" }; this.sumar(e); this.dibujar(); return; }
     if (this.herr === "mover") return this.bajarMover(p, e);
     if (this.herr === "puntos") return this.bajarPuntos(p, e);
   }
@@ -132,7 +148,7 @@ export class Lienzo {
       const t = this.trazo; this.trazo = null;
       if (t.pts.length) {
         this.guardarPaso();
-        if (this.herr === "lapiz") this.g.formas.push(...trazoAFormas(t.pts));
+        if (t.modo === "lapiz") this.g.formas.push(...trazoAFormas(t.pts));
         else this.g.formas = borrarConTrazo(this.g.formas, t.pts);
         this.cambio();
       } else this.dibujar();
@@ -142,15 +158,26 @@ export class Lienzo {
   }
   pointercancel(e) { if (this.trazo?.id === e.pointerId) { this.trazo = null; this.dibujar(); } if (this.accion?.id === e.pointerId) this.accion = null; }
 
+  /** Radio del trazo según la presión. Con lápiz (o con una tableta que llega como mouse pero manda presión) cambia; si no, es parejo. */
+  radio(t, pr) {
+    if (!this.presion || !(t.pen || t.conPresion) || pr == null) return Math.max(1.5, this.grosor / 2);
+    const k = 0.1 + 0.9 * Math.pow(Math.min(1, Math.max(0.01, pr)), this.curva || 1);
+    return Math.max(1.5, this.grosor / 2 * k);
+  }
   sumar(e) {
     const t = this.trazo, p = this.aUnid(e);
-    let pr = 1;
-    if (t.pen && this.presion) pr = 0.12 + 0.88 * Math.pow(Math.max(0.02, e.pressure || 0.5), 0.85);
-    const r = Math.max(1.5, this.grosor / 2 * pr);
-    if (!t.ult) { t.ult = { x: p.x, y: p.y, r }; t.pts.push({ ...t.ult }); return; }
+    const pr = typeof e.pressure === "number" ? e.pressure : null;
+    // algunas tabletas en la compu llegan como mouse: si la presión varía, se usa igual
+    if (!t.pen && !t.conPresion && pr != null && pr > 0 && pr !== 0.5 && pr !== 1) {
+      t.conPresion = true;
+      let r0 = null; for (const q of t.pts) { const r = this.radio(t, q.pr); q.r = r0 == null ? r : r0 + (r - r0) * 0.5; r0 = q.r; } if (t.ult) t.ult.r = r0 ?? t.ult.r;
+    }
+    this.op.alPresion?.(e.pointerType, pr, t.pen || t.conPresion);
+    const r = this.radio(t, pr);
+    if (!t.ult) { t.ult = { x: p.x, y: p.y, r, pr }; t.pts.push({ ...t.ult }); return; }
     const k = this.suavizado;
-    const n = { x: t.ult.x + (p.x - t.ult.x) * (1 - k), y: t.ult.y + (p.y - t.ult.y) * (1 - k), r: t.ult.r + (r - t.ult.r) * 0.5 };
-    if (Math.hypot(n.x - t.ult.x, n.y - t.ult.y) < 1.2) return;
+    const n = { x: t.ult.x + (p.x - t.ult.x) * (1 - k), y: t.ult.y + (p.y - t.ult.y) * (1 - k), r: t.ult.r + (r - t.ult.r) * 0.5, pr };
+    if (Math.hypot(n.x - t.ult.x, n.y - t.ult.y) < 1.2) { t.ult.r = n.r; return; }
     t.ult = n; t.pts.push({ ...n });
   }
 
