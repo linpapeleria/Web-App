@@ -860,3 +860,7 @@ svg.shape-stage{display:block;width:100%;height:auto;aspect-ratio:1;touch-action
 .fid-row{display:flex;align-items:center;gap:10px}.fid-row input{flex:1}.fid-row small{color:var(--muted);font-size:.78rem}
 .sheet-head .sheet-prev{margin:0 4px 0 -10px}.sheet-head .sheet-prev[hidden]{display:none}.sheet-head h2{flex:1}
 @media (min-width:600px){.lt-row{justify-content:flex-start;gap:22px}.lt-btn{flex:0 0 78px}}
+.viewer-container.slots-on .annotationLayer section.textWidgetAnnotation,.viewer-container.slots-on .annotationLayer section.choiceWidgetAnnotation{z-index:3!important}
+.viewer-container.slots-on .annotationEditorLayer .stampEditor{z-index:2!important}
+.viewer-container.slots-on .annotationEditorLayer .stampEditor.lin-front{z-index:4!important}
+.page .front-crop{position:absolute;z-index:5;pointer-events:none}

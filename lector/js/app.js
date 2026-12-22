@@ -2307,6 +2307,7 @@ async function openDoc(id) {
 
 async function loadPdf(bytes, page = 1) {
   teardownViewer();
+  frontEds = new Set(); R.canvasFronts = (R.meta?.fronts || []).map(f => ({ ...f }));
   R.abort = new AbortController();
   const container = $("#viewerContainer");
   const viewerDiv = $("#viewer");
@@ -2341,7 +2342,7 @@ async function loadPdf(bytes, page = 1) {
     markDirty();
   });
   bus.on("annotationlayerrendered", ({ source }) => { addPhotoSlots(source).catch(e => console.warn(e)); fixFieldLines(source); });
-  bus.on("pagerendered", ({ source }) => { if (RULER.on) drawRuler(source.div); addPhotoSlots(source).catch(e => console.warn(e)); renderAudioChips(source.div, source.id); renderCards(source.div, source.id); renderVideos(source.div, source.id); });
+  bus.on("pagerendered", ({ source }) => { if (RULER.on) drawRuler(source.div); drawFrontCrops(source).catch(e => console.warn(e)); addPhotoSlots(source).catch(e => console.warn(e)); renderAudioChips(source.div, source.id); renderCards(source.div, source.id); renderVideos(source.div, source.id); });
   bus.on("pagesinit", () => {
     applyView();
     viewer.currentPageNumber = Math.min(R.jumpPage || page, viewer.pagesCount);
@@ -2411,6 +2412,7 @@ async function saveNow() {
       R.ui?.commitOrRemove?.();
       const data = await pdf.saveDocument();
       pdf.annotationStorage.resetModified();
+      if (R.pdf === pdf) { const fr = allFronts(); if (fr.length || meta.fronts?.length) meta.fronts = fr; }
       await store.putFile(meta.id, data);
       meta.updated = Date.now();
       await store.putDoc(meta);
@@ -5355,7 +5357,7 @@ async function editorForHit(hit) {
   for (let i = 0; i < 40; i++) {
     const eds = [...(R.ui?.getEditors(hit.page) || [])].filter(e => e.constructor?._type === kind.type);
     const ed = eds.find(e => (hit.edId && e.id === hit.edId) || (hit.annotId && e.annotationElementId === hit.annotId));
-    if (ed?.div) return ed;
+    if (ed?.div) { if (hit.annotId && kind.type === "stamp") adoptCanvasFront(ed, hit.page + 1); return ed; }
     await sleep(25);
   }
   return null;
@@ -5489,6 +5491,58 @@ function hideTurnPill(keep = false) {
   if (!keep && t.node) { t.node.style.transform = t.old || ""; t.node.style.opacity = ""; t.node.style.transformOrigin = ""; }
   t.pill.remove(); t.box?.remove(); removeEventListener("scroll", t.onScroll, true);
 }
+/* ---------- imágenes delante o detrás de lo que se tipea ----------
+   Por defecto las imágenes quedan detrás de los campos para tipear (lo escrito se ve encima).
+   Las que se piden delante se anotan en el cuaderno (meta.fronts) y, al exportar, quedan arriba en el PDF. */
+let frontEds = new Set();
+const rectNear = (a, b) => !!(a && b) && a.every((v, i) => Math.abs(v - b[i]) < 2.5);
+const normRect = r => r && r.length === 4 ? [Math.min(r[0], r[2]), Math.min(r[1], r[3]), Math.max(r[0], r[2]), Math.max(r[1], r[3])] : null;
+function edRect(ed) { try { return normRect(ed.serialize(true)?.rect); } catch { return null; } }
+function markFront(ed, on) {
+  ed.linFront = on; ed.div?.classList.toggle("lin-front", on);
+  if (on) frontEds.add(ed); else frontEds.delete(ed);
+}
+function liveFronts() {
+  return [...frontEds].filter(ed => ed.div?.isConnected).map(ed => ({ page: ed.pageIndex + 1, rect: edRect(ed) })).filter(f => f.rect);
+}
+const allFronts = () => [...(R.canvasFronts || []), ...liveFronts()];
+function adoptCanvasFront(ed, page) {
+  const r = edRect(ed), i = (R.canvasFronts || []).findIndex(f => f.page === page && rectNear(f.rect, r));
+  if (i < 0) return;
+  R.canvasFronts.splice(i, 1); markFront(ed, true);
+  document.querySelectorAll(`.page[data-page-number="${page}"] .front-crop`).forEach(c => { if (rectNear(JSON.parse(c.dataset.rect), r)) c.remove(); });
+}
+async function hitIsFront(hit) {
+  if (hit.edId) return !!document.getElementById(hit.edId)?.classList.contains("lin-front");
+  const a = (await (await R.pdf.getPage(hit.page + 1)).getAnnotations()).find(x => x.id === hit.annotId);
+  return (R.canvasFronts || []).some(f => f.page === hit.page + 1 && rectNear(f.rect, normRect(a?.rect)));
+}
+async function setTextLayer(hit, front) {
+  const ed = await editorForHit(hit);
+  if (!ed) { await backToType(); return; }
+  markFront(ed, front); markDirty();
+  toast(front ? "Ahora tapa lo que escribas" : "Ahora lo que escribas se ve encima");
+  await backToType();
+}
+/* las imágenes de delante ya guardadas se dibujan en la hoja: se copia ese pedacito arriba de los campos */
+async function drawFrontCrops(pv) {
+  const div = pv.div; div.querySelectorAll(".front-crop").forEach(c => c.remove());
+  const mine = (R.canvasFronts || []).filter(f => f.page === pv.id);
+  if (!mine.length || !pv.canvas) return;
+  const anns = (await pv.pdfPage.getAnnotations()).filter(a => a.subtype === "Stamp").map(a => normRect(a.rect));
+  const cv = pv.canvas, cr = cv.getBoundingClientRect(), dr = div.getBoundingClientRect();
+  if (!cr.width || !cr.height) return;
+  const kx = cv.width / cr.width, ky = cv.height / cr.height;
+  for (const f of mine) {
+    if (!anns.some(r => rectNear(r, f.rect))) continue;
+    const [x1, y1] = pv.viewport.convertToViewportPoint(f.rect[0], f.rect[1]), [x2, y2] = pv.viewport.convertToViewportPoint(f.rect[2], f.rect[3]);
+    const L = Math.min(x1, x2), T = Math.min(y1, y2), W = Math.abs(x2 - x1), H = Math.abs(y2 - y1);
+    const c = el("canvas", { class: "front-crop", "data-rect": JSON.stringify(f.rect), style: `left:${L + cr.left - dr.left}px;top:${T + cr.top - dr.top}px;width:${W}px;height:${H}px` });
+    c.width = Math.max(1, Math.round(W * kx)); c.height = Math.max(1, Math.round(H * ky));
+    c.getContext("2d").drawImage(cv, Math.round(L * kx), Math.round(T * ky), c.width, c.height, 0, 0, c.width, c.height);
+    div.append(c);
+  }
+}
 function showTurnPill(hit) {
   hideTurnPill();
   const node = hit.edId ? document.getElementById(hit.edId) : hit.pageEl.querySelector(`.annotationLayer [data-annotation-id="${hit.annotId}"]`);
@@ -5549,6 +5603,12 @@ function showTurnPill(hit) {
       el("button", { class: "btn ghost small", onclick: e => { e.preventDefault(); stretch.hidden = !stretch.hidden; } }, "Estirar")),
     stretch,
     row("Transparencia", range(0, 0.9, 0.05, () => v.o, x => { v.o = x; }, "Transparencia")),
+    hit.pageEl?.querySelector(".annotationLayer .textWidgetAnnotation") ? (() => {
+      const behindB = el("button", { class: "chip", "aria-pressed": "true", onclick: async () => { hideTurnPill(); await setTextLayer(hit, false); } }, "Detrás del texto");
+      const frontB = el("button", { class: "chip", "aria-pressed": "false", onclick: async () => { hideTurnPill(); await setTextLayer(hit, true); } }, "Delante del texto");
+      hitIsFront(hit).then(f => { behindB.setAttribute("aria-pressed", String(!f)); frontB.setAttribute("aria-pressed", String(f)); }).catch(() => {});
+      return el("div", { class: "tp-row" }, el("small", { text: "Con lo escrito" }), el("div", { class: "chips" }, behindB, frontB));
+    })() : null,
     el("div", { class: "turn-layers" },
       el("button", { class: "btn ghost small", onclick: async () => { hideTurnPill(); await restack(hit, true); } }, "Al frente"),
       el("button", { class: "btn ghost small", onclick: async () => { hideTurnPill(); await restack(hit, false); } }, "Atrás"),
@@ -5607,6 +5667,7 @@ async function commitEdit(hit, v, node) {
     const before = new Set([...R.ui.getEditors(page)].map(e => e.id));
     layer.addNewEditor({ bitmapFile: out });
     const ned = await waitNewEditor(page, before);
+    if (ned && ed?.linFront) markFront(ned, true);
     if (ned && !ned.parentRotation && ned.width > 0) {
       const bx = w * sx, by = h * sy; // el recuadro sin girar, en la hoja
       const nw = Math.min(1, bx * c + by * sn), nh0 = bx * sn + by * c;
@@ -5633,6 +5694,7 @@ async function recreateStamp(page, ed) {
   layer.addNewEditor({ bitmapFile: file });
   const ned = await waitNewEditor(page, ids);
   if (ned) placeEditor(ned, x, y, w, h);
+  if (ned && ed.linFront) markFront(ned, true);
   return ned;
 }
 async function restack(hit, toFront) {
@@ -5675,6 +5737,7 @@ async function commitTurn(hit, angle, node) {
     const before = new Set([...R.ui.getEditors(page)].map(e => e.id));
     layer.addNewEditor({ bitmapFile: out });
     const ned = await waitNewEditor(page, before);
+    if (ned && ed?.linFront) markFront(ned, true);
     if (ned && !ned.parentRotation && ned.width > 0) {
       const nw = w * k0, k = nw / ned.width, nh = ned.height * k;
       placeEditor(ned, x + (w - nw) / 2, y + (h0 - nh) / 2, nw, nh);
@@ -5730,6 +5793,7 @@ async function editImage(hit) {
   const before = new Set([...R.ui.getEditors(page)].map(e => e.id));
   layer.addNewEditor({ bitmapFile: out });
   const ned = await waitNewEditor(page, before);
+  if (ned && ed?.linFront) markFront(ned, true);
   if (ned && !ned.parentRotation && ned.width > 0) {
     // si se giró, el recuadro crece: se mantiene el tamaño del dibujo y el centro
     const nw = w * (out.sizeK || 1), k = nw / ned.width, nh = ned.height * k;
@@ -6655,7 +6719,9 @@ async function addPagesInOrder(picks, at, bg = "", replace = null) {
 async function currentBytes() {
   await saveNow();
   const blob = await store.getFile(R.meta.id);
-  return new Uint8Array(await blob.arrayBuffer());
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  // las imágenes quedan detrás o delante de lo escrito, también en el PDF que sale de la app
+  try { return (await pageOp("stampLayers", bytes.slice(), R.meta.fronts || [])).bytes; } catch (e) { console.warn(e); return bytes; }
 }
 async function runPageOp(op, extra, gotoPage, okMsg, at = null) {
   if (!R.viewer) return;

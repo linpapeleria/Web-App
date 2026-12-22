@@ -1397,3 +1397,36 @@ export async function imagesToPdf(jpegs, size = "a4") {
   }
   return doc.save();
 }
+
+/** Imágenes y texto escrito: las imágenes van detrás de los campos para tipear, salvo las que se
+    pidieron delante (fronts: [{ page, rect }], en puntos). Así se ven igual en la app y en otros lectores. */
+export async function stampLayers(bytes, fronts = []) {
+  const doc = await load(bytes);
+  const near = (a, b) => a && b && a.every((v, i) => Math.abs(v - b[i]) < 2.5);
+  let changed = 0;
+  doc.getPages().forEach((page, pi) => {
+    const annots = page.node.lookup(PDFName.of("Annots"));
+    if (!(annots instanceof PDFArray) || annots.size() < 2) return;
+    const mine = fronts.filter(f => f.page === pi + 1).map(f => f.rect);
+    const behind = [], other = [], front = [];
+    let widgets = 0;
+    for (let i = 0; i < annots.size(); i++) {
+      const ref = annots.get(i), d = annots.lookup(i);
+      const sub = d instanceof PDFDict ? d.get(PDFName.of("Subtype"))?.toString() : "";
+      if (sub === "/Widget") widgets++;
+      if (sub !== "/Stamp") { other.push(ref); continue; }
+      const r = d.lookup(PDFName.of("Rect"));
+      const rect = r instanceof PDFArray ? [0, 1, 2, 3].map(k => r.lookup(k)?.asNumber?.() ?? 0) : null;
+      const box = rect && [Math.min(rect[0], rect[2]), Math.min(rect[1], rect[3]), Math.max(rect[0], rect[2]), Math.max(rect[1], rect[3])];
+      (mine.some(m => near(m, box)) ? front : behind).push(ref);
+    }
+    if (!widgets) return;
+    const order = [...behind, ...other, ...front];
+    let same = true;
+    for (let i = 0; i < order.length; i++) if (annots.get(i) !== order[i]) { same = false; break; }
+    if (same) return;
+    page.node.set(PDFName.of("Annots"), doc.context.obj(order));
+    changed++;
+  });
+  return changed ? save(doc) : bytes;
+}
