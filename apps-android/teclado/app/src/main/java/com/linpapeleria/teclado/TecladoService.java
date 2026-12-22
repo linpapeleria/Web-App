@@ -324,11 +324,10 @@ public class TecladoService extends InputMethodService implements TecladoView.Oy
         for (int i = 0; i < Estilos.cantidad(); i++) {
             final int n = i;
             String muestra = i == 0 ? "Abc" : Estilos.aplicar("Abc", i);
-            TextView t = chip(muestra, null, estilo == i && fuente.isEmpty());
+            TextView t = chip(muestra, null, estilo == i);
             t.setOnClickListener(v -> {
                 tocar(v);
                 estilo = n;
-                fuente = "";
                 guardarEleccion();
             });
             t.setOnLongClickListener(v -> { Toast.makeText(this, Estilos.NOMBRES[n], Toast.LENGTH_SHORT).show(); return true; });
@@ -385,15 +384,17 @@ public class TecladoService extends InputMethodService implements TecladoView.Oy
         actualizarMayus();
     }
 
+    /** Tus tipografías ya no se mandan como imagen: solo cambian cómo se ven las teclas. */
     private boolean modoFrase() {
-        return !fuente.isEmpty() && !campoSecreto;
+        return false;
     }
 
     private void aplicarLetraTeclas() {
         if (teclado == null) return;
         Typeface base = Letras.cargar(this, prefs.getString(Prefs.LETRA_TECLAS, ""));
         // con una letra tuya elegida, las teclas se ven con esa letra
-        tema.letraTeclas = modoFrase() ? Letras.cargar(this, fuente) : base;
+        Typeface tuya = fuente.isEmpty() ? null : Letras.cargar(this, fuente);
+        tema.letraTeclas = tuya != null ? tuya : base;
         teclado.setTema(tema);
     }
 
@@ -409,8 +410,8 @@ public class TecladoService extends InputMethodService implements TecladoView.Oy
 
     private void actualizarEspacio() {
         if (teclado == null) return;
-        if (modoFrase()) teclado.setEtiquetaEspacio(Letras.nombre(fuente));
-        else if (estilo > 0 && !campoSecreto) teclado.setEtiquetaEspacio(Estilos.NOMBRES[estilo]);
+        if (estilo > 0 && !campoSecreto) teclado.setEtiquetaEspacio(Estilos.NOMBRES[estilo]);
+        else if (!fuente.isEmpty()) teclado.setEtiquetaEspacio(Letras.nombre(fuente));
         else teclado.setEtiquetaEspacio("");
     }
 
@@ -1223,7 +1224,7 @@ public class TecladoService extends InputMethodService implements TecladoView.Oy
         volver.setOnClickListener(v -> { tocar(v); barraForzada = true; mostrarChips(); });
         filaSugerencias.addView(volver, new LinearLayout.LayoutParams((int) (34 * d), LinearLayout.LayoutParams.MATCH_PARENT));
 
-        Typeface letraFrase = modoFrase() ? Letras.cargar(this, fuente) : null;
+        Typeface letraFrase = fuente.isEmpty() || estilo > 0 ? null : Letras.cargar(this, fuente);
         for (int i = 0; i < 3; i++) {
             if (i > 0) {
                 View sep = new View(this);

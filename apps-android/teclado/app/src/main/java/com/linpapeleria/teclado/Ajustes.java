@@ -167,10 +167,6 @@ public class Ajustes extends Activity {
         barra("Altura", Prefs.ALTURA, 70, 140, 100, "%");
         barra("Bordes redondeados", Prefs.BORDES, 0, 24, 8, "");
 
-        // Imagen de frases
-        titulo("Imagen de frases");
-        filaColor("Color de la letra", Prefs.IMG_LETRA);
-        filaColor("Fondo", Prefs.IMG_FONDO, true);
 
         // Escritura
         titulo("Escritura");
