@@ -1368,6 +1368,21 @@ export async function compressPdf(bytes, { maxDim = 1600, quality = 0.72 } = {})
 }
 
 /* ---------- PDF desde fotos (escaneos): una foto por hoja ---------- */
+/* imágenes como hojas: cada imagen en su hoja, entera y centrada. size = [ancho, alto] de las hojas
+   del cuaderno, o null para una hoja A4 vertical u horizontal según la imagen */
+export async function imagesToPages(items, size = null) {
+  const doc = await PDFDocument.create();
+  for (const it of items) {
+    const buf = it.bytes instanceof Uint8Array ? it.bytes : new Uint8Array(it.bytes);
+    const img = /png/i.test(it.type) ? await doc.embedPng(buf) : await doc.embedJpg(buf);
+    const land = img.width > img.height;
+    const [pw, ph] = size || (land ? [841.89, 595.28] : [595.28, 841.89]);
+    const page = doc.addPage([pw, ph]);
+    const k = Math.min(pw / img.width, ph / img.height), w = img.width * k, h = img.height * k;
+    page.drawImage(img, { x: (pw - w) / 2, y: (ph - h) / 2, width: w, height: h });
+  }
+  return save(doc);
+}
 export async function imagesToPdf(jpegs, size = "a4") {
   const doc = await PDFDocument.create();
   for (const j of jpegs) {
