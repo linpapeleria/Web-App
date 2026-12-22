@@ -637,7 +637,17 @@ async function coverPicker({ initial = null, initialOwn = null, title, reopen, a
           onChange: hex => { colors.querySelector('[data-k="c:wheel"]')?.style.setProperty("--picked", hex); applyColor(hex, "Tu color"); } });
         customPanel.append(customWheel.node);
       } else if (!customPanel.hidden) customWheel.set?.(cur);
-    } }));
+    } }),
+    swatch("c:drop", { class: "cv sw-drop", "aria-label": "Cuentagotas: tomar un color de la portada", onclick: () => startDrop(hex => applyColor(hex, "Tu color")) }, icon("i-drop")));
+  // cuentagotas: el próximo toque en la vista previa toma el color de ese punto
+  let dropping = null;
+  const startDrop = fn => { dropping = fn; preview.classList.add("dropping"); toast("Toca la portada donde está el color que quieres", 2600); };
+  const dropAt = (e, host) => {
+    const cv = host.querySelector("canvas"); if (!cv) return null;
+    const r = cv.getBoundingClientRect(), x = Math.round((e.clientX - r.left) / r.width * cv.width), y = Math.round((e.clientY - r.top) / r.height * cv.height);
+    try { const [R_, G, B] = cv.getContext("2d").getImageData(Math.max(0, Math.min(cv.width - 1, x)), Math.max(0, Math.min(cv.height - 1, y)), 1, 1).data; return "#" + [R_, G, B].map(v => v.toString(16).padStart(2, "0")).join("").toUpperCase(); }
+    catch { return null; }
+  };
   // adornos: se pueden poner varios; tocar uno lo suma (y lo elige para el color), la ✕ lo quita
   const decos = el("div", { class: "chips deco-chips" }, ...DECO_KINDS.map(d => el("button", { class: "chip", "data-k": "d:" + d,
     onclick: e => {
@@ -680,30 +690,66 @@ async function coverPicker({ initial = null, initialOwn = null, title, reopen, a
     ...stickerList.map(src => el("button", { class: "cs-item", "aria-label": "Poner este sticker", onclick: () => addSticker(src) }, el("img", { src, alt: "" }))));
   const loadTray = () => allStickers(store).then(list => { stickerList = list; fillTray(stickerPick); if (zoom) fillTray(zoom.tray); }).catch(() => {});
   // texto extra: va como un sticker más (se mueve, se agranda, se gira, se deshace), con la letra de la portada
+  // el texto se dibuja como imagen con su letra y su color; se puede volver a dibujar al cambiarlos
+  const textInk = () => st.titleColor || (st.kind === "color" ? st.color?.ink : "#FFFFFF") || "#2F2A36";
+  async function renderText(t, fontName, color) {
+    const f = FONTS.find(x => x.name === fontName) || FONTS.find(x => x.name === st.font) || FONTS[0];
+    const css = f.css.replace("{s}", 140);
+    try { await document.fonts.load(css); } catch {}
+    const c = document.createElement("canvas"), g = c.getContext("2d"); g.font = css;
+    const lines = t.split(/\n/).map(l => l.trim()), wMax = Math.max(...lines.map(l => g.measureText(l).width));
+    c.width = Math.ceil(wMax + 40); c.height = Math.ceil(lines.length * 170 + 30);
+    g.font = css; g.fillStyle = color || textInk(); g.textAlign = "center"; g.textBaseline = "middle";
+    lines.forEach((l, i) => g.fillText(l, c.width / 2, 15 + 85 + i * 170));
+    return { src: c.toDataURL("image/png"), wNat: c.width };
+  }
+  const tStyle = { font: null, color: null }; // letra y color del próximo texto (o del texto elegido)
+  let textWheel = null;
+  const textWheelPanel = el("div", { class: "cw-inline", hidden: true });
+  const tFonts = el("div", { class: "chips" }, ...FONTS.map(f => el("button", { class: "chip", "data-k": f.name, text: f.name,
+    style: `font:${f.css.replace("{s}", "15")}`, onclick: () => { tStyle.font = f.name; markText(); restyleText(); } })));
+  const tColors = el("div", { class: "ct-sw" }, ...[null, "#FFFFFF", "#2F2A36", "#6B4D84", "#E06C5A", "#E3C157"].map(c => el("button", {
+    class: "cv", "data-c": c || "", "aria-label": c ? "Color " + c : "Como el título", style: c ? `background:${c}` : "background:linear-gradient(135deg,#fff 50%,#2F2A36 50%)",
+    onclick: () => { textWheelPanel.hidden = true; tStyle.color = c; markText(); restyleText(); } })),
+    el("button", { class: "cv sw-wheel", "data-c": "wheel", "aria-label": "Otro color: rueda y código", onclick: () => {
+      textWheelPanel.hidden = !textWheelPanel.hidden;
+      if (!textWheel) {
+        textWheel = colorWheel(el, { value: tStyle.color || textInk(), presets: COVER_COLORS.map(c => [c.name, c.bg]),
+          onChange: hex => { tStyle.color = hex; markText(); restyleText(); } });
+        textWheelPanel.append(textWheel.node);
+      } else textWheel.set?.(tStyle.color || textInk());
+    } }),
+    el("button", { class: "cv sw-drop", "data-c": "drop", "aria-label": "Cuentagotas: tomar un color de la portada", onclick: () => startDrop(hex => { tStyle.color = hex; markText(); restyleText(); }) }, icon("i-drop")));
+  const markText = () => {
+    for (const b of tFonts.children) b.setAttribute("aria-pressed", String(b.dataset.k === (tStyle.font || st.font || FONTS[0].name)));
+    const known = [...tColors.children].some(b => b.dataset.c === (tStyle.color || ""));
+    for (const b of tColors.children) b.setAttribute("aria-pressed", String(b.dataset.c === "wheel" ? !known : b.dataset.c === (tStyle.color || "")));
+  };
+  // con un texto elegido, cambiar la letra o el color lo vuelve a dibujar en el mismo lugar
+  let restyling = 0;
+  async function restyleText() {
+    const s = stickerOf(target); if (!s?.text) return;
+    const my = ++restyling, r = await renderText(s.text, tStyle.font, tStyle.color);
+    if (my !== restyling || stickerOf(target) !== s) return;
+    const k = s.wNat ? r.wNat / s.wNat : 1;
+    Object.assign(s, { src: r.src, font: tStyle.font, color: tStyle.color, wNat: r.wNat, w: Math.min(0.95, s.w * k) });
+    paint();
+  }
+  const textCtl = el("div", { class: "cover-sub ct-style" }, "Letra del texto", tFonts, el("div", { class: "cover-sub" }, "Color del texto"), tColors, textWheelPanel);
   const textRow = () => {
     // puede tener varias líneas: Enter baja a la siguiente y cada línea queda centrada
     const inp = el("textarea", { rows: "2", class: "ct-text", placeholder: st.back ? "Ej.: Este cuaderno es de…" : "Ej.: 2027\nMateria · tu nombre", "aria-label": "Texto extra" });
-    let color = null;
-    const sw = el("div", { class: "ct-sw" }, ...[null, "#FFFFFF", "#2F2A36", "#6B4D84", "#E06C5A", "#E3C157"].map(c => el("button", {
-      class: "cv", "data-c": c || "", "aria-label": c ? "Color " + c : "Como el título", style: c ? `background:${c}` : "background:linear-gradient(135deg,#fff 50%,#2F2A36 50%)",
-      "aria-pressed": String(c === color), onclick: () => { color = c; for (const b of sw.children) b.setAttribute("aria-pressed", String(b.dataset.c === (c || ""))); } })));
     const add = async () => {
       const t = inp.value.trim(); if (!t) { inp.focus(); return; }
-      const f = FONTS.find(x => x.name === st.font) || FONTS[0], ink = color || st.titleColor || (st.kind === "color" ? st.color?.ink : "#FFFFFF") || "#2F2A36";
-      const css = f.css.replace("{s}", 140);
-      try { await document.fonts.load(css); } catch {}
-      const c = document.createElement("canvas"), g = c.getContext("2d"); g.font = css;
-      const lines = t.split(/\n/).map(l => l.trim()), wMax = Math.max(...lines.map(l => g.measureText(l).width));
-      c.width = Math.ceil(wMax + 40); c.height = Math.ceil(lines.length * 170 + 30);
-      g.font = css; g.fillStyle = ink; g.textAlign = "center"; g.textBaseline = "middle";
-      lines.forEach((l, i) => g.fillText(l, c.width / 2, 15 + 85 + i * 170));
-      const w = Math.min(0.8, Math.max(0.2, c.width / 1240 * 0.9));
+      const r = await renderText(t, tStyle.font, tStyle.color);
+      const w = Math.min(0.8, Math.max(0.2, r.wNat / 1240 * 0.9));
       const nText = st.stickers.filter(x => x.text).length; // cada texto nuevo va un poco más abajo, para que no se encimen
-      st.stickers.push({ src: c.toDataURL("image/png"), x: 0.5, y: Math.min(0.94, (st.back ? 0.45 : 0.76) + nText * 0.08), w, rot: 0, text: t });
+      st.stickers.push({ src: r.src, x: 0.5, y: Math.min(0.94, (st.back ? 0.45 : 0.76) + nText * 0.08), w, rot: 0, text: t, font: tStyle.font, color: tStyle.color, wNat: r.wNat });
       target = "s:" + (st.stickers.length - 1); inp.value = ""; paint();
     };
+    markText();
     return el("div", { class: "cover-text" }, el("div", { class: "cover-sub" }, "Texto extra"),
-      el("div", { class: "row" }, inp, el("button", { class: "btn small", onclick: add }, "Agregar")), sw);
+      el("div", { class: "row" }, inp, el("button", { class: "btn small", onclick: add }, "Agregar")), textCtl);
   };
   loadTray();
   upInput.onchange = async () => {
@@ -724,8 +770,9 @@ async function coverPicker({ initial = null, initialOwn = null, title, reopen, a
   stRot.oninput = () => { const s = stickerOf(target); if (s) { s.rot = +stRot.value; fastPaint(); } };
   stSize.onchange = stRot.onchange = () => paint();
   for (const z of [stSize, stRot]) z.addEventListener("pointerdown", () => { const pv = preview.querySelector("canvas"); if (pv) prepBase(pv.width, pv.height); });
+  const stDel = el("button", { class: "btn ghost small danger", onclick: () => { const s = stickerOf(target); if (!s) return; st.stickers.splice(+target.slice(2), 1); target = "bg"; paint(); } }, "Borrar");
   const stickerCtl = el("div", { class: "cover-sub", hidden: true },
-    el("label", { class: "size-row" }, "Tamaño", stSize), el("label", { class: "size-row" }, "Girar", stRot),
+    el("label", { class: "size-row" }, "Tamaño", stSize), el("label", { class: "size-row" }, "Girar", stRot), stDel,
     el("p", { class: "muted small-hint", text: "Toca la portada para verla en grande y acomodar los stickers." }));
   // deshacer y rehacer: se guarda cómo estaba la portada antes de cada cambio
   const hist = { undo: [], redo: [], last: null, t: 0, busy: false };
@@ -808,7 +855,7 @@ async function coverPicker({ initial = null, initialOwn = null, title, reopen, a
     titleRow.hidden = !onImg || !!st.back; titleChk.checked = st.title !== false;
     const tlist = [["bg", onImg && !st.back ? "Recuadro del nombre" : "Fondo"], ...(onImg || st.back ? [] : [["box", "Recuadro del nombre"]]),
       ...(hasStar ? [...(st.back ? [] : [["title", "Título"]]), ["star", starOff() ? "+ Estrella" : "Estrella"]] : []), ...st.decos.map(d => [d.k, d.k]),
-      ...st.stickers.map((s, i) => ["s:" + i, "Sticker " + (i + 1)])];
+      ...st.stickers.map((s, i) => ["s:" + i, s.text ? "Texto " + (st.stickers.slice(0, i + 1).filter(x => x.text).length) : "Sticker " + (st.stickers.slice(0, i + 1).filter(x => !x.text).length)])];
     const withX = k => (k === "box" && st.box) || (k === "star" && !starOff()) || !!stickerOf(k);
     targets.replaceChildren(...tlist.map(([k, t]) => el("button", { class: "chip", "data-k": k, "aria-pressed": String(k === target),
       onclick: e => {
@@ -822,7 +869,10 @@ async function coverPicker({ initial = null, initialOwn = null, title, reopen, a
     { const s = stickerOf(target);
       stickerCtl.hidden = !s; colors.hidden = !!s; if (s) customPanel.hidden = true;
       preview.classList.toggle("cp-big", !!s);
-      if (s) { stSize.value = s.w; stRot.value = s.rot || 0; } }
+      if (s) { stSize.value = s.w; stRot.value = s.rot || 0; }
+      if (s?.text && hist.selText !== s) { hist.selText = s; tStyle.font = s.font || null; tStyle.color = s.color || null; markText(); }
+      if (!s?.text) hist.selText = null;
+      stDel.textContent = s?.text ? "Borrar este texto" : "Borrar este sticker"; }
     { const t = st.kind === "none" ? null : fadeTarget();
       const shown = t === "box" ? (onImg ? st.title !== false : (!!st.box || st.decos.length > 0)) : !!t;
       fadeRow.hidden = !shown;
@@ -903,6 +953,16 @@ async function coverPicker({ initial = null, initialOwn = null, title, reopen, a
     fastPaint();
   };
   let down = null, tapTimer = 0;
+  preview.addEventListener("pointerdown", e => {
+    if (!dropping) return;
+    e.preventDefault(); e.stopImmediatePropagation();
+    const hex = dropAt(e, preview), fn = dropping; dropping = null; preview.classList.remove("dropping");
+    if (hex) { fn(hex); toast("Color tomado: " + hex, 1800); } else toast("No pude tomar ese color");
+    // el mismo toque no abre la portada en grande
+    const eat = ev => { ev.preventDefault(); ev.stopImmediatePropagation(); };
+    for (const t of ["pointerup", "click"]) preview.addEventListener(t, eat, { capture: true, once: true });
+    setTimeout(() => { for (const t of ["pointerup", "click"]) preview.removeEventListener(t, eat, true); }, 700);
+  }, true);
   preview.addEventListener("pointerdown", e => {
     down = { id: e.pointerId, x: e.clientX, y: e.clientY, moved: false };
     { const pv = preview.querySelector("canvas"); if (pv && stickerOf(target)) prepBase(pv.width, pv.height); }
@@ -1096,7 +1156,8 @@ function decoList(c) {
 
 async function newNotebookSheet() {
   // como en Agregar hojas: se tocan varias y van en ese orden, cada una con su cantidad
-  let picks = [{ s: PAPER_MODE === "tipear" ? "tipeable" : "rayada", n: 60 }];
+  // ninguna hoja viene elegida: se tocan las que se quieren
+  let picks = [];
   const styleOf = () => picks[0]?.s || "rayada";
   const name = el("textarea", { rows: "2", maxlength: "60", class: "name-area", placeholder: "Por ejemplo: Diario de ideas", autocomplete: "off" });
   const count = el("input", { type: "number", value: "60", min: "1", max: "500", inputmode: "numeric", hidden: true }); // lo usa la parte de los PDF
@@ -6368,7 +6429,7 @@ function addPagesSheet(where = "after") {
   if (!R.viewer) return;
   const n = R.viewer.currentPageNumber;
   // se pueden elegir varias: se agregan en el orden en que se tocaron, cada una con su cantidad
-  let picks = [{ s: PAPER_MODE === "tipear" ? "tipeable" : "rayada", n: 1 }];
+  let picks = []; // ninguna viene elegida
   const list = el("div", { class: "pick-list" });
   const drawList = () => list.replaceChildren(...picks.map((p, i) => {
     const inp = el("input", { type: "number", value: String(p.n), min: "1", max: "200", inputmode: "numeric", "aria-label": "Cuántas hojas" });

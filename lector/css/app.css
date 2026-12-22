@@ -836,3 +836,6 @@ svg.shape-stage{display:block;width:100%;height:auto;aspect-ratio:1;touch-action
 .ruler-guide[data-ax=y] .ruler-knob{left:2px;top:-7px}
 .ruler-guide.moving{background:#E0559A}
 #reader.lectura .ruler,#reader.lectura .ruler-guide{display:none}
+.cv.sw-drop{display:grid;place-items:center;background:var(--card);border:1.5px dashed var(--acc)}
+.cv.sw-drop svg{width:18px;height:18px;stroke:var(--acc);fill:none;stroke-width:1.8}
+.cover-preview.dropping{cursor:crosshair;outline:2px dashed var(--acc);outline-offset:3px}
