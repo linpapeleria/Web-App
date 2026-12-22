@@ -10,6 +10,7 @@ import { NATIVO, guardarArchivo, guardarVarios, leerCompartido } from "./nativo.
 import * as T from "./traer.js";
 import * as G from "./grabar.js";
 import * as TD from "./tanda.js";
+import * as MV from "./movimiento.js";
 import { tomarPendientes } from "./al-editor.js";
 
 const $ = (id) => document.getElementById(id);
@@ -122,8 +123,21 @@ window.addEventListener("popstate", () => { if (estado.proyecto) volver(); });
 let tGuardar = 0;
 function guardar() { clearTimeout(tGuardar); tGuardar = setTimeout(guardarYa, 700); }
 function guardarYa() { clearTimeout(tGuardar); if (estado.proyecto) P.guardarProyecto(estado.proyecto).catch(e => aviso("No se pudo guardar: " + e.message)); }
+/* fotogramas clave: los valores del clip siguen al cursor, y al cambiarlos se guarda un fotograma */
+function syncClave(c) {
+  if (!c?.claves?.length) return;
+  const lt = estado.t - c.ini; if (lt < 0 || lt > c.dur) return;
+  const v = MV.valoresClave(c, lt); for (const p of MV.PROPS) c[p] = v[p];
+}
+function autoClave(c) {
+  if (!c?.claves?.length) return false;
+  const lt = estado.t - c.ini; if (lt < 0 || lt > c.dur) return false;
+  const v = MV.valoresClave(c, lt);
+  if (MV.PROPS.some(p => Math.abs((c[p] ?? 0) - v[p]) > 1e-4)) { MV.fijarClave(c, lt); return true; }
+  return false;
+}
 function cambio(fn) {
-  if (fn) { estado.historial(); fn(); }
+  if (fn) { estado.historial(); fn(); autoClave(clipSel()); }
   guardar(); todo();
 }
 function todo() {
@@ -180,17 +194,26 @@ function clipsActivos(t) {
 function sincronizarMedios(forzar = false) {
   const p = estado.proyecto, t = estado.t;
   const activos = new Set();
+  const quietos = new Map(MV.congeladosEn(p, t).map(x => [x.c.id, x.lt]));
   for (const pi of p.pistas) for (const c of pi.clips) {
     if (c.tipo !== "video" && c.tipo !== "audio") continue;
     const el = c.tipo === "video" ? M.videoDe(c) : M.audioDe(c);
     if (!el) continue;
+    if (quietos.has(c.id) && (t < c.ini || t >= c.ini + c.dur)) {
+      // quieto en una transición: primer o último cuadro
+      if (!el.paused) el.pause();
+      const fq = MV.tiempoFuente(c, quietos.get(c.id));
+      if (Math.abs(el.currentTime - fq) > 0.04) { el.currentTime = fq; el.addEventListener("seeked", dibujarVista, { once: true }); }
+      continue;
+    }
     const activo = t >= c.ini && t < c.ini + c.dur && !(pi.tipo === "visual" && pi.oculta && c.tipo === "video" && c.vol === 0);
     if (!activo) { if (!el.paused) el.pause(); continue; }
     activos.add(c.id);
-    const fuente = c.entrada + (t - c.ini) * c.vel;
-    const mudo = pi.muda || c.vol === 0;
+    const fuente = MV.tiempoFuente(c, t - c.ini);
+    const mudo = pi.muda || c.vol === 0 || !!c.rampa;
     el.muted = mudo; el.volume = Math.min(1, c.vol);
-    if (el.playbackRate !== c.vel) el.playbackRate = c.vel;
+    const vel = Math.max(0.0625, Math.min(16, MV.velEn(c, t - c.ini)));
+    if (Math.abs(el.playbackRate - vel) > 0.01) el.playbackRate = vel;
     if (estado.reproduciendo) {
       if (el.paused) { el.currentTime = fuente; el.play().catch(() => {}); }
       else if (Math.abs(el.currentTime - fuente) > 0.3) el.currentTime = fuente;
@@ -233,6 +256,7 @@ function irA(t, sinRedibujar) {
   dibujarVista(); actualizarTiempos();
   if (marcarSubActual) marcarSubActual();
   if (estado.proyecto?.imagenes) dibujarPaginador();
+  const sc = $("secClaves"), cs = clipSel(); if (sc && cs && !estado.reproduciendo) sc.replaceWith(seccionClaves(cs));
 }
 
 /* ===================== Tocar y mover en la vista ===================== */
@@ -240,7 +264,7 @@ function clipEnPunto(x, y) {
   const lista = [];
   for (const pi of estado.proyecto.pistas) if (pi.tipo === "visual" && !pi.oculta) for (const c of pi.clips) if (estado.t >= c.ini && estado.t < c.ini + c.dur) lista.push(c);
   for (let i = lista.length - 1; i >= 0; i--) {
-    const c = lista[i], b = R.cajaDe(ctx, estado.proyecto, c);
+    const c = lista[i], b = R.cajaDe(ctx, estado.proyecto, MV.enMomento(c, estado.t - c.ini));
     const a = -(c.rot || 0) * Math.PI / 180, dx = x - b.cx, dy = y - b.cy;
     const rx = dx * Math.cos(a) - dy * Math.sin(a), ry = dx * Math.sin(a) + dy * Math.cos(a);
     if (Math.abs(rx) <= b.w / 2 && Math.abs(ry) <= b.h / 2) return c;
@@ -251,7 +275,8 @@ function clipSel() { const r = estado.sel && !String(estado.sel).startsWith("sub
 function marcarSeleccion() {
   const c = clipSel(), s = $("seleccion");
   if (!c || c.tipo === "audio" || estado.t < c.ini || estado.t >= c.ini + c.dur) return s.classList.add("oculto");
-  const b = R.cajaDe(ctx, estado.proyecto, c), k = $("marco").clientWidth / vista.width;
+  if (!tocando && !estado.arrastrando) syncClave(c);
+  const b = R.cajaDe(ctx, estado.proyecto, MV.enMomento(c, estado.t - c.ini)), k = $("marco").clientWidth / vista.width;
   s.classList.remove("oculto");
   s.style.width = b.w * k + "px"; s.style.height = b.h * k + "px";
   s.style.left = (b.cx - b.w / 2) * k + "px"; s.style.top = (b.cy - b.h / 2) * k + "px";
@@ -274,6 +299,7 @@ function marcarSeleccion() {
     }
     if (!c) return;
     const b = R.cajaDe(ctx, estado.proyecto, c);
+    estado.arrastrando = true;
     inicio = { modo, c, p: punto(e), x: c.x, y: c.y, escala: c.escala, rot: c.rot || 0, cx: b.cx, cy: b.cy, guardado: false, d0: 0 };
     if (dedos.size === 2) { const [a, bb] = [...dedos.values()]; inicio.modo = "pellizco"; inicio.d0 = Math.hypot(a[0] - bb[0], a[1] - bb[1]); inicio.ang0 = Math.atan2(bb[1] - a[1], bb[0] - a[0]); }
   });
@@ -299,12 +325,13 @@ function marcarSeleccion() {
       c.escala = Math.max(0.05, inicio.escala * Math.hypot(a[0] - b[0], a[1] - b[1]) / Math.max(1, inicio.d0));
       c.rot = Math.round(inicio.rot + (Math.atan2(b[1] - a[1], b[0] - a[0]) - inicio.ang0) * 180 / Math.PI);
     }
+    autoClave(c);
     dibujarVista();
   });
-  const fin = (e) => { dedos.delete(e.pointerId); if (inicio && dedos.size === 0) { if (inicio.guardado) { guardar(); dibujarInspector(); } inicio = null; } };
+  const fin = (e) => { dedos.delete(e.pointerId); if (dedos.size === 0) estado.arrastrando = false; if (inicio && dedos.size === 0) { if (inicio.guardado) { guardar(); dibujarInspector(); linea.dibujar(); } inicio = null; } };
   marco.addEventListener("pointerup", fin); marco.addEventListener("pointercancel", fin);
   marco.addEventListener("dblclick", () => { if (clipSel()) abrirInspector(); });
-  marco.addEventListener("wheel", (e) => { const c = clipSel(); if (!c) return; e.preventDefault(); estado.historial(); c.escala = Math.max(0.05, c.escala * (e.deltaY < 0 ? 1.06 : 0.94)); dibujarVista(); guardar(); }, { passive: false });
+  marco.addEventListener("wheel", (e) => { const c = clipSel(); if (!c) return; e.preventDefault(); estado.historial(); c.escala = Math.max(0.05, c.escala * (e.deltaY < 0 ? 1.06 : 0.94)); autoClave(c); dibujarVista(); guardar(); }, { passive: false });
 })();
 
 /* ===================== Selección ===================== */
@@ -412,6 +439,47 @@ function pistaLibre(tipo, ini, dur, preferida) {
   if (tipo === "visual") estado.proyecto.pistas.splice(estado.proyecto.pistas.lastIndexOf(ps[ps.length - 1]) + 1, 0, n); else estado.proyecto.pistas.push(n);
   return n;
 }
+/* ===================== Fotogramas clave y congelar ===================== */
+function seccionClaves(c) {
+  const lt = estado.t - c.ini, dentro = lt >= 0 && lt <= c.dur, ahora = () => estado.t - c.ini;
+  const ks = c.claves || [], aca = MV.claveEn(c, lt);
+  const prev = [...ks].reverse().find(k => k.t < lt - 1 / 60), sig2 = ks.find(k => k.t > lt + 1 / 60);
+  const ir = (k) => irA(c.ini + k.t + 0.0005);
+  const box = el("details", { class: "mas-ajustes", id: "secClaves", open: true }, el("summary", {}, `Fotogramas clave${ks.length ? " · " + ks.length : ""}`),
+    el("div", { class: "fila" },
+      el("button", { class: "chico", disabled: !prev, onclick: () => prev && ir(prev) }, "‹"),
+      aca ? el("button", { class: "chico peligro", onclick: () => cambio(() => { c.claves = ks.filter(k => k !== aca); }) }, "◆ Quitar")
+        : el("button", { class: "chico activo", disabled: !dentro, onclick: () => cambio(() => { MV.fijarClave(c, ahora()); }) }, "◆ Agregar acá"),
+      el("button", { class: "chico", disabled: !sig2, onclick: () => sig2 && ir(sig2) }, "›"),
+      ks.length ? el("button", { class: "chico", onclick: () => cambio(() => { c.claves = []; }) }, "Quitar todos") : null),
+    el("div", { class: "aviso-chico" }, ks.length ? "Mové el cursor y cambiá posición, tamaño, giro u opacidad: se guarda otro fotograma solo." : "Agregá uno, mové el cursor y cambiá el clip: se anima entre los dos."));
+  const tramo = aca || prev;
+  if (tramo && ks.indexOf(tramo) < ks.length - 1) box.append(grupo("Movimiento hasta el próximo", segmentos(Object.entries(MV.CURVAS_CLAVE), tramo.curva || "suave", v => tramo.curva = v)));
+  return box;
+}
+async function congelarCuadro(c) {
+  const t = estado.t;
+  if (t <= c.ini + 0.05 || t >= c.ini + c.dur - 0.05) return aviso("Poné el cursor en el medio del video");
+  pausar();
+  const v = M.videoDe(c); if (!v || v.readyState < 2) return aviso("Esperá a que cargue el video");
+  const cv = document.createElement("canvas"); cv.width = v.videoWidth; cv.height = v.videoHeight;
+  cv.getContext("2d").drawImage(v, 0, 0);
+  const b = await new Promise(ok => cv.toBlob(ok, "image/png"));
+  const m = await M.importar(new File([b], `Cuadro ${fmt(t)}.png`, { type: "image/png" }));
+  const DUR = 2;
+  cambio(() => {
+    const { pista } = P.buscarClip(estado.proyecto, c.id);
+    const corte = t - c.ini;
+    const resto = JSON.parse(JSON.stringify(c)); resto.id = P.uid();
+    resto.ini = t + DUR; resto.dur = c.dur - corte; resto.entrada = MV.tiempoFuente(c, corte); resto.animEntrada = ""; resto.fadeIn = 0; resto.claves = []; resto.rampa = "";
+    for (const x of pista.clips) if (x !== c && x.ini >= c.ini + c.dur - 0.01) x.ini += DUR;
+    c.dur = corte; c.animSalida = ""; c.fadeOut = 0; c.rampa = "";
+    const quieto = P.clipBase("imagen", { medioId: m.id, ini: t, dur: DUR, x: c.x, y: c.y, escala: c.escala, rot: c.rot, ajuste: c.ajuste, espejoH: c.espejoH, espejoV: c.espejoV, filtro: JSON.parse(JSON.stringify(c.filtro)) });
+    pista.clips.push(quieto, resto); estado.sel = quieto.id;
+  });
+  dibujarBiblioteca(); aviso("Cuadro congelado por 2 s");
+}
+
 /* ===================== Páginas (carruseles, posts, historias) ===================== */
 const PAG = P.PAG;
 const paginaActual = () => Math.max(0, Math.min((estado.proyecto.paginas || 1) - 1, Math.floor(estado.t / PAG)));
@@ -627,7 +695,7 @@ let tocando = false;
 function deslizador(nombre, valor, min, max, paso, mostrar, alCambiar) {
   const out = el("output", {}, mostrar(valor));
   const r = el("input", { type: "range", min, max, step: paso, value: valor });
-  r.addEventListener("input", () => { if (!tocando) { estado.historial(); tocando = true; } const v = +r.value; alCambiar(v); out.textContent = mostrar(v); dibujarVista(); });
+  r.addEventListener("input", () => { if (!tocando) { estado.historial(); tocando = true; } const v = +r.value; alCambiar(v); autoClave(clipSel()); out.textContent = mostrar(v); dibujarVista(); });
   r.addEventListener("change", () => { tocando = false; guardar(); linea.dibujar(); actualizarTiempos(); });
   r.addEventListener("dblclick", () => { const d = +r.defaultValue; });
   return el("label", { class: "deslizador" }, el("span", {}, nombre), r, out);
@@ -707,7 +775,39 @@ function dibujarInspector() {
     const anims = Object.entries(R.ANIMACIONES).filter(([k]) => k !== "maquina" || c.tipo === "texto");
     cuerpo.append(grupo("Animación al entrar", selector(anims, c.animEntrada, v => c.animEntrada = v)));
     cuerpo.append(grupo("Animación al salir", selector(anims.filter(([k]) => k !== "maquina"), c.animSalida, v => c.animSalida = v)));
+    if (c.animEntrada) cuerpo.append(deslizador("Dura al entrar", c.durEntrada || 0.45, 0.15, 3, 0.05, v => v.toFixed(2) + " s", v => c.durEntrada = v));
+    if (c.animSalida) cuerpo.append(deslizador("Dura al salir", c.durSalida || 0.45, 0.15, 3, 0.05, v => v.toFixed(2) + " s", v => c.durSalida = v));
+    cuerpo.append(grupo("Animación en bucle", selector(Object.entries(MV.BUCLES), c.animBucle || "", v => c.animBucle = v)));
+    if (c.animBucle) cuerpo.append(deslizador("Ritmo", c.bucleVel || 1, 0.25, 4, 0.05, v => v.toFixed(2) + "×", v => c.bucleVel = v));
     if (c.tipo !== "texto") cuerpo.append(deslizador("Zoom lento", c.zoomLento, -1, 1, 0.05, sig, v => c.zoomLento = v));
+    if (c.tipo !== "texto") cuerpo.append(deslizador("Resplandor", c.brillo || 0, 0, 1, 0.01, pct, v => c.brillo = v));
+  }
+  if (visual || c.tipo === "censura") cuerpo.append(seccionClaves(c));
+  if (c.tipo === "video") {
+    cuerpo.append(grupo("Curva de velocidad", el("div", { class: "chips" }, ...Object.entries(MV.RAMPAS).map(([k, v]) => el("button", { class: (c.rampa || "") === k ? "activo" : "", onclick: () => cambio(() => { c.rampa = k; }) }, v.nombre))),
+      c.rampa ? el("div", { class: "aviso-chico" }, "Con curva, el sonido de este clip se silencia. Si lo querés, tocá Separar el sonido antes.") : null));
+    cuerpo.append(grupo("", el("button", { class: "btn ancho", onclick: () => congelarCuadro(c) }, "Congelar este cuadro")));
+  }
+  if (c.tipo === "video" || c.tipo === "imagen") {
+    const { pista } = P.buscarClip(estado.proyecto, c.id);
+    const previo = pista.clips.find(x => x !== c && (x.tipo === "video" || x.tipo === "imagen") && Math.abs(x.ini + x.dur - c.ini) < 0.05);
+    if (previo) {
+      c.trans = c.trans || { tipo: "", dur: 0.6 };
+      cuerpo.append(grupo("Transición con el clip anterior", selector(Object.entries(MV.TRANSICIONES), c.trans.tipo, v => c.trans.tipo = v)));
+      if (c.trans.tipo) cuerpo.append(deslizador("Dura", c.trans.dur, 0.2, 2, 0.05, v => v.toFixed(2) + " s", v => c.trans.dur = v));
+    }
+    const m = c.mascara || { forma: "", ancho: 0.7, alto: 0.7, x: 0, y: 0, rot: 0, suave: 0.05, invertir: false };
+    const masc = el("details", { class: "mas-ajustes", open: !!m.forma }, el("summary", {}, "Máscara"),
+      grupo("", el("div", { class: "chips" }, ...Object.entries(MV.MASCARAS).map(([k, v]) => el("button", { class: (m.forma || "") === k ? "activo" : "", onclick: () => cambio(() => { c.mascara = { ...m, forma: k }; }) }, v)))));
+    if (m.forma) masc.append(
+      deslizador("Ancho", m.ancho, 0.05, 1.5, 0.01, pct, v => m.ancho = v),
+      deslizador("Alto", m.alto, 0.05, 1.5, 0.01, pct, v => m.alto = v),
+      deslizador("Mover ←→", m.x, -0.6, 0.6, 0.01, sig, v => m.x = v),
+      deslizador("Mover ↑↓", m.y, -0.6, 0.6, 0.01, sig, v => m.y = v),
+      deslizador("Girar", m.rot, -180, 180, 1, v => v + "°", v => m.rot = v),
+      deslizador("Borde suave", m.suave, 0, 1, 0.01, pct, v => m.suave = v),
+      grupo("", segmentos([[false, "Adentro"], [true, "Afuera"]], !!m.invertir, v => m.invertir = v)));
+    cuerpo.append(masc);
   }
   if (c.tipo === "video" || c.tipo === "imagen") {
     if (!c.croma) c.croma = { activo: false, color: "#00b140", tol: 0.3, suave: 0.1 };
@@ -772,7 +872,12 @@ function cortarSel() {
     const corte = t - c.ini;
     c.dur = corte; c.animSalida = ""; c.fadeOut = 0;
     b.ini = t; b.dur -= corte; b.animEntrada = ""; b.fadeIn = 0;
-    if (b.tipo === "video" || b.tipo === "audio") b.entrada += corte * b.vel;
+    if (b.tipo === "video" || b.tipo === "audio") { b.entrada = MV.tiempoFuente(c, corte); if (c.rampa) { c.rampa = ""; b.rampa = ""; } }
+    if (c.claves?.length) {
+      const enCorte = MV.valoresClave(c, corte);
+      b.claves = [{ ...enCorte, t: 0, curva: "suave" }, ...c.claves.filter(k => k.t > corte).map(k => ({ ...k, t: k.t - corte }))];
+      c.claves = [...c.claves.filter(k => k.t < corte), { ...enCorte, t: corte, curva: "suave" }];
+    }
     pista.clips.push(b); estado.sel = b.id;
   });
 }

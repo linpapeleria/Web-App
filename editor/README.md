@@ -28,3 +28,11 @@ De terceros: [mp4-muxer](https://github.com/Vanilagy/mp4-muxer) (MIT), [mux.js](
 ## Recibir archivos de otras apps
 - **Android:** el editor aparece en "Compartir" para fotos, videos y audios (el Cuaderno puede compartir sus grabaciones directo).
 - **Web (misma página):** `import { mandarAlEditor } from "../editor/js/al-editor.js"; await mandarAlEditor([archivo]);` deja el archivo esperando y abre el editor, que lo suma a Archivos (y al video si hay uno abierto).
+
+## Movimiento y efectos (estilo CapCut / Premiere / After Effects)
+- **Fotogramas clave:** en Editar → Fotogramas clave, "◆ Agregar acá"; después mové el cursor y cambiá posición, tamaño, giro u opacidad (en la vista o con los deslizadores) y se guarda otro solo. Cada tramo puede ser Suave, Lineal, Acelera, Frena, Rebote o Salto. Sirve también para que una zona tapada siga algo que se mueve.
+- **Animaciones:** más entradas y salidas (rebote, caer, estirar, vuelta, desenfoque, destello…), con duración, y animaciones en bucle (latido, flotar, balanceo, temblor, pulso…).
+- **Curva de velocidad:** Héroe, Bala, Montaje, Saltar, Entra/Sale rápido, Acelerar, Frenar.
+- **Transiciones** entre clips seguidos: fundido, por negro, destello, deslizar, empujar, zoom, barrido, círculo, persianas, desenfoque, giro.
+- **Máscaras:** rectángulo, círculo, estrella, corazón, lineal o franja, con borde suave y adentro/afuera.
+- **Resplandor** y **Congelar este cuadro**.

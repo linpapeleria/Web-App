@@ -245,3 +245,8 @@ details.mas-ajustes summary { cursor: pointer; color: var(--suave); padding: 6px
 .ck-item.hecho span { text-decoration: line-through; color: var(--suave); }
 .ck-item .x { margin-left: auto; opacity: .5; background: none; border: 0; cursor: pointer; }
 .ck-titulo { font-family: var(--display); color: var(--acento); margin: 10px 6px 2px; font-size: 15px; }
+
+/* fotogramas clave y transiciones en la línea de tiempo */
+.clip .rombo { position: absolute; bottom: 3px; width: 9px; height: 9px; margin-left: -4.5px; background: var(--acento2); transform: rotate(45deg); border: 1px solid #221a2a; pointer-events: none; }
+.clip .trans-marca { position: absolute; left: -7px; top: 50%; width: 14px; height: 14px; margin-top: -7px; border-radius: 4px; background: var(--profundo); border: 2px solid #221a2a; pointer-events: none; }
+.clip .trans-marca::after { content: "⧓"; position: absolute; inset: 0; font-size: 9px; line-height: 10px; text-align: center; color: #221a2a; font-style: normal; }

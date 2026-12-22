@@ -1,6 +1,7 @@
 // Arma el MP4 cuadro por cuadro, en el mismo dispositivo.
 import * as M from "./medios.js";
 import * as R from "./render.js";
+import * as MV from "./movimiento.js";
 import { mezclar } from "./audio.js";
 import { duracionTotal } from "./proyecto.js";
 
@@ -84,17 +85,20 @@ export async function exportar(proyecto, opciones = {}) {
       const t = desde + i / FPS;
       // llevar cada video al cuadro justo
       const esperas = [];
+      const quietos = new Map(MV.congeladosEn(proyecto, t).map(x => [x.c.id, x.lt]));
+      const enUso = (c) => c.tipo === "video" && ((t >= c.ini && t < c.ini + c.dur) || quietos.has(c.id));
       for (const pi of proyecto.pistas) if (pi.tipo === "visual" && !pi.oculta) for (const c of pi.clips) {
-        if (c.tipo !== "video" || t < c.ini || t >= c.ini + c.dur) continue;
+        if (!enUso(c)) continue;
         const v = videoExport(c);
         if (v.readyState < 1) esperas.push(new Promise(ok => v.addEventListener("loadedmetadata", ok, { once: true })));
       }
       await Promise.all(esperas);
       const buscando = [];
       for (const pi of proyecto.pistas) if (pi.tipo === "visual" && !pi.oculta) for (const c of pi.clips) {
-        if (c.tipo !== "video" || t < c.ini || t >= c.ini + c.dur) continue;
+        if (!enUso(c)) continue;
         const v = videoExport(c);
-        const ts = Math.min(v.duration - 0.001, c.entrada + (t - c.ini) * c.vel);
+        const lt = t >= c.ini && t < c.ini + c.dur ? t - c.ini : quietos.get(c.id);
+        const ts = Math.min(v.duration - 0.001, MV.tiempoFuente(c, lt));
         buscando.push(buscar(v, ts));
       }
       await Promise.all(buscando);

@@ -29,7 +29,7 @@ export function estirar(datos, factor) {
 }
 
 function suenaClip(c) {
-  return (c.tipo === "audio" || c.tipo === "video") && c.medioId && c.vol > 0;
+  return (c.tipo === "audio" || c.tipo === "video") && c.medioId && c.vol > 0 && !c.rampa;
 }
 
 /** Devuelve un AudioBuffer con todo mezclado, o null si no hay sonido. */
