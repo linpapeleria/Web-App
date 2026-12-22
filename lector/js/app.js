@@ -7413,6 +7413,11 @@ async function doPrint(a, b) {
       openExternal(files);
     });
   }
+  // PDF abiertos con doble clic en la app de Windows
+  if (window.cuadernoPC) {
+    window.cuadernoPC.alAbrirPdf(f => openExternal([new File([f.data], f.name, { type: "application/pdf" })]));
+    window.cuadernoPC.listo();
+  }
   // PDF abiertos desde otra app del celu ("Abrir con" o "Compartir"), en la app de Android
   if (window.Capacitor?.isNativePlatform?.()) { addEventListener("abrirpdf", () => checkNativeOpen()); checkNativeOpen(); }
   // en la app de Android los links se abren en una pestaña adentro de la app (como en Acrobat)
