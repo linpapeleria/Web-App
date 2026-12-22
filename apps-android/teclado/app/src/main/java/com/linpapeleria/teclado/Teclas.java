@@ -48,7 +48,7 @@ final class Teclas {
             case "c": return new String[]{"ç", "©"};
             case "s": return new String[]{"ß", "$"};
             case "y": return new String[]{"ý", "ÿ"};
-            case ".": return new String[]{"…", "!", "?", "¡", "¿", ":", ";", "@"};
+            case ".": return new String[]{"·", "…", "!", "?", "¡", "¿", ":", ";", "@"};
             case ",": return new String[]{";", ":", "'", "\"", "-", "_"};
             case "?": return new String[]{"¿", "‽"};
             case "!": return new String[]{"¡"};
@@ -58,7 +58,8 @@ final class Teclas {
             case "°": return new String[]{"•", "√", "π", "∆", "✓", "%"};
             case "=": return new String[]{"≠", "≈", "±", "∞"};
             case "\"": return new String[]{"“", "”", "«", "»"};
-            case "'": return new String[]{"‘", "’"};
+            case "'": return new String[]{"‘", "’", "`"};
+            case "*": return new String[]{"·", "•", "★", "☆", "✱"};
             case "$": return new String[]{"€", "£", "¥", "¢"};
             case "1": return new String[]{"¹", "½", "⅓", "¼"};
             case "2": return new String[]{"²"};
@@ -135,7 +136,7 @@ final class Teclas {
         filas.add(fila("[ ] { } < > ^ ¬ | \\"));
         List<Tecla> f3 = new ArrayList<>();
         f3.add(esp("?123", SIMBOLOS, 1.5f));
-        f3.addAll(fila("` ÷ × = § ¶ °"));
+        f3.addAll(fila("· ÷ × = § ¶ °"));
         f3.add(esp("⌫", BORRAR, 1.5f));
         filas.add(f3);
         filas.add(filaAbajo("simbolos", "ABC"));

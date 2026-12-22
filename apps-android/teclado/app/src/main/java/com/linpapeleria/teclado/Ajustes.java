@@ -65,6 +65,27 @@ public class Ajustes extends Activity {
         prefs = Prefs.de(this);
         d = getResources().getDisplayMetrics().density;
         armar();
+        if (getIntent().getBooleanExtra("pedirCapturas", false)) pedirCapturas();
+    }
+
+    private void pedirCapturas() {
+        if (Capturas.permitido(this)) {
+            Toast.makeText(this, "Ya podés ver tus capturas en el portapapeles", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        requestPermissions(Capturas.permisos(), 7);
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int pedido, String[] permisos, int[] resultados) {
+        super.onRequestPermissionsResult(pedido, permisos, resultados);
+        if (pedido != 7) return;
+        if (Capturas.permitido(this)) {
+            Toast.makeText(this, "Listo, tus capturas aparecen en el portapapeles", Toast.LENGTH_SHORT).show();
+            if (getIntent().getBooleanExtra("pedirCapturas", false)) finish();
+        } else {
+            Toast.makeText(this, "Sin permiso no puedo mostrar tus capturas", Toast.LENGTH_LONG).show();
+        }
     }
 
     @Override
@@ -157,6 +178,7 @@ public class Ajustes extends Activity {
         interruptor("Corrector automático", Prefs.AUTOCORRECCION, false);
         filaOpcion("Tus palabras", "", v -> verPalabras());
         filaOpcion("Atajos de texto", "", v -> verAtajos());
+        filaOpcion("Capturas en el portapapeles", "", v -> pedirCapturas());
         filaOpcion("Guardar copia", "", v -> {
             Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
             i.addCategory(Intent.CATEGORY_OPENABLE);

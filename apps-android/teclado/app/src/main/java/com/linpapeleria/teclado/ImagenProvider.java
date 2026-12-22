@@ -27,7 +27,7 @@ public class ImagenProvider extends ContentProvider {
 
     private File archivo(Uri uri) throws FileNotFoundException {
         String n = uri.getLastPathSegment();
-        if (n == null || n.contains("/") || n.contains("..") || !n.endsWith(".png")) throw new FileNotFoundException();
+        if (n == null || n.contains("/") || n.contains("..") || !(n.endsWith(".png") || n.endsWith(".jpg"))) throw new FileNotFoundException();
         File f = new File(carpeta(getContext()), n);
         if (!f.exists()) throw new FileNotFoundException();
         return f;
@@ -35,7 +35,10 @@ public class ImagenProvider extends ContentProvider {
 
     @Override public boolean onCreate() { return true; }
 
-    @Override public String getType(Uri uri) { return "image/png"; }
+    @Override public String getType(Uri uri) {
+        String n = uri.getLastPathSegment();
+        return n != null && n.endsWith(".jpg") ? "image/jpeg" : "image/png";
+    }
 
     @Override
     public ParcelFileDescriptor openFile(Uri uri, String mode) throws FileNotFoundException {

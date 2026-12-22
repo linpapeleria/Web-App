@@ -104,4 +104,43 @@ final class Estilos {
         }
         return sb.toString();
     }
+
+    private static java.util.Map<Integer, Integer> inverso;
+
+    private static synchronized java.util.Map<Integer, Integer> inverso() {
+        if (inverso != null) return inverso;
+        java.util.Map<Integer, Integer> m = new java.util.HashMap<>();
+        String bases = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+        for (int e = 1; e <= 19; e++) {
+            for (int i = 0; i < bases.length(); i++) {
+                char c = bases.charAt(i);
+                String d = base(e, c);
+                int cp = d.codePointAt(0);
+                if (d.length() == Character.charCount(cp) && cp != c && !m.containsKey(cp)) m.put(cp, (int) c);
+            }
+        }
+        inverso = m;
+        return m;
+    }
+
+    /** ¿Es una letra decorada que se puede volver a la normal? */
+    static boolean esDecorada(int cp) {
+        return inverso().containsKey(cp) || cp == 0x035C || cp == 0x0361 || cp == 0x0332 || cp == 0x0336;
+    }
+
+    /** Vuelve un texto decorado a letras comunes (para buscarlo en el diccionario). */
+    static String quitar(String texto) {
+        if (texto == null) return null;
+        java.util.Map<Integer, Integer> m = inverso();
+        StringBuilder sb = new StringBuilder();
+        int i = 0;
+        while (i < texto.length()) {
+            int c = texto.codePointAt(i);
+            i += Character.charCount(c);
+            if (c == 0x035C || c == 0x0361 || c == 0x0332 || c == 0x0336) continue;
+            Integer b = m.get(c);
+            sb.appendCodePoint(b != null ? b : c);
+        }
+        return Normalizer.normalize(sb.toString(), Normalizer.Form.NFC);
+    }
 }
