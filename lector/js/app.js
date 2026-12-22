@@ -58,16 +58,44 @@ function busy(on, text = "Un momento…") {
   $("#busyText").textContent = text; $("#busy").hidden = !on;
 }
 let sheetOnClose = null;
+/* las hojas que se abren desde otra se apilan: la flecha de arriba vuelve a la anterior */
+const sheetStack = [];
+let pendingBack = null, pendingBackT = 0;   // el menú desde el que se tocó una opción, por si esa opción abre otra hoja
+/** Cierra el menú y hace lo elegido; si eso abre otra hoja, esa trae la flecha para volver al menú. */
+function menuGo(fn) {
+  const snap = !$("#sheet").hidden ? snapSheet() : null;
+  closeSheet();
+  if (snap) { pendingBack = snap; clearTimeout(pendingBackT); pendingBackT = setTimeout(() => { pendingBack = null; }, 2500); }
+  return fn();
+}
+const snapSheet = () => ({ title: $("#sheetTitle").textContent, kids: [...$("#sheetBody").childNodes], onClose: sheetOnClose, top: $("#sheetBody").scrollTop });
 function openSheet(title, body, onClose) {
+  const b = $("#sheetBody"), was = !$("#sheet").hidden, prevTitle = $("#sheetTitle").textContent;
+  if (was && prevTitle && prevTitle !== title) sheetStack.push({ title: prevTitle, kids: [...b.childNodes], onClose: sheetOnClose, top: b.scrollTop });
+  else if (!was) { sheetStack.length = 0; if (pendingBack && pendingBack.title !== title) sheetStack.push({ ...pendingBack, onClose: null }); }
+  pendingBack = null;
   $("#sheetTitle").textContent = title;
-  const b = $("#sheetBody"); b.replaceChildren(...[].concat(body).filter(x => x != null));
+  b.replaceChildren(...[].concat(body).filter(x => x != null)); b.scrollTop = 0;
   $("#sheet").hidden = false; $("#sheetBack").hidden = false;
+  $("#sheetPrev").hidden = !sheetStack.length;
   sheetOnClose = onClose || null;
 }
 function closeSheet() {
+  sheetStack.length = 0; pendingBack = null;
   $("#sheet").hidden = true; $("#sheetBack").hidden = true;
   const f = sheetOnClose; sheetOnClose = null; f?.();
 }
+/** Vuelve a la hoja de antes, si la hay. */
+function sheetGoBack() {
+  const prev = sheetStack.pop(); if (!prev) return false;
+  const f = sheetOnClose; sheetOnClose = null; f?.();
+  if ($("#sheet").hidden) return true;   // lo de esta hoja la cerró del todo
+  $("#sheetTitle").textContent = prev.title;
+  const b = $("#sheetBody"); b.replaceChildren(...prev.kids); b.scrollTop = prev.top || 0;
+  sheetOnClose = prev.onClose; $("#sheetPrev").hidden = !sheetStack.length;
+  return true;
+}
+$("#sheetPrev").onclick = () => sheetGoBack();
 $("#sheetClose").onclick = closeSheet;
 $("#sheetBack").onclick = closeSheet;
 /** Botón que cuenta un solo toque mientras trabaja (en el celu un segundo toque llegaba
@@ -81,7 +109,7 @@ function oneTap(fn) {
   };
 }
 const menuItem = (ic, label, onclick, opts = {}) =>
-  el("button", { class: "menu-item" + (opts.on ? " on" : "") + (opts.danger ? " danger" : ""), onclick: () => { if (!opts.keep) closeSheet(); onclick(); } },
+  el("button", { class: "menu-item" + (opts.on ? " on" : "") + (opts.danger ? " danger" : ""), onclick: () => opts.keep ? onclick() : menuGo(onclick) },
     icon(ic), el("span", {}, label, opts.sub ? el("small", { text: opts.sub }) : null));
 const group = (title, ...items) => el("div", { class: "menu-group" }, el("h3", { text: title }), ...items);
 
@@ -222,13 +250,23 @@ function renderLibTools() {
   row.replaceChildren(...btns);
   tip.querySelector("button").onclick = () => cur?.go();
 }
+/* la tira de cuero del candado toma el color que más se ve en la tapa */
+const leatherCache = new Map();
+function leatherClasp(d) {
+  const c = el("span", { class: "nb-clasp", "aria-hidden": "true" }, el("i", { class: "strap" }), el("span", { class: "lockie" }, padlockSvg()));
+  const key = d.id + ":" + (d.updated || ""), set = col => { if (col) c.style.setProperty("--leather", col); };
+  if (leatherCache.has(key)) set(leatherCache.get(key));
+  else if (d.thumb) dominantColor(d.thumb).catch(() => null).then(col => { col = col || docAccentOf(d); leatherCache.set(key, col); set(col); });
+  else set(docAccentOf(d));
+  return c;
+}
 function nbCard(d) {
   return el("div", { class: "nb" + (d.lock ? " locked" : "") },
     el("div", { class: "nb-face" },
     el("button", { class: "nb-cover", "aria-label": "Abrir " + d.name + (d.lock ? " (con candado)" : ""), onclick: () => openDoc(d.id) },
       d.thumb ? el("img", { src: d.thumb, alt: "", onload: e => { const i = e.target; if (i.naturalWidth > i.naturalHeight * 1.05) i.closest(".nb")?.classList.add("wide"); } }) : null),
     // candadito en el borde, como los diarios de verdad: una tira que cruza la tapa y el candado en la punta
-    d.lock && !unlocked.has(d.id) ? el("span", { class: "nb-clasp", "aria-hidden": "true" }, el("i", { class: "strap" }), el("span", { class: "lockie" }, padlockSvg())) : null,
+    d.lock && !unlocked.has(d.id) ? leatherClasp(d) : null,
     el("button", { class: "nb-menu", "aria-label": "Opciones de " + d.name, onclick: () => docMenu(d) }, icon("i-dots"))),
     el("b", {}, d.lock ? el("span", { class: "name-lock", title: "Con candado" }, icon("i-lock")) : null, d.name),
     el("small", { text: `${d.pages === 1 ? "1 página" : `${d.pages || "?"} páginas`} · ${fmtDate(d.updated)}` }),
@@ -742,8 +780,9 @@ async function coverPicker({ initial = null, initialOwn = null, title, reopen, a
   const tStyle = { font: null, color: null }; // letra y color del próximo texto (o del texto elegido)
   let textWheel = null;
   const textWheelPanel = el("div", { class: "cw-inline", hidden: true });
-  const tFonts = el("div", { class: "chips" }, ...FONTS.map(f => el("button", { class: "chip", "data-k": f.name, text: f.name,
-    style: `font:${f.css.replace("{s}", "15")}`, onclick: () => { tStyle.font = f.name; markText(); restyleText(); } })));
+  const tPick = f => { tStyle.font = f.name; markText(); restyleText(); };
+  const tMk = f => el("button", { class: "chip", "data-k": f.name, text: f.name, style: `font:${f.css.replace("{s}", "15")}`, onclick: () => tPick(f) });
+  const tFonts = el("div", { class: "chips" }, ...FONTS.map(tMk), upFontChip(tMk, tPick));
   const tColors = el("div", { class: "ct-sw" }, ...[null, "#FFFFFF", "#2F2A36", "#6B4D84", "#E06C5A", "#E3C157"].map(c => el("button", {
     class: "cv", "data-c": c || "", "aria-label": c ? "Color " + c : "Como el título", style: c ? `background:${c}` : "background:linear-gradient(135deg,#fff 50%,#2F2A36 50%)",
     onclick: () => { textWheelPanel.hidden = true; tStyle.color = c; markText(); restyleText(); } })),
@@ -837,8 +876,8 @@ async function coverPicker({ initial = null, initialOwn = null, title, reopen, a
   }
   const hint = el("p", { class: "muted small-hint" });
   // tipografía del nombre
-  const fontChips = el("div", { class: "chips" }, ...FONTS.map(f => el("button", { class: "chip", "data-k": f.name, text: f.name,
-    style: `font:${f.css.replace("{s}", "15")}`, onclick: () => { st.font = f.name; paint(); } })));
+  const fMk = f => el("button", { class: "chip", "data-k": f.name, text: f.name, style: `font:${f.css.replace("{s}", "15")}`, onclick: () => { st.font = f.name; paint(); } });
+  const fontChips = el("div", { class: "chips" }, ...FONTS.map(fMk), upFontChip(fMk, f => { st.font = f.name; paint(); }));
   const fontRow = el("div", { class: "cover-sub" }, "Letra del nombre", fontChips);
 
   let painting = 0;
@@ -2258,6 +2297,7 @@ async function openDoc(id) {
     if (!meta.secciones) { meta.secciones = await outlineTitles(R.pdf); saveMetaSoon(); }
     if (R.pendingSeccion) await jumpToSection(R.pendingSeccion);
     // recién importado: se pregunta una vez con qué vista se abre siempre
+    pcHint();
     if (R.askOpenView === id) { R.askOpenView = null; setTimeout(() => { if (R.meta?.id === id && $("#sheet").hidden) openViewSheet(meta, { firstTime: true }); }, 600); }
   } catch (e) {
     console.error(e); toast("No pude abrir el cuaderno: " + e.message, 4000);
@@ -2413,13 +2453,14 @@ function showLibrary() {
 }
 $("#backBtn").onclick = () => { if (history.state?.reader) history.back(); else closeReader(); };
 window.addEventListener("popstate", () => {
-  if (!$("#sheet").hidden) { closeSheet(); if (R.meta) history.pushState({ reader: R.meta.id }, ""); return; }
+  if (!$("#sheet").hidden) { if (!sheetGoBack()) closeSheet(); if (R.meta) history.pushState({ reader: R.meta.id }, ""); return; }
+  if (typeof reading !== "undefined" && reading) { stopReading(); if (R.meta) history.pushState({ reader: R.meta.id }, ""); return; }
   if (!$("#reader").hidden) closeReader();
 });
 /* Botón de volver del celu en la app de Android: cierra lo que esté abierto, y si hay un
    cuaderno abierto vuelve a la biblioteca. En la biblioteca deja la app en segundo plano. */
 function handleBack() {
-  if (!$("#sheet").hidden) { closeSheet(); return true; }
+  if (!$("#sheet").hidden) { if (!sheetGoBack()) closeSheet(); return true; }
   if (typeof MS !== "undefined" && MS.on) { stopMultiSelect(); return true; }
   if (typeof reading !== "undefined" && reading) { stopReading(); return true; }
   if (!$("#searchBar").hidden) { closeSearch(); return true; }
@@ -2700,6 +2741,12 @@ function endCurl(st, complete, auto) {
     cleanup();
   }, via);
 }
+/* en la PC, la primera vez: cómo se pasa de hoja y cómo se acerca */
+async function pcHint() {
+  if (!matchMedia("(hover: hover) and (pointer: fine)").matches || await store.getPref("pcHint", false)) return;
+  await store.setPref("pcHint", true);
+  setTimeout(() => toast("En la PC: con las flechas del teclado pasas las hojas, y con Ctrl + la ruedita del mouse acercas o alejas.", 7000), 1800);
+}
 async function turnPage(dir) {
   const v = R.viewer; if (!v || flipping) return;
   if (R.closedBack && dir > 0) return; // cerrado: hacia adelante no hay más
@@ -2842,9 +2889,24 @@ async function pageTextFor(n) {
   return [text, ...typed].join(". ").replace(/\s+/g, " ").replace(/(\.\s*){2,}/g, ". ").trim();
 }
 /* traducir: lo que marcaste, o el texto de la hoja, se abre en el traductor de Google */
+/** Lo que tipeaste en una hoja: los campos y los textos que agregaste (no el texto de la plantilla). */
+function typedTextFor(n) {
+  const pg = `.page[data-page-number="${n}"]`;
+  const fields = [...document.querySelectorAll(`${pg} .annotationLayer input[type=text], ${pg} .annotationLayer textarea`)].map(i => i.value.trim());
+  const notes = [...document.querySelectorAll(`${pg} .annotationEditorLayer .freeTextEditor .internal, ${pg} .annotationLayer .freeTextAnnotation`)].map(d => d.innerText.trim());
+  return [...fields, ...notes].filter(Boolean).join(". ").replace(/\s+/g, " ").trim();
+}
 async function translatePage() {
   let text = (window.getSelection?.()?.toString() || "").trim();
-  if (!text && R.viewer) text = (await pageTextFor(R.viewer.currentPageNumber)).trim();
+  if (!text && R.viewer) {
+    // en las hojas de la app solo se traduce lo que escribiste; en un PDF de afuera sin nada tipeado, su texto
+    const n = R.viewer.currentPageNumber;
+    text = typedTextFor(n);
+    if (!text) {
+      if (R.meta?.coverMade || R.meta?.paper) { toast("No escribiste nada en esta hoja todavía"); return; }
+      text = (await pageTextFor(n)).trim();
+    }
+  }
   if (!text.replace(/[.\s]/g, "")) { toast("Esta hoja no tiene texto para traducir. Si es una imagen o un escaneo, no hay letras."); return; }
   text = text.replace(/\s+/g, " ").slice(0, 4500);
   window.open("https://translate.google.com/?sl=auto&tl=es&op=translate&text=" + encodeURIComponent(text), "_blank", "noopener");
@@ -2946,7 +3008,7 @@ async function readAloud(startPage) {
   const box = el("div", { class: "read-bar", role: "group", "aria-label": "Lectura en voz alta" },
     bar,
     el("div", { class: "rd-ctl" },
-      el("button", { class: "rd-btn rd-x", "aria-label": "Dejar de leer", onclick: () => stopReading() }, "✕"),
+      el("button", { class: "rd-btn rd-x", "aria-label": "Dejar de leer", onclick: () => stopReading() }, "✕", el("small", { text: "Salir" })),
       el("div", { class: "rd-mid" },
         el("button", { class: "rd-btn", "aria-label": "Frase anterior", onclick: () => jump(-1) }, "⟲"),
         playB,
@@ -3327,8 +3389,8 @@ document.addEventListener("keydown", e => {
   if (typing) return;
   if ((e.ctrlKey || e.metaKey) && (e.key === "+" || e.key === "=")) { e.preventDefault(); zoomBy(1.15); }
   else if ((e.ctrlKey || e.metaKey) && e.key === "-") { e.preventDefault(); zoomBy(1 / 1.15); }
-  else if (e.key === "PageDown" || (R.view.scroll === 3 && e.key === "ArrowRight")) { e.preventDefault(); turnPage(1); }
-  else if (e.key === "PageUp" || (R.view.scroll === 3 && e.key === "ArrowLeft")) { e.preventDefault(); turnPage(-1); }
+  else if (e.key === "PageDown" || e.key === "ArrowRight") { e.preventDefault(); turnPage(1); }
+  else if (e.key === "PageUp" || e.key === "ArrowLeft") { e.preventDefault(); turnPage(-1); }
 });
 
 /* ---------- ir a página ---------- */
@@ -4846,7 +4908,27 @@ async function fillSlot(pageIndex, slot, g, btn) {
 /* ---------- agregar: foto, stickers, formas y texto con tipografía ---------- */
 $("#selectBtn").onclick = () => { if (!R.viewer) return; MS.on ? stopMultiSelect() : startMultiSelect(); };
 $("#insertBtn").onclick = () => { if (R.viewer) { if (MS.on) stopMultiSelect(); addMenu(); } };
-const DECO_CTX = { openSheet, closeSheet, el, toast, colorWheel, store, downloadBlob, icon: n => icon(n),
+/** Elige un archivo .ttf/.otf/.woff, lo suma a las letras y devuelve la letra nueva (o null). */
+function pickMyFont() {
+  const i = el("input", { type: "file", accept: ".ttf,.otf,.woff,font/ttf,font/otf,font/woff" });
+  return new Promise(res => {
+    i.onchange = async () => {
+      const file = i.files?.[0]; if (!file) return res(null);
+      try { await addMyFont(file); toast("Letra agregada"); res(FONTS[FONTS.length - 1]); }
+      catch (e) { toast("No se pudo: " + e.message, 4000); res(null); }
+    };
+    i.click();
+  });
+}
+/** Chip "+ Subir letra" al final de una fila de letras: suma la letra a la fila y la elige. */
+function upFontChip(mk, pick) {
+  const b = el("button", { class: "chip chip-up", type: "button", onclick: async () => {
+    const f = await pickMyFont(); if (!f) return;
+    b.before(mk(f)); pick?.(f);
+  } }, "+ Subir letra");
+  return b;
+}
+const DECO_CTX = { openSheet, closeSheet, el, toast, colorWheel, store, downloadBlob, icon: n => icon(n), upFontChip,
   addImage: (f, o) => f && addStamp(f, "Muévelo o agrándalo. Toca Tipear para terminar. Después: mantenlo apretado para moverlo.", o?.width) };
 function addMenu() {
   openSheet("Insertar", [
@@ -5763,7 +5845,7 @@ $("#viewBtn").onclick = () => viewSheet();
 /* ⋯ del cuaderno, corto como en Kilonotes: accesos rápidos arriba y cada tema abre su propia lista */
 $("#moreBtn").onclick = () => {
   const n = R.viewer?.currentPageNumber || 1, marked = !!R.meta?.bookmarks?.some(b => b.page === n);
-  const quick = (ic, label, fn, on = false) => el("button", { class: "quick" + (on ? " on" : ""), onclick: () => { closeSheet(); fn(); } }, icon(ic), el("span", { text: label }));
+  const quick = (ic, label, fn, on = false) => el("button", { class: "quick" + (on ? " on" : ""), onclick: () => menuGo(fn) }, icon(ic), el("span", { text: label }));
   openSheet("Opciones", [
     el("div", { class: "quick-row" },
       quick("i-search", "Buscar", () => $("#searchBtn").click()),
@@ -5776,7 +5858,7 @@ $("#moreBtn").onclick = () => {
     menuItem("i-palette", "Apariencia", () => looksMenu(), { sub: "Color, modo noche, papel y casillas para tipear" }),
     menuItem("i-type", "Leer en voz alta", () => readAloud(), { sub: "Lee desde esta hoja y sigue con las demás" }),
     (R.meta.cards || []).length ? menuItem("i-card", "Repasar tarjetas", () => reviewCards(), { sub: `${R.meta.cards.length} tarjeta${R.meta.cards.length === 1 ? "" : "s"} en este cuaderno` }) : null,
-    menuItem("i-search", "Traducir", () => translatePage(), { sub: "Lo que marcaste, o el texto de esta hoja" }),
+    menuItem("i-search", "Traducir", () => translatePage(), { sub: "Lo que marcaste o lo que escribiste en esta hoja" }),
     menuItem("i-note", "Cambiar nombre", async () => {
       const nm = await ask("Cambiar nombre", { label: "Nombre del cuaderno", value: R.meta.name });
       if (nm && nm.trim()) { R.meta.name = nm.trim(); $("#docTitle").textContent = R.meta.name; await store.putDoc(R.meta); }
@@ -5987,11 +6069,19 @@ async function exportSheet(keep = {}) {
     navigator.canShare ? menuItem("i-export", "Compartir", () => go("share"), { keep: true }) : null,
     menuItem("i-file", "Imprimir", () => { closeSheet(); printDialog(); }, { keep: true }),
     menuItem("i-book", "Cuadernillo para imprimir", () => { const [a, b] = pages(); remember(); closeSheet(); exportForPrint("cuadernillo", a, b, name.value.trim() || R.meta.name); }, { keep: true, sub: "Dos hojas por carilla: imprimes doble faz, doblas al medio y abrochas" }),
-    menuItem("i-v-recorte", "Para imprenta", () => { const [a, b] = pages(); remember(); closeSheet(); exportForPrint("imprenta", a, b, name.value.trim() || R.meta.name); }, { keep: true, sub: "Con 3 mm de sangrado y marcas de corte" }),
+    menuItem("i-v-recorte", "Para imprenta", async () => {
+      const [a, b] = pages(), nm = name.value.trim() || R.meta.name; remember();
+      const prev = await store.getPref("bleedMm", 3);
+      const v = await ask("Para imprenta", { label: "Milímetros de sangrado (lo común es 3)", value: String(prev), type: "number", min: "0", max: "15", inputmode: "decimal", ok: "Exportar" });
+      if (v == null) return;
+      const mm = Math.max(0, Math.min(15, parseFloat(String(v).replace(",", ".")) || 0));
+      await store.setPref("bleedMm", mm);
+      exportForPrint("imprenta", a, b, nm, mm);
+    }, { keep: true, sub: "Con sangrado y marcas de corte. Eliges los milímetros" }),
     menuItem("i-image", "Esta hoja como imagen", () => { closeSheet(); pageAsImage(cur); }, { keep: true }),
     menuItem("i-v-revista", "Flipbook", () => { const [a, b] = pages(); remember(); closeSheet(); exportFlipbook(a, b, name.value.trim() || R.meta.name); },
       { keep: true, sub: "Un archivo que se abre en el navegador, con la hoja curva y flechas" }),
-    menuItem("i-play", "Video pasando las hojas", () => { const [a, b] = pages(); remember(); closeSheet(); videoSheet({ from: a, to: b, name: name.value.trim() || R.meta.name }); },
+    menuItem("i-play", "Video pasando las hojas", () => { const [a, b] = pages(); remember(); const nm = name.value.trim() || R.meta.name; menuGo(() => videoSheet({ from: a, to: b, name: nm })); },
       { keep: true, sub: "Para reels o para mostrar tu cuaderno" }),
     menuItem("i-play", "Grabar recorrido", () => { remember(); closeSheet(); startTour(name.value.trim() || R.meta.name); },
       { keep: true, sub: "Usas el cuaderno tocando sus botones y la app arma el video" }),
@@ -6080,14 +6170,26 @@ async function videoSheet({ from, to, name, tour = null }) {
   const transp = el("input", { type: "checkbox" }); transp.checked = !!pref.transp;
   const chips = el("div", { class: "chips" }, ...VIDEO_SIZES.map(([k, t]) => el("button", { class: "chip", "data-k": k, "aria-pressed": String(k === size), text: t, onclick: () => {
     size = k; chips.querySelectorAll(".chip").forEach(c => c.setAttribute("aria-pressed", String(c.dataset.k === k))); } })));
+  let speed = VIDEO_PACE[pref.speed] ? pref.speed : "normal";
+  const speeds = el("div", { class: "chips" }, ...VIDEO_SPEEDS.map(([k, t]) => el("button", { class: "chip", "data-k": k, "aria-pressed": String(k === speed), text: t, onclick: () => {
+    speed = k; holdR.value = String(VIDEO_PACE[k].hold / 1000); holdOut.textContent = holdTxt();
+    speeds.querySelectorAll(".chip").forEach(c => c.setAttribute("aria-pressed", String(c.dataset.k === k))); } })));
+  const holdR = el("input", { type: "range", min: "0.2", max: "5", step: "0.1", value: String(pref.hold ?? VIDEO_PACE[speed].hold / 1000), "aria-label": "Pausa en cada hoja" });
+  const holdTxt = () => `${(+holdR.value).toLocaleString("es-AR")} s`;
+  const holdOut = el("small", { text: holdTxt() }); holdR.oninput = () => { holdOut.textContent = holdTxt(); };
+  const vary = el("input", { type: "checkbox" }); vary.checked = !!pref.vary;
+  const paceOf = () => ({ turn: VIDEO_PACE[speed].turn, hold: Math.round(+holdR.value * 1000), vary: vary.checked });
   openSheet(tour ? "Video del recorrido" : "Video pasando las hojas", [
     el("div", { class: "field" }, "Formato", chips),
+    el("div", { class: "field" }, "Velocidad al pasar la hoja", speeds),
+    tour ? null : el("div", { class: "field" }, "Pausa en cada hoja", el("div", { class: "fid-row" }, holdR, holdOut)),
+    tour ? null : el("label", { class: "check-row" }, vary, el("span", { text: "Ritmo variado, como hojeando a mano" })),
     el("label", { class: "check-row" }, snd, el("span", { text: "Con sonido de hoja" })),
     el("label", { class: "check-row" }, transp, el("span", { text: "Sin fondo (para mockups)" })),
     el("p", { class: "muted small-hint", text: "Deja la app abierta hasta que termine." }),
     el("div", { class: "row end" }, el("button", { class: "btn small", onclick: () => {
-      store.setPref("videoOpts", { size, sound: snd.checked, transp: transp.checked }); closeSheet();
-      recordVideo({ from, to, name, size, sound: snd.checked, tour, transp: transp.checked });
+      store.setPref("videoOpts", { size, sound: snd.checked, transp: transp.checked, speed, hold: +holdR.value, vary: vary.checked }); closeSheet();
+      recordVideo({ from, to, name, size, sound: snd.checked, tour, transp: transp.checked, pace: paceOf() });
     } }, "Grabar video")),
   ]);
 }
@@ -6100,8 +6202,13 @@ async function recordVideo(o) {
   if (o.transp) { toast("Este navegador no puede armar video sin fondo", 4000); return; }
   return recordVideoLive(o);
 }
-function videoTimeline(fb, tour, first, count) {
-  const seg = [];
+// ritmo del paso de hojas: cuánto tarda en pasar cada una y cuánto se queda quieta
+const VIDEO_PACE = { lenta: { turn: 1400, hold: 1600 }, normal: { turn: 900, hold: 900 }, rapida: { turn: 600, hold: 450 } };
+const VIDEO_SPEEDS = [["lenta", "Lenta"], ["normal", "Normal"], ["rapida", "Rápida"]];
+// "variado": cada hoja tarda distinto, como cuando se hojea a mano (siempre igual para el mismo video)
+const paceVary = (i, on) => on ? 0.7 + 0.65 * ((Math.sin(i * 12.9898 + 4.1) * 43758.5453) % 1 + 1) % 1 : 1;
+function videoTimeline(fb, tour, first, count, pace = VIDEO_PACE.normal) {
+  const seg = [], k = pace.turn / 900;
   seg.push({ hold: 1000 });
   if (tour) {
     let cur = 0;
@@ -6111,12 +6218,15 @@ function videoTimeline(fb, tour, first, count) {
       if (ev.type === "tap") seg.push({ tap: [page, ev.fx, ev.fy], hold: 450 });
       else if (ev.type === "page") {
         const t = fb.spreadOfPage(page);
-        if (t !== cur) { seg.push({ turn: [cur, t], ms: Math.abs(t - cur) > 1 ? 1000 : 850 }); cur = t; }
+        if (t !== cur) { seg.push({ turn: [cur, t], ms: Math.round((Math.abs(t - cur) > 1 ? 1000 : 850) * k) }); cur = t; }
         seg.push({ hold: Math.max(700, Math.min(6000, ev.gap || 1200)) });
       }
     }
   } else {
-    for (let i = 1; i < fb.spreads.length; i++) { seg.push({ turn: [i - 1, i], ms: 900 }); seg.push({ hold: 900 }); }
+    for (let i = 1; i < fb.spreads.length; i++) {
+      seg.push({ turn: [i - 1, i], ms: Math.round(pace.turn * paceVary(i, pace.vary)) });
+      seg.push({ hold: Math.round(pace.hold * paceVary(i + 31, pace.vary)) });
+    }
   }
   seg.push({ hold: 1200 });
   return seg;
@@ -6155,7 +6265,7 @@ async function encodeSoundTrack(snd, frames, FPS, add) {
   await aenc.flush(); aenc.close();
   if (err) throw err;
 }
-async function buildVideoTransparent({ from, to, name, size, sound, tour }) {
+async function buildVideoTransparent({ from, to, name, size, sound, tour, pace = VIDEO_PACE.normal }) {
   const findCfg = async (w, h) => {
     for (const codec of ["vp09.00.50.08", "vp09.00.41.08", "vp09.00.40.08", "vp8"]) {
       const c = { codec, width: w, height: h, bitrate: Math.round(Math.min(16e6, w * h * 30 * 0.15)), framerate: 30 };
@@ -6186,7 +6296,7 @@ async function buildVideoTransparent({ from, to, name, size, sound, tour }) {
   const rc = canvas.getContext("2d");
   const ySize = VW * VH, cSize = (VW / 2) * (VH / 2), yuv = new Uint8Array(ySize + 2 * cSize);
   yuv.fill(128, ySize);
-  const seg = videoTimeline(fb, tour, from, cvs.length);
+  const seg = videoTimeline(fb, tour, from, cvs.length, pace);
   const total = seg.reduce((t, x) => t + (x.hold || 0) + (x.ms || 0), 0);
   let snd = null;
   if (sound) { try { snd = await videoSoundTrack(seg, total, ["opus"]); } catch (e) { console.warn("sonido del video", e); } }
@@ -6235,7 +6345,7 @@ async function buildVideoTransparent({ from, to, name, size, sound, tour }) {
   await shareOrDownload(new File([target.buffer], fname, { type: "video/webm" }), "Video sin fondo listo");
   return true;
 }
-async function buildVideoOffline({ from, to, name, size, sound, tour }) {
+async function buildVideoOffline({ from, to, name, size, sound, tour, pace = VIDEO_PACE.normal }) {
   const vcodecs = ["avc1.640033", "avc1.4d0033", "avc1.420033", "avc1.640028", "avc1.4d0028", "avc1.420028", "avc1.42e01f"];
   const findCfg = async (w, h) => {
     for (const codec of vcodecs) {
@@ -6260,7 +6370,7 @@ async function buildVideoOffline({ from, to, name, size, sound, tour }) {
   let clock = 0;
   const fb = FlipBook(canvas, cvs, { bg: dims.bg, margin: dims.margin, clock: () => clock, arc: false });
   fb.resize(VW, VH, 1);
-  const seg = videoTimeline(fb, tour, from, cvs.length);
+  const seg = videoTimeline(fb, tour, from, cvs.length, pace);
   const total = seg.reduce((t, x) => t + (x.hold || 0) + (x.ms || 0), 0);
   // sonido: cada vuelta de hoja suena justo cuando empieza
   const SR = 48000;
@@ -6330,7 +6440,7 @@ async function buildVideoOffline({ from, to, name, size, sound, tour }) {
   await shareOrDownload(new File([target.buffer], fname, { type: "video/mp4" }), "Video listo");
   return true;
 }
-async function recordVideoLive({ from, to, name, size, sound, tour }) {
+async function recordVideoLive({ from, to, name, size, sound, tour, pace = VIDEO_PACE.normal }) {
   if (!window.MediaRecorder || !HTMLCanvasElement.prototype.captureStream) { toast("Este navegador no puede grabar video", 4000); return; }
   busy(true, "Preparando las hojas…");
   let cvs;
@@ -6372,7 +6482,7 @@ async function recordVideoLive({ from, to, name, size, sound, tour }) {
           if (pt) { fb.tap(pt[0], pt[1]); await wait(450); }
         } else if (ev.type === "page") {
           const t = fb.spreadOfPage(page);
-          if (t !== fb.spread) { await fb.goTo(t, Math.abs(t - fb.spread) > 1 ? 1000 : 850); }
+          if (t !== fb.spread) { await fb.goTo(t, Math.round((Math.abs(t - fb.spread) > 1 ? 1000 : 850) * pace.turn / 900)); }
           await wait(Math.max(700, Math.min(2500, ev.gap || 1200)));
         }
       }
@@ -6380,7 +6490,7 @@ async function recordVideoLive({ from, to, name, size, sound, tour }) {
       const n = fb.spreads.length;
       for (let i = 1; i < n; i++) {
         busy(true, `Grabando el video… ${i} de ${n - 1}`);
-        await fb.goTo(i, 900); await wait(900);
+        await fb.goTo(i, Math.round(pace.turn * paceVary(i, pace.vary))); await wait(Math.round(pace.hold * paceVary(i + 31, pace.vary)));
       }
     }
     await wait(1200);
@@ -6912,8 +7022,10 @@ async function markEditor(mark, back) {
     m[k] = v; e.currentTarget.parentElement.querySelectorAll(".chip").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.k === v))); paint(); } })));
   const text = el("input", { type: "text", value: m.text, placeholder: "Tu nombre o tu marca", maxlength: "60" });
   text.oninput = () => { m.text = text.value; paint(); };
-  const fonts = el("div", { class: "chips font-chips" }, ...FONTS.map(f => el("button", { class: "chip", "data-k": f.name, "aria-pressed": String(f.name === m.font),
-    style: `font:${f.css.replace("{s}", 17)}`, text: f.name, onclick: e => { m.font = f.name; fonts.querySelectorAll(".chip").forEach(c => c.setAttribute("aria-pressed", String(c === e.currentTarget))); paint(); } })));
+  const wmPick = f => { m.font = f.name; fonts.querySelectorAll(".chip").forEach(c => c.setAttribute("aria-pressed", String(c.dataset.k === f.name))); paint(); };
+  const wmMk = f => el("button", { class: "chip", "data-k": f.name, "aria-pressed": String(f.name === m.font),
+    style: `font:${f.css.replace("{s}", 17)}`, text: f.name, onclick: () => wmPick(f) });
+  const fonts = el("div", { class: "chips font-chips" }, ...FONTS.map(wmMk), upFontChip(wmMk, wmPick));
   const dots = el("div", { class: "tag-colors" }, ...WM_COLORS.map(c => el("button", { class: "tag-color" + (c === m.color ? " on" : ""), style: `background:${c}`, "aria-label": "Color " + c, onclick: e => {
     m.color = c; dots.querySelectorAll(".tag-color").forEach(b => b.classList.toggle("on", b === e.currentTarget)); paint(); } })));
   const textBox = el("div", { class: "wm-box" }, text, fonts, dots);
@@ -7057,8 +7169,8 @@ async function brandFooter(g, W, H, s) {
   g.fillText(txt, x0 + star + gap, base);
   g.restore();
 }
-async function exportForPrint(mode, a, b, nm) {
-  const DPI = 220, s = DPI / 72, BLEED = 8.5; // 3 mm
+async function exportForPrint(mode, a, b, nm, bleedMm = 3) {
+  const DPI = 220, s = DPI / 72, BLEED = bleedMm * 72 / 25.4;
   busy(true, "Preparando para imprimir…");
   let task;
   try {
@@ -7081,13 +7193,13 @@ async function exportForPrint(mode, a, b, nm) {
       else await brandFooter(g, c.width, c.height, s);
       let out = c, w = cw, h = ch, bl = 0;
       if (mode === "imprenta") {
-        if (box.trim) { // el PDF trae sangrado: se corta en el TrimBox y se dejan hasta 3 mm alrededor
+        if (box.trim) { // el PDF trae sangrado: se corta en el TrimBox y se deja hasta el sangrado elegido
           const [tx, ty, tw, th] = box.trim;
           bl = Math.max(0, Math.min(BLEED, tx - cx, ty - cy, cx + cw - tx - tw, cy + ch - ty - th));
           w = tw; h = th;
           out = document.createElement("canvas"); out.width = Math.round((tw + 2 * bl) * s); out.height = Math.round((th + 2 * bl) * s);
           out.getContext("2d").drawImage(c, -(tx - bl - cx) * s, -(cy + ch - (ty + th + bl)) * s);
-        } else { // sin sangrado: la hoja se agranda apenas para cubrir los 3 mm
+        } else { // sin sangrado: la hoja se agranda apenas para cubrir el sangrado elegido
           bl = BLEED;
           out = document.createElement("canvas"); out.width = Math.round((cw + 2 * bl) * s); out.height = Math.round((ch + 2 * bl) * s);
           const k = Math.max(out.width / c.width, out.height / c.height), og = out.getContext("2d");
