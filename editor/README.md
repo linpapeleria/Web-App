@@ -14,3 +14,13 @@ De terceros: [mp4-muxer](https://github.com/Vanilagy/mp4-muxer) (MIT), [mux.js](
 - En **Más → Guardar como plantilla** guardás un proyecto armado (textos, música, estilo de subtítulos).
 - En el inicio, **Armar muchos videos de una vez**: pegás los guiones separados por `---`, la primera línea es el título (y el precio después de `|`), subís las voces en orden y las fotos de cada video. Arma un proyecto por guion, con los subtítulos acomodados a cada voz, y **Exportar todos** los guarda juntos.
 - En los textos de la plantilla podés usar `{titulo}`, `{precio}` y `{n}`.
+
+## Carruseles, posts e historias
+- En el inicio, **Carruseles, posts e historias**. Cada página es una imagen: pasás de página con ‹ ›, sumás una nueva o copiás la actual con su diseño.
+- **Exportar → Guardar las imágenes** saca un PNG por página. "Armar MP4" lo saca como video.
+
+## Checklists de contenido
+- Subí un .txt o .docx, pegá la lista o traela de un Google Doc. Las líneas que terminan en ":" o empiezan con # son títulos. Se marcan tocando y quedan a mano en **Más** mientras editás.
+
+## SVG
+- Los SVG se suben como cualquier foto: se pasan a una imagen grande y nítida con fondo transparente, y van a la pista Encima.
