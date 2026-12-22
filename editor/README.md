@@ -24,3 +24,7 @@ De terceros: [mp4-muxer](https://github.com/Vanilagy/mp4-muxer) (MIT), [mux.js](
 
 ## SVG
 - Los SVG se suben como cualquier foto: se pasan a una imagen grande y nítida con fondo transparente, y van a la pista Encima.
+
+## Recibir archivos de otras apps
+- **Android:** el editor aparece en "Compartir" para fotos, videos y audios (el Cuaderno puede compartir sus grabaciones directo).
+- **Web (misma página):** `import { mandarAlEditor } from "../editor/js/al-editor.js"; await mandarAlEditor([archivo]);` deja el archivo esperando y abre el editor, que lo suma a Archivos (y al video si hay uno abierto).

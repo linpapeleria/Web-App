@@ -10,6 +10,7 @@ import { NATIVO, guardarArchivo, guardarVarios, leerCompartido } from "./nativo.
 import * as T from "./traer.js";
 import * as G from "./grabar.js";
 import * as TD from "./tanda.js";
+import { tomarPendientes } from "./al-editor.js";
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, props = {}, ...hijos) => {
@@ -315,6 +316,11 @@ function seleccionar(id) {
 function abrirInspector() { $("inspector").classList.add("abierto"); cerrarPaneles(); }
 function cerrarInspector() { $("inspector").classList.remove("abierto"); }
 $("cerrarInsp").onclick = cerrarInspector;
+$("espejarSel").onclick = () => {
+  const c = clipSel();
+  if (!c || !["video", "imagen", "texto"].includes(c.tipo)) return aviso("Tocá un video, foto o texto primero");
+  cambio(() => { c.espejoH = !c.espejoH; });
+};
 $("editarSel").onclick = () => { if (!estado.sel) return aviso("Tocá un clip primero"); abrirInspector(); };
 
 /* ===================== Paneles ===================== */
@@ -371,9 +377,16 @@ async function borrarElegidos(lista) {
   if (!eligiendo?.size) return aviso("Elegí qué borrar");
   const ids = [...eligiendo];
   const usados = estado.proyecto ? ids.filter(id => estado.proyecto.pistas.some(pi => pi.clips.some(c => c.medioId === id))) : [];
-  const txt = `¿Borrar ${ids.length} ${ids.length === 1 ? "archivo" : "archivos"}?` + (usados.length ? " Los que están en este video también salen de ahí." : "");
+  const txt = `¿Borrar ${ids.length} ${ids.length === 1 ? "archivo" : "archivos"}?` + " Si los usaste en algún video, también salen de ahí.";
   if (!confirm(txt)) return;
   if (usados.length) cambio(() => { for (const pi of estado.proyecto.pistas) pi.clips = pi.clips.filter(c => !ids.includes(c.medioId)); });
+  // también de los otros proyectos, así no quedan huecos
+  for (const q of await P.listarProyectos()) {
+    if (q.id === estado.proyecto?.id) continue;
+    let cambiado = false;
+    for (const pi of q.pistas) { const antes = pi.clips.length; pi.clips = pi.clips.filter(c => !ids.includes(c.medioId)); if (pi.clips.length !== antes) cambiado = true; }
+    if (cambiado) await P.guardarProyecto(q);
+  }
   for (const id of ids) await M.borrar(id);
   eligiendo = null; aviso("Borrados"); dibujarBiblioteca();
 }
@@ -538,6 +551,14 @@ async function guardarTraido(sumar) {
   if (traido.titulo) { try { await navigator.clipboard.writeText(`${traido.titulo}\n${traido.precio}`); } catch {} }
   aviso(fallas ? `Listo. ${fallas} no se pudieron traer.` : "Listo", 3500);
   dibujarBiblioteca();
+}
+/** Grabaciones que manda el Cuaderno desde la misma página web. */
+async function recibirDeOtraApp() {
+  let fs = []; try { fs = await tomarPendientes(); } catch { return; }
+  if (!fs.length) return;
+  let n = 0;
+  for (const f of fs) { aviso(`Sumando ${++n} de ${fs.length}…`, 0); try { const m = await M.importar(f); if (estado.proyecto) await sumarMedio(m, false, true); } catch (e) { aviso(e.message, 4000); } }
+  aviso(estado.proyecto ? "Listo: está en tu video y en Archivos" : "Listo: está en Archivos de cualquier proyecto", 4000); dibujarBiblioteca();
 }
 async function recibirCompartido() {
   const c = await leerCompartido(); if (!c) return;
@@ -1228,6 +1249,9 @@ document.addEventListener("keydown", (e) => {
   dibujarTraer();
   recibirCompartido();
   window.addEventListener("compartido", recibirCompartido);
+  recibirDeOtraApp();
+  try { new BroadcastChannel("editor-recibir").onmessage = () => recibirDeOtraApp(); } catch {}
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) recibirDeOtraApp(); });
   if (!NATIVO && "serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("sw.js").catch(() => {});
 })();
 window.__editor = { estado, abrir, sumarMedio, M, P, irA, seleccionar, TD, tanda, irPagina, nuevaPagina, sumarChecklist };
