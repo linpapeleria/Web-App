@@ -562,8 +562,41 @@ export function drawShapeSheet(ctx, init = null) {
   const { el } = ctx;
   const st = { mode: "mano", paths: [], fill: "#E3A6B8", stroke: "#2F2A36", width: 6, close: true, svg: null, svgFill: null, svgStroke: null,
     brushColor: "#9A72B5", brushW: 24, brushAlpha: 1, inside: true, ...(init || {}) };
-  st.undo = [];
+  // cada paso nuevo borra lo que se podía rehacer
+  st.redo = [];
+  st.undo = []; st.undo.push = function (...a) { st.redo.length = 0; return Array.prototype.push.apply(this, a); };
   st.paths = (st.paths || []).map(p => ({ ...p, pts: p.pts.map(q => [...q]) }));
+  const aids = { angle: true, grid: false };
+  const GRID = 50;
+  // regla: con la cuadrícula prendida, los puntos se pegan a ella; los ángulos se ajustan de a 15°
+  const snapPt = (p, from = null) => {
+    let [x, y] = p;
+    if (from && aids.angle) {
+      const dx = x - from[0], dy = y - from[1], L = Math.hypot(dx, dy), a = Math.round(Math.atan2(dy, dx) / (Math.PI / 12)) * (Math.PI / 12);
+      x = from[0] + Math.cos(a) * L; y = from[1] + Math.sin(a) * L;
+    }
+    if (aids.grid) { const gx = Math.round(x / GRID) * GRID, gy = Math.round(y / GRID) * GRID; if (Math.abs(gx - x) < 14) x = gx; if (Math.abs(gy - y) < 14) y = gy; }
+    return [x, y];
+  };
+  // borrador: lo que toca se borra; en los trazos abiertos y el pincel, solo esa parte
+  const ERASE_R = 26;
+  const eraseAt = p => {
+    let changed = false; const out = [];
+    for (const path of st.paths) {
+      const hit = path.pts.some(q => Math.hypot(q[0] - p[0], q[1] - p[1]) < ERASE_R + (path.brush ? (path.w || 20) / 2 : 0));
+      if (!hit) { out.push(path); continue; }
+      changed = true;
+      if (path.closed && !path.brush) continue; // una forma cerrada se borra entera
+      let cur = [];
+      for (const q of path.pts) {
+        if (Math.hypot(q[0] - p[0], q[1] - p[1]) < ERASE_R + (path.brush ? (path.w || 20) / 2 : 0)) { if (cur.length > 1) out.push({ ...path, pts: cur }); cur = []; }
+        else cur.push(q);
+      }
+      if (cur.length > 1) out.push({ ...path, pts: cur });
+    }
+    if (changed) st.paths = out;
+    return changed;
+  };
   let open = null; // trazo en curso con puntos
   const NS = "http://www.w3.org/2000/svg";
   const stage = document.createElementNS(NS, "svg");
@@ -571,6 +604,14 @@ export function drawShapeSheet(ctx, init = null) {
   const paint = () => {
     const inner = shapeSvg({ ...st, paths: open ? [...st.paths, open] : st.paths }, { forStage: true });
     stage.innerHTML = new DOMParser().parseFromString(inner, "image/svg+xml").documentElement.innerHTML;
+    if (aids.grid) {
+      const gg = document.createElementNS(NS, "g"); gg.setAttribute("pointer-events", "none");
+      let d = "", tk = "";
+      for (let v = GRID; v < SH_BOX; v += GRID) { d += `M${v} 0V${SH_BOX}M0 ${v}H${SH_BOX}`; tk += `M${v} 0v${v % 100 ? 14 : 26}M0 ${v}h${v % 100 ? 14 : 26}`; }
+      const a = document.createElementNS(NS, "path"); a.setAttribute("d", d); a.setAttribute("stroke", "#1FA9C9"); a.setAttribute("stroke-opacity", ".22"); a.setAttribute("stroke-width", "2");
+      const b = document.createElementNS(NS, "path"); b.setAttribute("d", tk); b.setAttribute("stroke", "#6B4D84"); b.setAttribute("stroke-width", "3");
+      gg.append(a, b); stage.prepend(gg);
+    }
     if (st.mode === "editar") for (const path of st.paths) if (!path.brush && path.pts.length <= 120) for (const [x, y] of path.pts) {
       const c = document.createElementNS(NS, "circle"); c.setAttribute("cx", x); c.setAttribute("cy", y); c.setAttribute("r", 11);
       c.setAttribute("fill", "#fff"); c.setAttribute("stroke", "#6B4D84"); c.setAttribute("stroke-width", "4"); stage.append(c);
@@ -586,7 +627,7 @@ export function drawShapeSheet(ctx, init = null) {
     e.preventDefault(); stage.setPointerCapture(e.pointerId);
     const p = toBox(e);
     if (st.mode === "mano") { drawing = { pts: [p], closed: false, smooth: true }; open = drawing; paint(); return; }
-    if (st.mode === "linea" || st.mode === "rect" || st.mode === "circulo") { drawing = { kind: st.mode, a: p, pts: [p, p], closed: st.mode !== "linea", smooth: false }; open = drawing; paint(); return; }
+    if (st.mode === "linea" || st.mode === "rect" || st.mode === "circulo") { const a = snapPt(p); drawing = { kind: st.mode, a, pts: [a, a], closed: st.mode !== "linea", smooth: false }; open = drawing; paint(); return; }
     if (st.mode === "editar") {
       // el punto más cerca del dedo (en las formas, no en lo pintado con pincel)
       let best = null;
@@ -595,9 +636,11 @@ export function drawShapeSheet(ctx, init = null) {
       return;
     }
     if (st.mode === "ajustar") return;
+    if (st.mode === "borrar") { drawing = { erase: true, before: JSON.stringify(st.paths), any: false }; if (eraseAt(p)) { drawing.any = true; paint(); } return; }
     if (st.mode === "pincel") { drawing = { pts: [p], closed: false, smooth: true, brush: true, color: st.brushColor, w: st.brushW, alpha: st.brushAlpha < 1 ? st.brushAlpha : 0, inside: st.inside }; open = drawing; paint(); return; }
     if (!open) open = { pts: [], closed: false, smooth: false };
     const f = open.pts[0];
+    if (!(f && open.pts.length >= 3 && Math.hypot(p[0] - f[0], p[1] - f[1]) < 40)) p.splice(0, 2, ...snapPt(p, open.pts[open.pts.length - 1] || null));
     if (f && open.pts.length >= 3 && Math.hypot(p[0] - f[0], p[1] - f[1]) < 40) { open.closed = true; st.undo.push(JSON.stringify(st.paths)); st.paths.push(open); open = null; }
     else open.pts.push(p);
     paint();
@@ -605,13 +648,15 @@ export function drawShapeSheet(ctx, init = null) {
   stage.addEventListener("pointermove", e => {
     if (!drawing) return;
     const p = toBox(e);
-    if (drawing.edit) { drawing.edit.path.pts[drawing.edit.i] = p; paint(); return; }
-    if (drawing.kind) { drawing.pts = shBasic(drawing.kind, drawing.a, p); paint(); return; }
+    if (drawing.erase) { if (eraseAt(p)) { drawing.any = true; paint(); } return; }
+    if (drawing.edit) { drawing.edit.path.pts[drawing.edit.i] = snapPt(p); paint(); return; }
+    if (drawing.kind) { drawing.pts = shBasic(drawing.kind, drawing.a, drawing.kind === "linea" ? snapPt(p, drawing.a) : snapPt(p)); paint(); return; }
     const l = drawing.pts[drawing.pts.length - 1];
     if (Math.hypot(p[0] - l[0], p[1] - l[1]) > 4) { drawing.pts.push(p); paint(); }
   });
   const end = () => {
     if (!drawing) return;
+    if (drawing.erase) { if (drawing.any) st.undo.push(drawing.before); drawing = null; paint(); return; }
     if (drawing.edit) { drawing = null; paint(); return; }
     if (drawing.kind) {
       const big = Math.hypot(drawing.pts[drawing.pts.length - 1][0] - drawing.a[0], drawing.pts[drawing.pts.length - 1][1] - drawing.a[1]) > 8 || drawing.kind !== "linea";
@@ -627,7 +672,7 @@ export function drawShapeSheet(ctx, init = null) {
   };
   stage.addEventListener("pointerup", end); stage.addEventListener("pointercancel", end);
   const modeChips = el("div", { class: "chips" },
-    ...[["mano", "A mano"], ["puntos", "Uniendo puntos"], ["linea", "Línea recta"], ["rect", "Rectángulo"], ["circulo", "Círculo"], ["pincel", "Pincel"], ["editar", "Mover puntos"], ["ajustar", "Ajustar tamaño"]].map(([k, t]) => el("button", { class: "chip", "data-k": k, text: t, onclick: () => {
+    ...[["mano", "A mano"], ["puntos", "Uniendo puntos"], ["linea", "Línea recta"], ["rect", "Rectángulo"], ["circulo", "Círculo"], ["pincel", "Pincel"], ["editar", "Mover puntos"], ["ajustar", "Ajustar tamaño"], ["borrar", "Borrador"]].map(([k, t]) => el("button", { class: "chip", "data-k": k, text: t, onclick: () => {
       if (open && st.mode === "puntos" && open.pts.length > 1) st.paths.push(open);
       open = null; st.mode = k; markMode(); paint(); brushBox.hidden = k !== "pincel"; fitBox.hidden = k !== "ajustar";
       if (k === "ajustar") fit.start();
@@ -635,6 +680,7 @@ export function drawShapeSheet(ctx, init = null) {
       if (k === "linea" || k === "rect" || k === "circulo") ctx.toast("Arrastra para elegir el largo o el tamaño", 2600);
       if (k === "pincel") ctx.toast("Pinta encima del relleno o agrega detalles", 2600);
       if (k === "puntos") ctx.toast("Toca para poner puntos. Toca el primero para cerrar la forma.", 3200);
+      if (k === "borrar") ctx.toast("Pasa el dedo por lo que quieres borrar", 2600);
     } })));
   const markMode = () => { for (const b of modeChips.children) b.setAttribute("aria-pressed", String(b.dataset.k === st.mode)); };
   const width = el("input", { type: "range", min: "0", max: "40", step: "1", value: String(st.width), "aria-label": "Grosor del borde" });
@@ -682,6 +728,8 @@ export function drawShapeSheet(ctx, init = null) {
       pf("Restar", () => { const r = shPathfind(st.paths, "restar"); return r && [...st.paths.filter(p => p.brush || !p.closed), ...r]; }),
       pf("Intersecar", () => { const r = shPathfind(st.paths, "cruce"); return r && [...st.paths.filter(p => p.brush || !p.closed), ...r]; })));
   const closeChk = el("input", { type: "checkbox" }); closeChk.checked = st.close; closeChk.onchange = () => { st.close = closeChk.checked; };
+  const angleChk = el("input", { type: "checkbox" }); angleChk.checked = aids.angle; angleChk.onchange = () => { aids.angle = angleChk.checked; };
+  const gridChk = el("input", { type: "checkbox" }); gridChk.checked = aids.grid; gridChk.onchange = () => { aids.grid = gridChk.checked; paint(); };
   const name = el("input", { type: "text", value: st.name || "Mi forma", "aria-label": "Nombre" });
   const finish = () => { if (open && open.pts.length > 1) { st.paths.push(open); } open = null; };
   const empty = () => !st.paths.length && !st.svg;
@@ -701,10 +749,13 @@ export function drawShapeSheet(ctx, init = null) {
     st.svg ? el("p", { class: "muted", text: "Puedes dibujar encima. El relleno y el borde cambian los colores del SVG." }) : modeChips,
     st.svg ? modeChips : null,
     el("div", { class: "row" },
-      el("button", { class: "btn ghost small", onclick: () => { if (open?.pts.length) open.pts.pop(); else if (st.undo.length) { st.paths = JSON.parse(st.undo.pop()); if (st.mode === "ajustar") fit.start(); } else st.paths.pop(); paint(); } }, "Deshacer"),
+      el("button", { class: "btn ghost small", onclick: () => { if (open?.pts.length) open.pts.pop(); else if (st.undo.length) { const cur = JSON.stringify(st.paths), keep = st.redo.slice(); st.paths = JSON.parse(Array.prototype.pop.call(st.undo)); st.redo = keep; st.redo.push(cur); if (st.mode === "ajustar") fit.start(); } paint(); } }, "Deshacer"),
+      el("button", { class: "btn ghost small", onclick: () => { if (!st.redo.length) return; const nxt = st.redo.pop(), keep = st.redo.slice(); st.undo.push(JSON.stringify(st.paths)); st.redo = keep; st.paths = JSON.parse(nxt); if (st.mode === "ajustar") fit.start(); paint(); } }, "Rehacer"),
       el("button", { class: "btn ghost small", onclick: () => { st.undo.push(JSON.stringify(st.paths)); st.paths = []; open = null; paint(); } }, "Borrar todo")),
     brushBox, fitBox, pathfinder,
     el("label", { class: "check-row" }, closeChk, el("span", { text: "Cerrar la forma al soltar" })),
+    el("label", { class: "check-row" }, angleChk, el("span", { text: "Líneas derechas o en ángulos de 15°" })),
+    el("label", { class: "check-row" }, gridChk, el("span", { text: "Regla y cuadrícula (los puntos se pegan)" })),
     el("div", { class: "field" }, "Relleno", fillRow, el("label", { class: "check-row" }, noFill, el("span", { text: "Sin relleno" }))),
     el("div", { class: "field" }, "Borde", colorRow(ctx, () => st.stroke, c => { st.stroke = c; if (st.svg) st.svgStroke = c; paint(); })),
     el("label", { class: "field" }, "Grosor del borde", width),

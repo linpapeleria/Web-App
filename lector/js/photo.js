@@ -160,14 +160,61 @@ export async function editPhoto(file, ui, opts = {}) {
     const minZ = opts.zoomOut ? 0.4 : 1;
     const zoom = el("input", { type: "range", min: String(minZ), max: "4", step: "0.01", value: "1", "aria-label": opts.zoomOut ? "Acercar o alejar" : "Acercar" });
     const BGS = [["blur", "Difuminado", null], ["#FFFFFF", "Blanco", "#FFFFFF"], ["#FAF6F2", "Crema", "#FAF6F2"], ["#2F2A36", "Negro", "#2F2A36"], ["#E9DDF2", "Lila", "#E9DDF2"], ["#F3D9DF", "Rosa", "#F3D9DF"]];
+    let bgWheel = null;
+    const bgPanel = el("div", { class: "cw-inline", hidden: true });
+    const bgDot = el("i", { class: "pe-dot pe-dot-wheel" });
     const bgs = el("div", { class: "chips" }, ...BGS.map(([k, label, c]) => el("button", { class: "chip", "data-k": k,
-      onclick: () => { st.bg = k; mark(bgs, k); paint(); } }, c ? el("i", { class: "pe-dot", style: `background:${c}` }) : null, label)));
-    const bgRow = opts.zoomOut ? el("div", { class: "field", hidden: st.zoom >= 1 }, "Fondo al alejar", bgs) : null;
+      onclick: () => { bgPanel.hidden = true; st.bg = k; mark(bgs, k); paint(); } }, c ? el("i", { class: "pe-dot", style: `background:${c}` }) : null, label)),
+      // cualquier color: con la rueda o escribiendo el código (#RRGGBB)
+      el("button", { class: "chip", "data-k": "otro", onclick: () => {
+        bgPanel.hidden = !bgPanel.hidden; mark(bgs, "otro");
+        if (!bgWheel) {
+          bgWheel = colorWheel(el, { value: /^#/.test(st.bg || "") ? st.bg : "#E9DDF2", presets: BGS.filter(b => b[2]).map(b => [b[1], b[2]]),
+            onChange: hex => { st.bg = hex; bgDot.style.background = hex; mark(bgs, "otro"); paint(); } });
+          bgPanel.append(bgWheel.node);
+        } else { st.bg = bgWheel.get(); paint(); }
+      } }, bgDot, "Otro color"));
+    const bgRow = opts.zoomOut ? el("div", { class: "field", hidden: st.zoom >= 1 }, "Fondo al alejar", bgs, bgPanel) : null;
     const syncBg = () => { if (bgRow) bgRow.hidden = st.zoom >= 1; };
     const amount = el("input", { type: "range", min: "0", max: "1", step: "0.05", value: "1", "aria-label": "Intensidad del filtro" });
 
+    // deshacer, rehacer y volver a como estaba al abrir
+    const KEYS = ["angle", "cx", "cy", "zoom", "shape", "filter", "amount", "border", "ratio", "bg"];
+    const snapSt = () => JSON.stringify(KEYS.map(k => st[k] ?? null));
+    const first = snapSt(), hist = { undo: [], redo: [], last: first, t: 0 };
+    const undoB = el("button", { class: "btn ghost small", "aria-label": "Deshacer", disabled: true, onclick: () => histGo(true) }, "↶ Deshacer");
+    const redoB = el("button", { class: "btn ghost small", "aria-label": "Rehacer", disabled: true, onclick: () => histGo(false) }, "↷ Rehacer");
+    const resetB = el("button", { class: "btn ghost small", onclick: () => applySnap(first, true) }, "Volver a la original");
+    const fitB = el("button", { class: "btn ghost small", onclick: () => { st.zoom = 1; st.cx = st.img.width / 2; st.cy = st.img.height / 2; zoom.value = 1; syncBg(); paint(); } }, "Ajustar al cuadro");
+    const updHist = () => { undoB.disabled = !hist.undo.length; redoB.disabled = !hist.redo.length; };
+    let applying = false;
+    const record = () => {
+      if (applying) return;
+      const now = snapSt(); if (now === hist.last) return;
+      const t = Date.now();
+      // lo que se hace seguido con una misma barra o arrastrando cuenta como un solo paso
+      if (!(t - hist.t < 600 && hist.undo.length)) hist.undo.push(hist.last);
+      hist.redo = []; hist.t = t; hist.last = now; updHist();
+    };
+    const applySnap = (sn, asStep = false) => {
+      if (asStep) { if (sn === hist.last) return; hist.undo.push(hist.last); hist.redo = []; hist.t = 0; }
+      const vals = JSON.parse(sn), oldAngle = st.angle;
+      KEYS.forEach((k, i) => { st[k] = vals[i] === null ? (k === "bg" ? undefined : k === "border" ? null : st[k]) : vals[i]; });
+      if (st.angle !== oldAngle) { const keep = [st.cx, st.cy]; st.img = rotated(st.angle); [st.cx, st.cy] = keep; }
+      hist.last = snapSt();
+      applying = true;
+      zoom.value = st.zoom; turn.value = st.angle; amount.value = st.amount; amountRow.hidden = st.filter === "original"; syncBg();
+      mark(shapes, st.shape); mark(ratios, st.ratio); mark(filters, st.filter); mark(bgs, BGS.some(b => b[0] === (st.bg || "blur")) ? (st.bg || "blur") : "otro");
+      mark(borders, st.border ? (BORDERS.find(b => b[2] === st.border)?.[0] || "otro") : "none");
+      paint(); applying = false; updHist();
+    };
+    const histGo = isUndo => {
+      const from = isUndo ? hist.undo : hist.redo, to = isUndo ? hist.redo : hist.undo;
+      const sn = from.pop(); if (sn == null) return;
+      to.push(hist.last); hist.t = 0; applySnap(sn);
+    };
     let raf = 0;
-    const paint = () => { cancelAnimationFrame(raf); raf = requestAnimationFrame(() => {
+    const paint = () => { record(); cancelAnimationFrame(raf); raf = requestAnimationFrame(() => {
       const a = aspect(), box = Math.min(320, (stage.clientWidth || 320) - 16), dpr = Math.min(2, window.devicePixelRatio || 1);
       let w = box, h = box / a; if (h > 300) { h = 300; w = h * a; }
       drawPhoto(view, st, Math.round(w * dpr), Math.round(h * dpr));
@@ -262,6 +309,7 @@ export async function editPhoto(file, ui, opts = {}) {
     const cancelBtn = el("button", { class: "btn ghost small", onclick: () => { if (working || done) return; finish(null); closeSheet(); } }, "Cancelar");
 
     const body = [
+      el("div", { class: "row pe-hist", style: "flex-wrap:wrap;gap:6px" }, undoB, redoB, fitB, resetB),
       stage,
       el("label", { class: "size-row" }, opts.zoomOut ? "Acercar o alejar" : "Acercar", zoom),
       bgRow,
@@ -275,7 +323,8 @@ export async function editPhoto(file, ui, opts = {}) {
         cancelBtn, okBtn),
     ].filter(Boolean);
     openSheet(opts.title || "Tu foto", body, () => { if (!working) finish(null); });
-    mark(shapes, st.shape); mark(ratios, st.ratio); mark(filters, st.filter); mark(bgs, st.bg || "blur");
+    mark(shapes, st.shape); mark(ratios, st.ratio); mark(filters, st.filter); mark(bgs, BGS.some(b => b[0] === (st.bg || "blur")) ? (st.bg || "blur") : "otro");
+    if (st.bg && !BGS.some(b => b[0] === st.bg)) bgDot.style.background = st.bg;
     mark(borders, st.border ? (BORDERS.find(b => b[2] === st.border)?.[0] || "otro") : "none");
     if (st.border && !BORDERS.some(b => b[2] === st.border)) otherDot.style.background = st.border;
     zoom.value = st.zoom; amount.value = st.amount; amountRow.hidden = st.filter === "original";

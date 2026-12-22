@@ -881,10 +881,25 @@ async function coverPicker({ initial = null, initialOwn = null, title, reopen, a
   let lastTap = 0;
   // arrastrar el sticker elegido sobre la vista previa
   let stDrag = null;
+  // guías inteligentes: el sticker se alinea solo con el centro de la portada y con los otros stickers
+  const coverSnap = (s, host) => {
+    const r = host.getBoundingClientRect(), tx = 7 / (r.width || 1), ty = 7 / (r.height || 1);
+    const xs = [0.5], ys = [0.5];
+    for (const o of st.stickers) if (o !== s) { xs.push(o.x); ys.push(o.y); }
+    const near = (v, c, t) => c.reduce((b, k) => Math.abs(k - v) < t && (b == null || Math.abs(k - v) < Math.abs(b - v)) ? k : b, null);
+    const gx = near(s.x, xs, tx), gy = near(s.y, ys, ty);
+    if (gx != null) s.x = gx; if (gy != null) s.y = gy;
+    if (getComputedStyle(host).position === "static") host.style.position = "relative";
+    host.querySelectorAll(":scope > .smart-guide").forEach(n => n.remove());
+    if (gx != null) host.append(el("div", { class: "smart-guide", "data-ax": "x", style: `left:${gx * 100}%` }));
+    if (gy != null) host.append(el("div", { class: "smart-guide", "data-ax": "y", style: `top:${gy * 100}%` }));
+  };
+  const clearSnap = host => host?.querySelectorAll(":scope > .smart-guide").forEach(n => n.remove());
   const stMove = e => {
     const s = stickerOf(target); if (!s) return;
     const r = preview.getBoundingClientRect();
     s.x = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)); s.y = Math.min(1, Math.max(0, (e.clientY - r.top) / r.height));
+    coverSnap(s, preview);
     fastPaint();
   };
   let down = null, tapTimer = 0;
@@ -898,8 +913,9 @@ async function coverPicker({ initial = null, initialOwn = null, title, reopen, a
     if (!down.moved && Math.hypot(e.clientX - down.x, e.clientY - down.y) > 6 && stickerOf(target)) { down.moved = true; stDrag = e.pointerId; }
     if (stDrag === e.pointerId) stMove(e);
   });
-  preview.addEventListener("pointercancel", () => { stDrag = null; down = null; });
+  preview.addEventListener("pointercancel", () => { stDrag = null; down = null; clearSnap(preview); });
   preview.addEventListener("pointerup", e => {
+    clearSnap(preview);
     const moved = down?.moved; down = null;
     if (stDrag !== null || moved) { stDrag = null; lastTap = 0; paint(); return; }
     const now = Date.now(), img = st.kind === "own" || st.kind === "lin";
@@ -1015,10 +1031,11 @@ async function coverPicker({ initial = null, initialOwn = null, title, reopen, a
         const r = stage.getBoundingClientRect();
         s.x = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width + gest.ox));
         s.y = Math.min(1, Math.max(0, (e.clientY - r.top) / r.height + gest.oy));
+        coverSnap(s, stage);
       }
       fastPaint();
     });
-    const up = e => { pts.delete(e.pointerId); startGest(); if (!pts.size) paint(); };
+    const up = e => { pts.delete(e.pointerId); startGest(); if (!pts.size) { clearSnap(stage); paint(); } };
     stage.addEventListener("pointerup", up); stage.addEventListener("pointercancel", up);
     const onResize = () => { fit(); redraw(); };
     addEventListener("resize", onResize);
@@ -2187,7 +2204,7 @@ async function loadPdf(bytes, page = 1) {
     markDirty();
   });
   bus.on("annotationlayerrendered", ({ source }) => { addPhotoSlots(source).catch(e => console.warn(e)); fixFieldLines(source); });
-  bus.on("pagerendered", ({ source }) => { addPhotoSlots(source).catch(e => console.warn(e)); renderAudioChips(source.div, source.id); renderCards(source.div, source.id); renderVideos(source.div, source.id); });
+  bus.on("pagerendered", ({ source }) => { if (RULER.on) drawRuler(source.div); addPhotoSlots(source).catch(e => console.warn(e)); renderAudioChips(source.div, source.id); renderCards(source.div, source.id); renderVideos(source.div, source.id); });
   bus.on("pagesinit", () => {
     applyView();
     viewer.currentPageNumber = Math.min(R.jumpPage || page, viewer.pagesCount);
@@ -5231,15 +5248,49 @@ function moveEditor(ed, x, y, done = false) {
 }
 function moveDrag(cx, cy) {
   const d = IMG.drag; if (!d?.ed) return;
-  const nx = Math.min(1 - d.ed.width, Math.max(0, d.x0 + (cx - d.x) / d.pw));
-  const ny = Math.min(1 - d.ed.height, Math.max(0, d.y0 + (cy - d.y) / d.ph));
+  let nx = Math.min(1 - d.ed.width, Math.max(0, d.x0 + (cx - d.x) / d.pw));
+  let ny = Math.min(1 - d.ed.height, Math.max(0, d.y0 + (cy - d.y) / d.ph));
+  [nx, ny] = smartSnap(d, nx, ny);
   moveEditor(d.ed, nx, ny);
+}
+/* guías inteligentes, como en Canva: al mover algo se alinea solo con el centro de la hoja,
+   con los bordes y centros de lo demás que hay en la hoja y con las guías de la regla */
+function smartSnap(d, nx, ny) {
+  const ed = d.ed, w = ed.width, h = ed.height, tolX = 6 / d.pw, tolY = 6 / d.ph;
+  const cX = [0.5], cY = [0.5];
+  for (const o of R.ui?.getEditors?.(ed.pageIndex) || []) {
+    if (o === ed || !o.width || o.isEmpty?.()) continue;
+    cX.push(o.x, o.x + o.width / 2, o.x + o.width); cY.push(o.y, o.y + o.height / 2, o.y + o.height);
+  }
+  if (RULER.on) for (const g of R.meta?.guides || []) (g.axis === "x" ? cX : cY).push(g.pos);
+  const best = (pos, size, cands, tol) => {
+    let hit = null;
+    for (const [k, off] of [[0, 0], [1, size / 2], [2, size]]) for (const c of cands) {
+      const dd = c - (pos + off); if (Math.abs(dd) < tol && (!hit || Math.abs(dd) < Math.abs(hit.dd))) hit = { dd, line: c };
+    }
+    return hit;
+  };
+  const hx = best(nx, w, cX, tolX), hy = best(ny, h, cY, tolY);
+  if (hx) nx += hx.dd; if (hy) ny += hy.dd;
+  drawSmartGuides(ed.div?.closest(".page"), hx?.line, hy?.line);
+  return [nx, ny];
+}
+function drawSmartGuides(pageEl, x, y) {
+  document.querySelectorAll(".smart-guide").forEach(n => { if (n.parentElement !== pageEl || (n.dataset.ax === "x" ? x == null : y == null)) n.remove(); });
+  if (!pageEl) return;
+  for (const [ax, v] of [["x", x], ["y", y]]) {
+    if (v == null) continue;
+    let ln = pageEl.querySelector(`:scope > .smart-guide[data-ax="${ax}"]`);
+    if (!ln) { ln = el("div", { class: "smart-guide", "data-ax": ax }); pageEl.append(ln); }
+    ln.style[ax === "x" ? "left" : "top"] = v * 100 + "%";
+  }
 }
 async function finishDrag() {
   const d = IMG.drag; if (!d) return;
   if (!d.ed) { d.done = true; return; } // todavía se está preparando
   IMG.drag = null;
   container.classList.remove("img-dragging");
+  drawSmartGuides(null);
   const { ed, x0, y0 } = d, x1 = ed.x, y1 = ed.y, w = ed.width, h = ed.height;
   ed.div?.classList.remove("img-moving");
   if (Math.abs(x1 - x0) + Math.abs(y1 - y0) > 0.001) {
@@ -5256,8 +5307,8 @@ let turnPill = null;
 function hideTurnPill(keep = false) {
   if (!turnPill) return;
   const t = turnPill; turnPill = null;
-  if (!keep && t.node) { t.node.style.transform = t.old || ""; t.node.style.opacity = ""; }
-  t.pill.remove(); removeEventListener("scroll", t.onScroll, true);
+  if (!keep && t.node) { t.node.style.transform = t.old || ""; t.node.style.opacity = ""; t.node.style.transformOrigin = ""; }
+  t.pill.remove(); t.box?.remove(); removeEventListener("scroll", t.onScroll, true);
 }
 function showTurnPill(hit) {
   hideTurnPill();
@@ -5277,19 +5328,45 @@ function showTurnPill(hit) {
   }
   // se ve en vivo (girar, agrandar, achicar o estirar) y al tocar Listo se guarda de verdad
   const v = { a: 0, k: 1, sx: 1, sy: 1, o: 0 };
-  const show = () => { node.style.transform = (t.old ? t.old + " " : "") + `rotate(${v.a}deg) scale(${(v.k * v.sx).toFixed(3)}, ${(v.k * v.sy).toFixed(3)})`; node.style.opacity = v.o ? String(1 - v.o) : ""; val.textContent = v.a + "°"; };
+  const r0 = node.getBoundingClientRect(), cx0 = r0.left + r0.width / 2, cy0 = r0.top + r0.height / 2;
+  // recuadro con manijas, como en Canva: la de arriba gira y la de la esquina agranda o achica
+  const box = el("div", { class: "tp-box" }, el("div", { class: "tp-rot", "aria-label": "Girar" }, "⟳"), el("div", { class: "tp-scale", "aria-label": "Agrandar o achicar" }));
+  const placeBox = () => {
+    const w = r0.width * v.k * v.sx, h = r0.height * v.k * v.sy;
+    Object.assign(box.style, { left: cx0 - w / 2 + "px", top: cy0 - h / 2 + "px", width: w + "px", height: h + "px", transform: `rotate(${v.a}deg)` });
+  };
+  const show = () => { node.style.transformOrigin = "50% 50%"; node.style.transform = (t.old ? t.old + " " : "") + `rotate(${v.a}deg) scale(${(v.k * v.sx).toFixed(3)}, ${(v.k * v.sy).toFixed(3)})`; node.style.opacity = v.o ? String(1 - v.o) : ""; val.textContent = v.a + "°"; placeBox(); };
   const range = (min, max, step, get, set, label) => { const r = el("input", { type: "range", min, max, step, value: String(get()), "aria-label": label }); r.oninput = () => { set(+r.value); show(); }; return r; };
   const slider = range(-180, 180, 1, () => v.a, x => { v.a = x; }, "Girar");
   const turn = a => { v.a = ((Math.round(a) + 540) % 360) - 180; slider.value = String(v.a); show(); };
   const val = el("span", { class: "turn-val", text: "0°" });
+  const sizeR = range(0.3, 3, 0.01, () => v.k, x => { v.k = x; }, "Tamaño");
   const row = (label, ...kids) => el("label", { class: "tp-row" }, el("small", { text: label }), ...kids);
+  const handle = (h, onMove) => h.addEventListener("pointerdown", e => {
+    e.preventDefault(); e.stopPropagation();
+    try { h.setPointerCapture(e.pointerId); } catch {}
+    const st = { a: v.a, k: v.k, ang: Math.atan2(e.clientY - cy0, e.clientX - cx0), d: Math.max(8, Math.hypot(e.clientX - cx0, e.clientY - cy0)) };
+    const mv = ev => { ev.preventDefault(); onMove(ev, st); };
+    const up = () => { h.removeEventListener("pointermove", mv); h.removeEventListener("pointerup", up); h.removeEventListener("pointercancel", up); };
+    h.addEventListener("pointermove", mv); h.addEventListener("pointerup", up); h.addEventListener("pointercancel", up);
+  });
+  handle(box.querySelector(".tp-rot"), (ev, st) => {
+    let a = st.a + (Math.atan2(ev.clientY - cy0, ev.clientX - cx0) - st.ang) * 180 / Math.PI;
+    a = ((Math.round(a) + 540) % 360) - 180;
+    for (const snap of [-180, -90, 0, 90, 180]) if (Math.abs(a - snap) < 4) a = snap === 180 ? -180 : snap; // se queda derecho al pasar cerca
+    turn(a);
+  });
+  handle(box.querySelector(".tp-scale"), (ev, st) => {
+    v.k = Math.max(0.3, Math.min(3, st.k * Math.hypot(ev.clientX - cx0, ev.clientY - cy0) / st.d));
+    sizeR.value = String(v.k); show();
+  });
   const stretch = el("div", { class: "tp-stretch", hidden: true },
     row("Ancho", range(0.4, 2.5, 0.01, () => v.sx, x => { v.sx = x; }, "Ancho")),
     row("Alto", range(0.4, 2.5, 0.01, () => v.sy, x => { v.sy = x; }, "Alto")));
   const pill = el("div", { class: "turn-pill turn-pill-2", role: "toolbar", "aria-label": "Acomodar imagen" },
     row("Girar", el("button", { class: "icon-btn", "aria-label": "Girar a la izquierda", onclick: e => { e.preventDefault(); turn(v.a - 15); } }, "↺"), slider, val,
       el("button", { class: "icon-btn", "aria-label": "Girar a la derecha", onclick: e => { e.preventDefault(); turn(v.a + 15); } }, "↻")),
-    row("Tamaño", range(0.3, 3, 0.01, () => v.k, x => { v.k = x; }, "Tamaño"),
+    row("Tamaño", sizeR,
       el("button", { class: "btn ghost small", onclick: e => { e.preventDefault(); stretch.hidden = !stretch.hidden; } }, "Estirar")),
     stretch,
     row("Transparencia", range(0, 0.9, 0.05, () => v.o, x => { v.o = x; }, "Transparencia")),
@@ -5300,9 +5377,9 @@ function showTurnPill(hit) {
     el("div", { class: "row end" },
       el("button", { class: "btn ghost small", onclick: () => hideTurnPill() }, "Cancelar"),
       el("button", { class: "btn small", onclick: async () => { const o = { ...v }; hideTurnPill(true); await commitEdit(hit, o, node); } }, "Listo")));
-  const t = { pill, node, old: node.style.transform, onScroll: () => hideTurnPill() };
+  const t = { pill, box, node, old: node.style.transform, onScroll: () => hideTurnPill() };
   turnPill = t;
-  document.body.append(pill);
+  document.body.append(box, pill); placeBox();
   const r = node.getBoundingClientRect(), pr = pill.getBoundingClientRect();
   const top = r.top - pr.height - 12 > 64 ? r.top - pr.height - 12 : Math.min(innerHeight - pr.height - 90, r.bottom + 12);
   Object.assign(pill.style, { top: Math.max(64, top) + "px", left: Math.max(8, Math.min(innerWidth - pr.width - 8, r.left + r.width / 2 - pr.width / 2)) + "px" });
@@ -5320,10 +5397,10 @@ async function commitEdit(hit, v, node) {
   const sx = v.k * v.sx, sy = v.k * v.sy;
   const sizeChanged = Math.abs(sx - 1) > 0.005 || Math.abs(sy - 1) > 0.005, stretched = Math.abs(v.sx - v.sy) > 0.005;
   if (node) node.style.opacity = "";
-  if (!v.a && !sizeChanged && !v.o) { if (node) node.style.transform = ""; return; }
+  if (!v.a && !sizeChanged && !v.o) { if (node) { node.style.transform = ""; node.style.transformOrigin = ""; } return; }
   if (!v.a && !stretched && !v.o) {
     const ed = await editorForHit(hit);
-    if (node) node.style.transform = "";
+    if (node) { node.style.transform = ""; node.style.transformOrigin = ""; }
     if (!ed) { await backToType(); return; }
     const { x, y, width: w, height: h } = ed, nw = Math.min(1, w * sx), nh = Math.min(1, h * sy);
     const nx = Math.max(0, Math.min(1 - nw, x + (w - nw) / 2)), ny = Math.max(0, Math.min(1 - nh, y + (h - nh) / 2));
@@ -5332,7 +5409,7 @@ async function commitEdit(hit, v, node) {
     R.ui.unselectAll?.(); markDirty(); await backToType(); return;
   }
   const ed = await editorForHit(hit);
-  if (node) node.style.transform = "";
+  if (node) { node.style.transform = ""; node.style.transformOrigin = ""; }
   if (!ed) { await backToType(); return; }
   try {
     const bmp = await createImageBitmap(await (await fetch(ed.serialize(true)?.bitmapUrl)).blob());
@@ -5399,9 +5476,9 @@ async function restack(hit, toFront) {
   await backToType();
 }
 async function commitTurn(hit, angle, node) {
-  if (!angle) { if (node) node.style.transform = ""; return; }
+  if (!angle) { if (node) { node.style.transform = ""; node.style.transformOrigin = ""; } return; }
   const ed = await editorForHit(hit);
-  if (node) node.style.transform = "";
+  if (node) { node.style.transform = ""; node.style.transformOrigin = ""; }
   if (!ed) { await backToType(); return; }
   try {
     const url = ed.serialize(true)?.bitmapUrl;
@@ -5640,7 +5717,98 @@ function looksMenu() {
     menuItem("i-palette", v.warm ? "Papel blanco" : "Papel cálido", () => setView({ warm: !v.warm }), { sub: v.warm ? "Vuelve al blanco de siempre" : "Un tono crema que cansa menos la vista" }),
     menuItem("i-type", v.showFields ? "Ocultar las casillas para tipear" : "Mostrar las casillas para tipear", () => setView({ showFields: !v.showFields }),
       { sub: v.showFields ? "La agenda se ve más limpia" : "Marca en lila dónde puedes escribir" }),
+    menuItem("i-side", RULER.on ? "Ocultar la regla" : "Ver la regla", () => { closeSheet(); setRulers(!RULER.on); },
+      { sub: RULER.on ? "Arrastra desde la regla para sacar guías" : "Arriba y al costado de la hoja, con guías para alinear" }),
+    menuItem("i-side", "Medida de la regla", () => rulerUnitSheet(), { sub: RULER_UNITS.find(u => u[0] === RULER.unit)[1] }),
   ]);
+}
+/* ---------- regla y guías ----------
+   Una regla arriba y otra al costado de cada hoja, en la medida elegida. Arrastrando desde la
+   regla sale una guía; se mueve desde su marquita en la regla y se borra llevándola afuera.
+   Las guías son del cuaderno (valen para todas las hojas) y lo que se mueve se pega a ellas. */
+const RULER_UNITS = [["cm", "Centímetros", 72 / 2.54, 1, 10], ["mm", "Milímetros", 72 / 25.4, 10, 5], ["in", "Pulgadas", 72, 1, 8], ["px", "Píxeles", 72 / 96, 100, 10]];
+const RULER = { on: false, unit: "cm" };
+store.getPref("ruler", null).then(v => { if (v) Object.assign(RULER, v); if (RULER.on) requestAnimationFrame(drawAllRulers); });
+async function setRulers(on) { RULER.on = on; await store.setPref("ruler", { ...RULER }); drawAllRulers(); }
+function rulerUnitSheet() {
+  openSheet("Medida de la regla", RULER_UNITS.map(([k, t]) => menuItem("i-side", t, async () => {
+    RULER.unit = k; if (!RULER.on) RULER.on = true; await store.setPref("ruler", { ...RULER }); closeSheet(); drawAllRulers();
+  }, { on: RULER.unit === k })));
+}
+function drawAllRulers() {
+  document.querySelectorAll("#viewer .page[data-page-number]").forEach(p => drawRuler(p));
+}
+function drawRuler(pageDiv) {
+  pageDiv.querySelectorAll(":scope > .ruler, :scope > .ruler-guide").forEach(n => n.remove());
+  if (!RULER.on || !R.viewer) return;
+  const pv = R.viewer.getPageView(+pageDiv.dataset.pageNumber - 1), view = pv?.pdfPage?.view;
+  if (!view) return;
+  const ptW = view[2] - view[0], ptH = view[3] - view[1], W = pageDiv.clientWidth, H = pageDiv.clientHeight;
+  if (!W || !H) return;
+  const [, , ptPer, labelEvery0, sub0] = RULER_UNITS.find(u => u[0] === RULER.unit);
+  const T = 18, dpr = devicePixelRatio || 1;
+  const make = (horiz) => {
+    const len = horiz ? W : H, ptLen = horiz ? ptW : ptH, k = len / ptLen; // px de pantalla por punto
+    const c = el("canvas", { class: "ruler " + (horiz ? "ruler-top" : "ruler-left") });
+    c.width = Math.round((horiz ? len : T) * dpr); c.height = Math.round((horiz ? T : len) * dpr);
+    c.style.width = (horiz ? len : T) + "px"; c.style.height = (horiz ? T : len) + "px";
+    const g = c.getContext("2d"); g.scale(dpr, dpr);
+    g.fillStyle = "rgba(255,255,255,.92)"; g.fillRect(0, 0, horiz ? len : T, horiz ? T : len);
+    g.strokeStyle = "rgba(90,60,110,.75)"; g.fillStyle = "rgba(70,45,90,.9)"; g.lineWidth = 1; g.font = "9px DM Sans, sans-serif";
+    c._rulerDown = e => dragGuide(pageDiv, horiz ? "y" : "x", null, e);
+    // con la hoja chica se dibujan menos rayitas y menos números, para que se lean
+    let labelEvery = labelEvery0, sub = sub0;
+    while (ptPer * k * labelEvery < 26) labelEvery *= labelEvery % 5 === 0 || labelEvery === 1 ? 2 : 2.5;
+    while (sub > 1 && ptPer * k * labelEvery / sub < 4) sub = sub === 10 ? 5 : sub === 8 ? 4 : sub === 5 ? 1 : sub / 2;
+    const unitPx = ptPer * k * labelEvery; // px entre números
+    const step = unitPx / sub;
+    for (let i = 0, pos = 0; pos <= len + 0.5; i++, pos = i * step) {
+      const major = i % sub === 0, half = sub % 2 === 0 && i % (sub / 2) === 0;
+      const tl = major ? T * 0.6 : half ? T * 0.4 : T * 0.25;
+      g.beginPath();
+      if (horiz) { g.moveTo(pos + 0.5, T); g.lineTo(pos + 0.5, T - tl); } else { g.moveTo(T, pos + 0.5); g.lineTo(T - tl, pos + 0.5); }
+      g.stroke();
+      if (major && i) {
+        const txt = String(Math.round((i / sub) * labelEvery * 10) / 10);
+        if (horiz) g.fillText(txt, pos + 2, 9); else { g.save(); g.translate(9, pos - 2); g.rotate(-Math.PI / 2); g.fillText(txt, 0, 0); g.restore(); }
+      }
+    }
+    return c;
+  };
+  pageDiv.append(make(true), make(false));
+  for (const gd of R.meta?.guides || []) {
+    const ln = el("div", { class: "ruler-guide", "data-ax": gd.axis, style: gd.axis === "x" ? `left:${gd.pos * 100}%` : `top:${gd.pos * 100}%` });
+    const knob = el("div", { class: "ruler-knob" });
+    knob._rulerDown = e => dragGuide(pageDiv, gd.axis, gd, e);
+    ln.append(knob); pageDiv.append(ln);
+  }
+}
+// se atiende antes que las herramientas de la hoja (que se quedan con el toque)
+addEventListener("pointerdown", e => {
+  const t = e.target?.closest?.(".ruler, .ruler-knob");
+  if (!t?._rulerDown) return;
+  e.preventDefault(); e.stopPropagation(); t._rulerDown(e);
+}, true);
+function dragGuide(pageDiv, axis, guide, e) {
+  if (!R.meta) return;
+  R.meta.guides = R.meta.guides || [];
+  const gd = guide || { axis, pos: 0 };
+  if (!guide) R.meta.guides.push(gd);
+  const r = pageDiv.getBoundingClientRect();
+  const posOf = ev => axis === "x" ? (ev.clientX - r.left) / r.width : (ev.clientY - r.top) / r.height;
+  let ln = [...pageDiv.querySelectorAll(":scope > .ruler-guide")][R.meta.guides.indexOf(gd)];
+  if (!ln) { ln = el("div", { class: "ruler-guide", "data-ax": axis }, el("div", { class: "ruler-knob" })); pageDiv.append(ln); }
+  ln.classList.add("moving");
+  const mv = ev => { ev.preventDefault(); gd.pos = posOf(ev); ln.style[axis === "x" ? "left" : "top"] = gd.pos * 100 + "%"; };
+  mv(e);
+  const up = async ev => {
+    removeEventListener("pointermove", mv, true); removeEventListener("pointerup", up, true); removeEventListener("pointercancel", up, true);
+    const p = posOf(ev), edge = 18 / (axis === "x" ? r.width : r.height);
+    if (p < edge || p > 1) { R.meta.guides = R.meta.guides.filter(x => x !== gd); toast("Guía borrada", 1500); }
+    else gd.pos = Math.round(p * 10000) / 10000;
+    await store.putDoc(R.meta); drawAllRulers();
+  };
+  addEventListener("pointermove", mv, true); addEventListener("pointerup", up, true); addEventListener("pointercancel", up, true);
 }
 function sheetsMenu() {
   openSheet("Hojas", [
