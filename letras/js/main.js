@@ -350,13 +350,25 @@ addEventListener("keydown", (e) => {
 document.querySelectorAll(".herramientas button").forEach((b) => b.onclick = () => lienzo.usar(b.dataset.h));
 
 const pref = JSON.parse(localStorage.getItem("letras-pref") || "{}");
-const guardarPref = () => localStorage.setItem("letras-pref", JSON.stringify({ grosor: lienzo.grosor, presion: lienzo.presion, suavizado: lienzo.suavizado, conDedo: lienzo.conDedo }));
+const guardarPref = () => localStorage.setItem("letras-pref", JSON.stringify({ grosor: lienzo.grosor, presion: lienzo.presion, suavizado: lienzo.suavizado, conDedo: lienzo.conDedo, curva: lienzo.curva }));
 function crearLienzo() {
   lienzo = new Lienzo($("#lienzo"), {
     alCambiar: () => guardarLuego(F),
     alSeleccion: pintarOpciones,
+    alPresion: medidorPresion,
   });
-  Object.assign(lienzo, { grosor: pref.grosor ?? 60, presion: pref.presion ?? true, suavizado: pref.suavizado ?? 0.45, conDedo: pref.conDedo ?? true });
+  Object.assign(lienzo, { grosor: pref.grosor ?? 60, presion: pref.presion ?? true, suavizado: pref.suavizado ?? 0.45, conDedo: pref.conDedo ?? true, curva: pref.curva ?? 1 });
+}
+// muestra qué llega mientras dibujás: lápiz o mouse, y cuánto aprieta
+const medidor = el("span", { class: "medidor", title: "Lo que llega del lápiz" }, el("span", { class: "medidor-tipo" }, ""), el("span", { class: "medidor-barra" }, el("i")));
+let _med = 0;
+function medidorPresion(tipo, pr, usa) {
+  cancelAnimationFrame(_med);
+  _med = requestAnimationFrame(() => {
+    medidor.querySelector(".medidor-tipo").textContent = tipo === "pen" ? "Lápiz" : tipo === "touch" ? "Dedo" : usa ? "Lápiz" : "Mouse";
+    medidor.querySelector("i").style.width = (usa ? Math.round((pr ?? 0) * 100) : 0) + "%";
+    medidor.classList.toggle("con", !!usa);
+  });
 }
 function pintarOpciones(st) {
   document.querySelectorAll(".herramientas button").forEach((b) => b.classList.toggle("activo", b.dataset.h === st.herr));
@@ -368,6 +380,13 @@ function pintarOpciones(st) {
     o.append(el("label", {}, "Grosor", r));
     if (st.herr === "lapiz") {
       o.append(el("button", { class: "chico" + (lienzo.presion ? " activo" : ""), title: "Con lápiz de tableta", onclick: () => { lienzo.presion = !lienzo.presion; guardarPref(); pintarOpciones(st); } }, "Presión"));
+      if (lienzo.presion) {
+        // curva: a la izquierda hace falta apretar más para que engrose, a la derecha menos
+        const c = el("input", { type: "range", min: 30, max: 250, value: Math.round(250 + 30 - lienzo.curva * 100) });
+        c.oninput = () => { lienzo.curva = (250 + 30 - +c.value) / 100; guardarPref(); };
+        o.append(el("label", {}, "Sensibilidad", c));
+      }
+      o.append(medidor);
       const s = el("input", { type: "range", min: 0, max: 85, value: Math.round(lienzo.suavizado * 100) });
       s.oninput = () => { lienzo.suavizado = +s.value / 100; guardarPref(); };
       o.append(el("label", {}, "Suave", s));
