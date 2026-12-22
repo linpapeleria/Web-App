@@ -20,7 +20,7 @@ De terceros: [mp4-muxer](https://github.com/Vanilagy/mp4-muxer) (MIT), [mux.js](
 - **Exportar → Guardar las imágenes** saca un PNG por página. "Armar MP4" lo saca como video.
 
 ## Checklists de contenido
-- Subí un .txt o .docx, pegá la lista o traela de un Google Doc. Las líneas que terminan en ":" o empiezan con # son títulos. Se marcan tocando y quedan a mano en **Más** mientras editás.
+- Subí un .txt, .docx o .html (por ejemplo exportado de Notion), pegá la lista o traela de un Google Doc. En HTML se respetan los títulos y lo que ya estaba tildado. Las líneas que terminan en ":" o empiezan con # son títulos. Se marcan tocando y quedan a mano en **Más** mientras editás.
 
 ## SVG
 - Los SVG se suben como cualquier foto: se pasan a una imagen grande y nítida con fondo transparente, y van a la pista Encima.

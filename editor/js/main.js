@@ -1355,6 +1355,31 @@ function leerChecklist(texto, nombre) {
   }
   return { id: P.uid(), nombre: (nombre || "Checklist").slice(0, 60), items, creado: Date.now() };
 }
+/** Checklist desde una página HTML (Notion, Google Docs, guardada del navegador…). */
+function checklistDeHtml(html, nombre) {
+  const doc = new DOMParser().parseFromString(html, "text/html");
+  const titulo = (doc.querySelector("title")?.textContent || "").trim();
+  doc.querySelectorAll("script,style,noscript,head").forEach(n => n.remove());
+  const items = [];
+  const limpio = (t) => t.replace(/\s+/g, " ").trim();
+  const hecho = (n) => !!(n.querySelector("input[type=checkbox]:checked, input[type=checkbox][checked], .checkbox-on, [aria-checked=true]") || n.matches?.(".checked, .done, .completed"));
+  const vistos = new Set();
+  for (const n of doc.body.querySelectorAll("h1,h2,h3,h4,h5,h6,li,label,tr,p")) {
+    if ([...vistos].some(v => v.contains(n))) continue;
+    // si adentro tiene una lista, la lista manda
+    if (n.tagName === "P" && (n.closest("li,label,td") || !n.querySelector("input[type=checkbox]"))) continue;
+    if (n.tagName === "LABEL" && (n.closest("li") || !n.querySelector("input[type=checkbox]") && !n.htmlFor)) continue;
+    if (n.tagName === "TR" && !n.querySelector("input[type=checkbox]")) continue;
+    const copia = n.cloneNode(true); copia.querySelectorAll("ul,ol").forEach(x => x.remove());
+    const t = limpio(copia.textContent).replace(/^[☐☑✓✔□■▪◦•\-*]\s*/, "");
+    if (!t) continue;
+    if (/^H\d$/.test(n.tagName)) { if (t !== titulo || items.length) items.push({ titulo: true, t: t.slice(0, 120) }); }
+    else items.push({ t: t.slice(0, 300), hecho: hecho(copia) || /^[☑✓✔]/.test(limpio(n.textContent)) });
+    if (n.tagName !== "LI") vistos.add(n);
+  }
+  if (!items.some(i => !i.titulo)) return leerChecklist(doc.body.innerText || doc.body.textContent || "", titulo || nombre);
+  return { id: P.uid(), nombre: (titulo || nombre || "Checklist").slice(0, 60), items, creado: Date.now() };
+}
 async function dibujarChecklists() {
   const c = $("checklists"); c.innerHTML = "";
   const lista = await P.leerPref("checklists", []);
@@ -1390,15 +1415,15 @@ async function pintarChecklist() {
   $("ckDesmarcar").onclick = () => { k.items.forEach(x => x.hecho = false); guardarK(); };
   $("ckBorrar").onclick = async () => { if (!confirm(`¿Borrar "${k.nombre}"?`)) return; await guardarChecklists(lista.filter(x => x.id !== k.id)); $("dlgChecklist").close(); };
 }
-async function sumarChecklist(texto, nombre) {
-  const k = leerChecklist(texto, nombre);
+async function sumarChecklist(texto, nombre, esHtml) {
+  const k = esHtml || /^\uFEFF?\s*(<!--[\s\S]*?-->\s*)?(<!doctype|<html|<head|<meta|<body|<ul|<ol|<div|<table|<h\d)/i.test(texto) ? checklistDeHtml(texto, nombre) : leerChecklist(texto, nombre);
   if (!k.items.length) return aviso("No encontré puntos en ese texto");
   const lista = await P.leerPref("checklists", []); lista.unshift(k); await guardarChecklists(lista);
   abrirChecklist(k.id);
 }
 $("ckCerrar").onclick = () => { $("dlgChecklist").close(); if (estado.proyecto && !$("p-herramientas").classList.contains("oculto")) dibujarHerramientas(); };
 $("subirChecklist").onchange = async (e) => {
-  for (const f of e.target.files) { try { await sumarChecklist(await G.leerGuion(f), f.name.replace(/\.[^.]+$/, "")); } catch (er) { aviso(f.name + ": " + er.message, 4000); } }
+  for (const f of e.target.files) { try { const html = /\.html?$/i.test(f.name) || f.type === "text/html"; await sumarChecklist(html ? await f.text() : await G.leerGuion(f), f.name.replace(/\.[^.]+$/, ""), html); } catch (er) { aviso(f.name + ": " + er.message, 4000); } }
   e.target.value = "";
 };
 $("nuevaChecklist").onclick = () => {
