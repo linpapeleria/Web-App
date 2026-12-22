@@ -36,3 +36,10 @@ De terceros: [mp4-muxer](https://github.com/Vanilagy/mp4-muxer) (MIT), [mux.js](
 - **Transiciones** entre clips seguidos: fundido, por negro, destello, deslizar, empujar, zoom, barrido, círculo, persianas, desenfoque, giro.
 - **Máscaras:** rectángulo, círculo, estrella, corazón, lineal o franja, con borde suave y adentro/afuera.
 - **Resplandor** y **Congelar este cuadro**.
+- **Fondo borroso** en Encuadre, para videos o fotos que no llenan el cuadro.
+- **Estilos de subtítulos** listos (Karaoke, Lin lavanda, Impacto, Palabra en caja, Minimal, Pastel) y guardar los tuyos. La palabra que se dice puede ir en color, en caja o más grande.
+- **Ritmo:** en un audio, "Marcar el ritmo" pone marcas en cada golpe; los clips se pegan a ellas y "Fotos al ritmo" cambia de foto en cada golpe.
+- **Efectos guardados:** guardá las animaciones, fotogramas clave, filtro, máscara y transición de un clip como efecto, y subí o bajá paquetes .json. Trae efectos de logo listos.
+- **Logo animado:** en el inicio, subí tu logo y se arma un video 1:1 con el efecto que elijas.
+- **Capa de ajuste** (en Textos): cambia el color y los efectos de todo lo que está abajo; con máscara, solo una zona.
+- **Al revés** para videos (el MP4 sale fluido; la vista previa va a saltos).

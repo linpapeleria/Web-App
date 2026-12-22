@@ -135,6 +135,13 @@ function dibujarVisual(ctx, W, H, clip, fuente, sw, sh, lt) {
   const f = valoresFiltro(clip.filtro || {});
   if (a.blur) f.desenfoque = Math.max(f.desenfoque, a.blur * 0.8);
   const masc = clip.mascara?.forma ? clip.mascara : null;
+  if (clip.fondoBorroso && clip.ajuste === "ajustar") {
+    // fondo: el mismo cuadro, agrandado y borroso (como CapCut)
+    const kb = Math.max(W / sw, H / sh) * 1.08, bw = sw * kb, bh = sh * kb;
+    ctx.save(); ctx.globalAlpha = Math.max(0, Math.min(1, clip.opac * a.opac));
+    ctx.filter = `blur(${28 * W / 1080}px) brightness(0.85)`;
+    ctx.drawImage(fuente, (W - bw) / 2, (H - bh) / 2, bw, bh); ctx.restore();
+  }
   const conCapa = f.temperatura || f.vineta || f.grano || masc || a.flash || clip.brillo;
   ctx.save();
   ctx.globalAlpha = Math.max(0, Math.min(1, clip.opac * a.opac));
@@ -278,9 +285,15 @@ function dibujarSubtitulo(ctx, W, H, subs, t) {
     let x = -w / 2;
     for (const p of l.split(" ").filter(Boolean)) {
       const pw = ctx.measureText(p).width;
-      if (e.borde) { ctx.lineWidth = e.borde * px * 0.12; ctx.strokeStyle = "#000"; ctx.lineJoin = "round"; ctx.strokeText(p, x, y); }
-      ctx.fillStyle = e.porPalabra && idx === actual ? e.resalte : e.color;
+      const esta = e.porPalabra && idx === actual;
+      ctx.save();
+      if (esta && e.palabraGrande) { ctx.translate(x + pw / 2, y); ctx.scale(1.08, 1.08); ctx.translate(-(x + pw / 2), -y); }
+      if (esta && e.cajaPalabra) { ctx.fillStyle = e.resalte; cajaRedondeada(ctx, x - px * 0.12, y - alto * 0.48, pw + px * 0.24, alto * 0.96, px * 0.18); }
+      if (e.sombra) { ctx.shadowColor = "rgba(0,0,0,.75)"; ctx.shadowBlur = px * 0.25; ctx.shadowOffsetY = px * 0.06; }
+      if (e.borde) { ctx.lineWidth = e.borde * px * 0.12; ctx.strokeStyle = e.bordeColor || "#000"; ctx.lineJoin = "round"; ctx.strokeText(p, x, y); ctx.shadowColor = "transparent"; }
+      ctx.fillStyle = esta ? (e.cajaPalabra ? (e.colorSobreCaja || e.color) : e.resalte) : e.color;
       ctx.fillText(p, x, y);
+      ctx.restore();
       x += pw + ctx.measureText(" ").width; idx++;
     }
   });
@@ -333,6 +346,7 @@ export function dibujarCuadro(ctx, proyecto, t, obtenerFuente) {
       const lt = t - c0.ini, c = MV.enMomento(c0, lt);
       if (c.tipo === "texto") dibujarTexto(ctx, W, H, c, lt);
       else if (c.tipo === "censura") dibujarCensura(ctx, W, H, c);
+      else if (c.tipo === "ajuste") dibujarAjuste(ctx, W, H, c, lt);
       else { const s = obtenerFuente(c0, lt); if (s) dibujarVisual(ctx, W, H, c, s.fuente, s.w, s.h, lt); }
     }
     for (const tr of trs) dibujarTransicion(ctx, W, H, tr, t, obtenerFuente);
@@ -341,6 +355,20 @@ export function dibujarCuadro(ctx, proyecto, t, obtenerFuente) {
   ctx.restore();
 }
 
+/** Capa de ajuste: aplica filtro, color y efectos a todo lo que tiene abajo. */
+let capaAj = null;
+function dibujarAjuste(ctx, W, H, c, lt) {
+  if (!capaAj) capaAj = document.createElement("canvas");
+  if (capaAj.width !== W || capaAj.height !== H) { capaAj.width = W; capaAj.height = H; }
+  const g = capaAj.getContext("2d"); g.setTransform(1, 0, 0, 1, 0, 0); g.globalAlpha = 1; g.filter = "none"; g.clearRect(0, 0, W, H);
+  g.drawImage(ctx.canvas, 0, 0);
+  ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0);
+  const a = estadoAnim(c, lt);
+  ctx.globalAlpha = Math.max(0, Math.min(1, (c.opac ?? 1) * a.opac));
+  // se dibuja como una foto que cubre todo el cuadro, con sus filtros y efectos (temblor, zoom, máscara…)
+  dibujarVisual(ctx, W, H, { ...c, x: 0.5 + (c.x - 0.5), y: 0.5 + (c.y - 0.5), ajuste: "llenar", opac: 1, croma: null, fondoBorroso: false }, capaAj, W, H, lt);
+  ctx.restore();
+}
 let capasTr = null;
 function capaTr(i, W, H) {
   capasTr = capasTr || [document.createElement("canvas"), document.createElement("canvas")];

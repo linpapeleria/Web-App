@@ -110,6 +110,9 @@ export function buscarClip(p, id) {
   return null;
 }
 
+export function clipAjuste(extra = {}) {
+  return clipBase("ajuste", { dur: 5, ...extra });
+}
 export function clipCensura(extra = {}) {
   return clipBase("censura", { ancho: 0.45, alto: 0.12, forma: "rect", modo: "blur", fuerza: 0.6, color: "#000000", dur: 3, ...extra });
 }

@@ -88,6 +88,7 @@ function tablaRampa(id) {
 /** Segundo del archivo que se ve en el momento lt del clip. */
 export function tiempoFuente(c, lt) {
   lt = Math.max(0, Math.min(c.dur, lt));
+  if (c.invertir) lt = Math.max(0, c.dur - lt - 1 / 60); // al revés
   if (!c.rampa) return (c.entrada || 0) + lt * (c.vel || 1);
   const { acum } = tablaRampa(c.rampa), N = acum.length - 1, x = lt / Math.max(1e-6, c.dur) * N, i = Math.min(N - 1, Math.floor(x));
   const g = acum[i] + (acum[i + 1] - acum[i]) * (x - i);
