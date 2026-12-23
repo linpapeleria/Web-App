@@ -1,5 +1,5 @@
 // Modo sin internet: guarda la app la primera vez que se abre.
-const CACHE = "dibujo-v4";
+const CACHE = "dibujo-v5";
 self.addEventListener("install", () => self.skipWaiting());
 self.addEventListener("activate", (e) => e.waitUntil(self.clients.claim()));
 self.addEventListener("fetch", (e) => {
