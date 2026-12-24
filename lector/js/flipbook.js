@@ -4,12 +4,27 @@
 export function FlipBook(canvas, pages, opts) {
   opts = opts || {};
   const ctx = canvas.getContext("2d");
+  const blank = src => {
+    const w = (src && (src.naturalWidth || src.width)) || 10, h = (src && (src.naturalHeight || src.height)) || 14;
+    const c = typeof document !== "undefined" ? document.createElement("canvas") : new OffscreenCanvas(w, h);
+    c.width = w; c.height = h; const g = c.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0, 0, w, h); return c;
+  };
+  pages = pages.slice();
+  /* contratapa: por dentro es lisa y blanca, y su diseño se ve recién con el cuaderno cerrado.
+     Si la contratapa cae a la izquierda, antes va una hoja en blanco (el dorso de la última hoja). */
+  const inner = !!opts.innerBack && !opts.single && pages.length >= 3;
+  if (inner && pages.length % 2 === 0) pages.splice(pages.length - 1, 0, blank(pages[0]));
   const n = pages.length;
+  const WHITE = inner ? blank(pages[n - 1]) : null;
   // vistas: la portada sola a la derecha, después de a dos, y la última sola si sobra
-  const spreads = [[null, 0]];
-  for (let i = 1; i < n; i += 2) spreads.push([i, i + 1 < n ? i + 1 : null]);
+  // (página por página: una hoja por vista)
+  const spreads = opts.single ? pages.map((_, i) => [null, i]) : [[null, 0]];
+  if (!opts.single) for (let i = 1; i < n; i += 2) spreads.push([i, i + 1 < n ? i + 1 : null]);
   // al final el libro se cierra: la contratapa da la vuelta y queda sola, como al cerrarlo de verdad
-  if (n >= 3 && spreads[spreads.length - 1][1] != null) spreads.push([n - 1, null]);
+  const closes = !opts.single && n >= 3 && spreads[spreads.length - 1][1] != null;
+  if (closes) spreads.push([n - 1, null]);
+  // la cara que se ve de cada hoja: la de adentro de la contratapa es blanca; la de afuera, solo cerrado
+  const face = (i, outside) => i == null ? null : inner && i === n - 1 && !outside ? WHITE : pages[i];
   let s = 0, turn = null, cssW = 1, cssH = 1, dpr = 1, W = 1, H = 1, cx = 0, top = 0;
   const marks = [];
   const aspect = () => { const p = pages[0]; return p ? (p.naturalHeight || p.height) / (p.naturalWidth || p.width) : 1.414; };
@@ -17,17 +32,18 @@ export function FlipBook(canvas, pages, opts) {
     cssW = w; cssH = h; dpr = ratio || 1;
     canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr);
     const m = opts.margin == null ? 0.06 : opts.margin, a = aspect();
-    const availW = w * (1 - 2 * m) / 2, availH = h * (1 - 2 * m) - (opts.bottomSpace || 0);
+    const availW = w * (1 - 2 * m) / (opts.single ? 1 : 2), availH = h * (1 - 2 * m) - (opts.bottomSpace || 0);
     W = Math.min(availW, availH / a); H = W * a;
     cx = w / 2; top = (h - (opts.bottomSpace || 0) - H) / 2;
     draw();
   }
   const offOf = sp => !sp ? 0 : sp[0] == null ? -W / 2 : sp[1] == null ? W / 2 : 0;
   const ease = t => t < .5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2;
-  function pageAt(i, x, y) {
-    if (i == null || !pages[i]) return;
-    ctx.drawImage(pages[i], x, y, W, H);
+  function pageAt(i, x, y, outside = false) {
+    const im = face(i, outside); if (!im) return;
+    ctx.drawImage(im, x, y, W, H);
   }
+  const isClosed = k => closes && k === spreads.length - 1;
   function bookShadow(x0, x1) {
     if (x1 <= x0) return;
     ctx.save();
@@ -50,7 +66,7 @@ export function FlipBook(canvas, pages, opts) {
     if (!turn) {
       const sp = spreads[s], spine = cx + offOf(sp);
       bookShadow(sp[0] != null ? spine - W : spine, sp[1] != null ? spine + W : spine);
-      pageAt(sp[0], spine - W, top); pageAt(sp[1], spine, top);
+      pageAt(sp[0], spine - W, top, isClosed(s)); pageAt(sp[1], spine, top);
       if (sp[0] != null && sp[1] != null) gutter(spine);
     } else drawTurn();
     drawMarks();
@@ -61,12 +77,14 @@ export function FlipBook(canvas, pages, opts) {
     const spine = cx + offOf(A) * (1 - e) + offOf(B) * e;
     const front = A[1], back = B[0], underR = B[1], underL = A[0];
     const leftX = spine - W;
-    // contorno del libro: lo que haya a cada lado mientras pasa la hoja
-    bookShadow(underL != null ? leftX : spine, underR != null || p < 1 ? spine + W : spine);
+    // contorno del libro: lo que haya a cada lado mientras pasa la hoja (al cerrar no queda nada
+    // debajo de la contratapa: no se pinta una hoja blanca)
+    bookShadow(underL != null ? leftX : spine, underR != null ? spine + W : spine);
     pageAt(underL, leftX, top);
     pageAt(underR, spine, top);
     if (underL != null && underR != null) gutter(spine);
-    const fi = pages[front], bi = back != null ? pages[back] : null;
+    const fi = face(front, false), bi = back != null ? face(back, isClosed(b)) : null;
+    const fadeBack = opts.single ? Math.max(0, Math.min(1, (1 - p) * 3)) : 1;
     if (!fi) return;
     if (opts.arc) { drawArc(spine, fi, bi, p, underL, underR); return; }
     const xf = W * (1 - p), R = Math.max(0.5, W * 0.21 * Math.pow(1 - p, 0.8)), aMax = W - xf, FZ = W * 4, STEP = Math.max(1, W / 260);
@@ -97,6 +115,7 @@ export function FlipBook(canvas, pages, opts) {
         const dk = 0.3 * (1 - Math.cos(Math.min(st.t, Math.PI / 2)));
         if (dk > 0.005) { ctx.fillStyle = `rgba(30,22,16,${dk.toFixed(3)})`; ctx.fillRect(spine + dx, dy, dw, hh); }
       } else {
+        ctx.save(); ctx.globalAlpha = fadeBack;
         if (bi) {
           const bw = bi.naturalWidth || bi.width, bh = bi.naturalHeight || bi.height, kb = bw / W;
           ctx.drawImage(bi, Math.max(0, W - (xf + st.q2)) * kb, 0, (st.q2 - st.q) * kb, bh, spine + dx, dy, dw, hh);
@@ -105,6 +124,7 @@ export function FlipBook(canvas, pages, opts) {
         const hi = st.t <= Math.PI ? 0.18 * Math.max(0, Math.sin((st.t - Math.PI / 2) * 2)) : 0;
         if (dk > 0.005) { ctx.fillStyle = `rgba(30,22,16,${dk.toFixed(3)})`; ctx.fillRect(spine + dx, dy, dw, hh); }
         if (hi > 0.005) { ctx.fillStyle = `rgba(255,255,255,${hi.toFixed(3)})`; ctx.fillRect(spine + dx, dy, dw, hh); }
+        ctx.restore();
       }
     };
     for (const st of strips) if (!st.backSide) paint(st);
@@ -185,7 +205,7 @@ export function FlipBook(canvas, pages, opts) {
     return null;
   }
   function tap(x, y) { marks.push({ x, y, t0: opts.clock ? opts.clock() : performance.now() }); draw(); }
-  const spreadOfPage = i => Math.max(0, Math.min(spreads.length - 1, Math.floor((i + 1) / 2)));
+  const spreadOfPage = i => Math.max(0, Math.min(spreads.length - 1, opts.single ? i : Math.floor((i + 1) / 2)));
   let raf = 0;
   function animate(from, to, ms) {
     cancelAnimationFrame(raf);
@@ -245,6 +265,8 @@ export function FlipBook(canvas, pages, opts) {
     next: () => goTo(s + 1), prev: () => goTo(s - 1),
     get spread() { return s; }, set spread(v) { s = Math.max(0, Math.min(spreads.length - 1, v)); draw(); },
     spreads, spreadOfPage,
+    // número de hoja del cuaderno (la hoja en blanco agregada no cuenta)
+    pageNum(i) { if (i == null) return null; const added = inner && opts.count != null && n !== opts.count; if (added && i === n - 2) return null; return added && i === n - 1 ? n - 1 : i + 1; },
     get busy() { return !!turn; },
     // para el video armado cuadro por cuadro: la hoja a mitad de camino, sin reloj
     frameTurn(from, to, t) {
@@ -256,17 +278,18 @@ export function FlipBook(canvas, pages, opts) {
 }
 
 /* lo que hace andar el archivo exportado: carga las hojas, flechas, teclado, dedo y sonido */
-export function flipbookBoot(PAGES, SOUND, ARC) {
+export function flipbookBoot(PAGES, SOUND, ARC, OPTS) {
+  OPTS = OPTS || {};
   const cv = document.getElementById("c");
   const imgs = PAGES.map(src => { const i = new Image(); i.src = src; return i; });
   let audio = null;
   const sound = () => { if (!SOUND) return; try { audio = audio || new Audio(SOUND); const a = audio.cloneNode(); a.volume = 0.6; a.play().catch(() => {}); } catch (e) {} };
   Promise.all(imgs.map(i => i.decode ? i.decode().catch(() => {}) : null)).then(() => {
     document.body.classList.add("ready");
-    const fb = FlipBook(cv, imgs, { onTurn: sound, bottomSpace: 44, arc: !!ARC });
+    const fb = FlipBook(cv, imgs, { onTurn: sound, bottomSpace: 44, arc: !!ARC, single: !!OPTS.single, innerBack: !!OPTS.innerBack, count: imgs.length });
     const fit = () => { fb.resize(innerWidth, innerHeight, Math.min(2, devicePixelRatio || 1)); num(); };
     const num = () => {
-      const sp = fb.spreads[fb.spread], t = sp.filter(x => x != null).map(x => x + 1);
+      const sp = fb.spreads[fb.spread], t = sp.map(x => fb.pageNum(x)).filter(x => x != null);
       document.getElementById("num").textContent = t.join("–") + " / " + imgs.length;
       document.getElementById("prev").disabled = fb.spread === 0;
       document.getElementById("next").disabled = fb.spread === fb.spreads.length - 1;
@@ -287,7 +310,7 @@ export function flipbookBoot(PAGES, SOUND, ARC) {
   });
 }
 
-export function flipbookHtml(title, pageUrls, soundUrl, bg, arc = false) {
+export function flipbookHtml(title, pageUrls, soundUrl, bg, arc = false, opts = {}) {
   const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
   return `<!doctype html>
 <html lang="es"><head><meta charset="utf-8">
@@ -311,6 +334,6 @@ html,body{margin:0;height:100%;overflow:hidden;background:${bg};font-family:syst
 <script>
 ${FlipBook.toString()}
 ${flipbookBoot.toString()}
-flipbookBoot(${JSON.stringify(pageUrls)}, ${JSON.stringify(soundUrl || "")}, ${arc ? "true" : "false"});
+flipbookBoot(${JSON.stringify(pageUrls)}, ${JSON.stringify(soundUrl || "")}, ${arc ? "true" : "false"}, ${JSON.stringify({ single: !!opts.single, innerBack: !!opts.innerBack })});
 </script></body></html>`;
 }

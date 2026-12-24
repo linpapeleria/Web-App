@@ -1430,3 +1430,124 @@ export async function stampLayers(bytes, fronts = []) {
   });
   return changed ? save(doc) : bytes;
 }
+
+/* ---------- links puestos en la app: sobre un sticker, una imagen o un texto ----------
+   Son links de PDF de verdad (se ven en cualquier lector y en lo exportado). rect: fracciones
+   de la hoja desde arriba a la izquierda [x, y, ancho, alto]. target: { url } o { page } (desde 1). */
+const LINLINK = PDFName.of("LinLink");
+function pageBox(page) {
+  const { x, y, width, height } = page.getCropBox ? page.getCropBox() : { x: 0, y: 0, ...page.getSize() };
+  return { x, y, width, height, rot: page.getRotation().angle % 360 };
+}
+function rectToPdf(page, [fx, fy, fw, fh]) {
+  const b = pageBox(page);
+  // la hoja girada: las fracciones son de lo que se ve, se pasan al sistema sin girar
+  let [L, T, W, H] = [fx, fy, fw, fh];
+  if (b.rot === 90) [L, T, W, H] = [fy, 1 - fx - fw, fh, fw];
+  else if (b.rot === 180) [L, T, W, H] = [1 - fx - fw, 1 - fy - fh, fw, fh];
+  else if (b.rot === 270) [L, T, W, H] = [1 - fy - fh, fx, fh, fw];
+  const x0 = b.x + L * b.width, x1 = b.x + (L + W) * b.width, y1 = b.y + (1 - T) * b.height, y0 = b.y + (1 - T - H) * b.height;
+  return [x0, y0, x1, y1];
+}
+function overlap(a, b) {
+  const w = Math.min(a[2], b[2]) - Math.max(a[0], b[0]), h = Math.min(a[3], b[3]) - Math.max(a[1], b[1]);
+  if (w <= 0 || h <= 0) return 0;
+  return (w * h) / Math.min((a[2] - a[0]) * (a[3] - a[1]) || 1, (b[2] - b[0]) * (b[3] - b[1]) || 1);
+}
+function dropLinLinks(doc, page, rect) {
+  const node = page.node, arr = node.lookup(PDFName.of("Annots"));
+  if (!(arr instanceof PDFArray)) return 0;
+  let n = 0;
+  for (let i = arr.size() - 1; i >= 0; i--) {
+    const a = doc.context.lookup(arr.get(i));
+    if (!(a instanceof PDFDict) || !a.has(LINLINK)) continue;
+    const r = a.lookup(PDFName.of("Rect"));
+    const ra = r instanceof PDFArray ? r.asArray().map(v => v.asNumber?.() ?? +v.toString()) : null;
+    if (!rect || (ra && overlap(ra, rect) > 0.5)) { arr.remove(i); n++; }
+  }
+  return n;
+}
+export async function addLink(bytes, pageIndex, rect, target) {
+  const doc = await load(bytes);
+  const page = doc.getPage(pageIndex), r = rectToPdf(page, rect);
+  dropLinLinks(doc, page, r);
+  const ctx = doc.context;
+  const dict = { Type: "Annot", Subtype: "Link", Rect: r, Border: [0, 0, 0], F: 4 };
+  if (target.url) dict.A = { Type: "Action", S: "URI", URI: PDFString.of(target.url) };
+  else {
+    const p = Math.max(1, Math.min(doc.getPageCount(), target.page | 0));
+    dict.Dest = [doc.getPage(p - 1).ref, PDFName.of("Fit")];
+  }
+  const annot = ctx.obj(dict);
+  annot.set(LINLINK, PDFName.of("Si"));
+  const ref = ctx.register(annot);
+  const arr = page.node.lookup(PDFName.of("Annots"));
+  if (arr instanceof PDFArray) arr.push(ref); else page.node.set(PDFName.of("Annots"), ctx.obj([ref]));
+  return { bytes: await save(doc), count: 1 };
+}
+export async function removeLinks(bytes, pageIndex, rect = null) {
+  const doc = await load(bytes);
+  const page = doc.getPage(pageIndex);
+  const n = dropLinLinks(doc, page, rect ? rectToPdf(page, rect) : null);
+  return { bytes: await save(doc), count: n };
+}
+
+/* ---------- aplanar: los dibujos, textos, stickers y lo tipeado pasan a ser parte de la hoja ----------
+   Nadie los puede mover ni borrar. Los links siguen andando. Cada anotación se dibuja con su propia
+   apariencia (/AP /N) en el lugar de su Rect, como manda la norma del PDF, y después se quita. */
+export async function flattenPdf(bytes) {
+  const doc = await load(bytes);
+  const ctx = doc.context;
+  // lo tipeado y las casillas primero (pdf-lib sabe aplanar el formulario)
+  try { doc.getForm().flatten({ updateFieldAppearances: false }); } catch (e) { /* formulario raro: se sigue con lo demás */ }
+  let n = 0;
+  for (const page of doc.getPages()) {
+    const node = page.node, arr = node.lookup(PDFName.of("Annots"));
+    if (!(arr instanceof PDFArray)) continue;
+    const keep = [], ops = [];
+    for (const ref of arr.asArray()) {
+      const a = ctx.lookup(ref);
+      if (!(a instanceof PDFDict)) continue;
+      const sub = decodeName(a, "Subtype");
+      if (sub === "/Link") { keep.push(ref); continue; }
+      if (sub === "/Popup") continue;
+      const flags = a.lookup(PDFName.of("F"));
+      const fl = flags ? +flags.toString() : 0;
+      if (fl & 2 || fl & 32) continue; // oculta o que no se ve
+      const ap = a.lookup(PDFName.of("AP"));
+      let normal = ap instanceof PDFDict ? ap.get(PDFName.of("N")) : null;
+      let nd = normal ? ctx.lookup(normal) : null;
+      // apariencias con estados (casillas): la que corresponde al estado actual
+      if (nd instanceof PDFDict && !(nd.has?.(PDFName.of("BBox")))) {
+        const as = a.lookup(PDFName.of("AS"));
+        normal = as ? nd.get(as) : null; nd = normal ? ctx.lookup(normal) : null;
+      }
+      if (normal && !(normal instanceof PDFRef) && nd?.dict) normal = ctx.register(nd);
+      const dict = nd?.dict || nd;
+      const rect = a.lookup(PDFName.of("Rect"));
+      if (!normal || !(normal instanceof PDFRef) || !dict || !(rect instanceof PDFArray)) { if (sub === "/Widget") continue; keep.push(ref); continue; }
+      const num = v => v ? (v.asNumber?.() ?? +v.toString()) : 0;
+      const R = rect.asArray().map(num), bb = dict.lookup(PDFName.of("BBox"));
+      const B = bb instanceof PDFArray ? bb.asArray().map(num) : [0, 0, R[2] - R[0], R[3] - R[1]];
+      const mx = dict.lookup(PDFName.of("Matrix"));
+      const M = mx instanceof PDFArray ? mx.asArray().map(num) : [1, 0, 0, 1, 0, 0];
+      const pts = [[B[0], B[1]], [B[2], B[1]], [B[0], B[3]], [B[2], B[3]]].map(([x, y]) => [M[0] * x + M[2] * y + M[4], M[1] * x + M[3] * y + M[5]]);
+      const tx0 = Math.min(...pts.map(p => p[0])), tx1 = Math.max(...pts.map(p => p[0])), ty0 = Math.min(...pts.map(p => p[1])), ty1 = Math.max(...pts.map(p => p[1]));
+      const rx0 = Math.min(R[0], R[2]), rx1 = Math.max(R[0], R[2]), ry0 = Math.min(R[1], R[3]), ry1 = Math.max(R[1], R[3]);
+      if (tx1 - tx0 < 1e-6 || ty1 - ty0 < 1e-6) continue;
+      const sx = (rx1 - rx0) / (tx1 - tx0), sy = (ry1 - ry0) / (ty1 - ty0);
+      const name = page.node.newXObject("LinAp", normal);
+      const f = v => (Math.round(v * 10000) / 10000).toString();
+      ops.push(`q ${f(sx)} 0 0 ${f(sy)} ${f(rx0 - tx0 * sx)} ${f(ry0 - ty0 * sy)} cm ${name.toString()} Do Q`);
+      n++;
+    }
+    if (ops.length) {
+      const pre = ctx.register(ctx.stream("q\n")), post = ctx.register(ctx.stream("Q\n" + ops.join("\n") + "\n"));
+      node.wrapContentStreams(pre, post);
+    }
+    if (keep.length) node.set(PDFName.of("Annots"), ctx.obj(keep)); else node.delete(PDFName.of("Annots"));
+  }
+  // sin formulario: ya no queda nada para tipear
+  try { doc.catalog.delete(PDFName.of("AcroForm")); } catch {}
+  return { bytes: await save(doc), count: n };
+}

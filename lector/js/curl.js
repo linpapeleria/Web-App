@@ -182,6 +182,7 @@ function rasterize(el, W, H, k) {
   c.width = Math.max(1, Math.round(W * k)); c.height = Math.max(1, Math.round(H * k));
   const ctx = c.getContext("2d");
   ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, c.width, c.height);
+  if (el._white) return { canvas: c, ready: Promise.resolve() }; // la contratapa por dentro: lisa y blanca
   const real = el._src && el._src.isConnected && el._src.getBoundingClientRect().width > 0 ? el._src : el;
   const pr = real.getBoundingClientRect();
   if (!pr.width) return { canvas: c, ready: Promise.resolve() };
