@@ -204,6 +204,70 @@ function pickFiles(camera) {
   });
 }
 
+/* en la compu el input con capture abre el explorador, así que la cámara se abre en la página */
+const isPhone = () => /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && matchMedia("(pointer: coarse)").matches);
+
+function camOverlay(el, ...kids) {
+  const wrap = el("div", { class: "cam-wrap", role: "dialog", "aria-modal": "true" }, el("div", { class: "cam-box" }, ...kids));
+  document.body.append(wrap);
+  return wrap;
+}
+
+/* res: { files } con las fotos, { files: [] } si se cancela, o { err: "nocam" | "denied" | "other" } */
+async function webcam(el) {
+  const md = navigator.mediaDevices;
+  if (!md?.getUserMedia) return { err: "nocam" };
+  try {
+    const devs = await md.enumerateDevices();
+    if (devs.length && !devs.some(d => d.kind === "videoinput")) return { err: "nocam" };
+  } catch {}
+  let stream;
+  try { stream = await md.getUserMedia({ video: { facingMode: "environment", width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false }); }
+  catch (e) {
+    const n = e?.name || "";
+    if (n === "NotFoundError" || n === "OverconstrainedError" || n === "DevicesNotFoundError") return { err: "nocam" };
+    if (n === "NotAllowedError" || n === "SecurityError" || n === "PermissionDeniedError") return { err: "denied" };
+    return { err: "other" };
+  }
+  return new Promise(res => {
+    const files = [];
+    const video = el("video", { class: "cam-video", autoplay: "", playsinline: "", muted: "" });
+    video.muted = true; video.srcObject = stream;
+    const count = el("span", { class: "cam-count", hidden: true });
+    const end = () => { stream.getTracks().forEach(t => t.stop()); wrap.remove(); removeEventListener("keydown", key); res({ files }); };
+    const snap = async () => {
+      const w = video.videoWidth, h = video.videoHeight; if (!w || !h) return;
+      const c = document.createElement("canvas"); c.width = w; c.height = h;
+      c.getContext("2d").drawImage(video, 0, 0, w, h);
+      const blob = await new Promise(r => c.toBlob(r, "image/jpeg", 0.92));
+      files.push(new File([blob], `foto-${files.length + 1}.jpg`, { type: "image/jpeg" }));
+      count.hidden = false; count.textContent = files.length === 1 ? "1 foto" : `${files.length} fotos`;
+      wrap.classList.add("flash"); setTimeout(() => wrap.classList.remove("flash"), 150);
+    };
+    const key = e => { if (e.key === "Escape") end(); else if (e.key === " " || e.key === "Enter") { e.preventDefault(); snap(); } };
+    addEventListener("keydown", key);
+    const wrap = camOverlay(el, video,
+      el("div", { class: "cam-bar" },
+        el("button", { class: "btn ghost small", onclick: () => { files.length = 0; end(); } }, "Cancelar"),
+        el("button", { class: "cam-shot", "aria-label": "Sacar foto", onclick: snap }),
+        el("div", { class: "cam-done" }, count, el("button", { class: "btn small", onclick: end }, "Listo"))));
+  });
+}
+
+function noCamCard(el, kind, pick) {
+  const msg = kind === "denied"
+    ? "No tengo permiso para usar la cámara. Actívalo desde el candado de la barra de direcciones, o sube imágenes desde el explorador."
+    : kind === "nocam"
+      ? "No encontramos una cámara en este dispositivo. Puedes subir imágenes desde el explorador."
+      : "No se pudo abrir la cámara. Puedes subir imágenes desde el explorador.";
+  const wrap = camOverlay(el,
+    el("p", { class: "cam-err", text: msg }),
+    el("div", { class: "row end" },
+      el("button", { class: "btn ghost small", onclick: () => wrap.remove() }, "Cerrar"),
+      el("button", { class: "btn small", onclick: () => { wrap.remove(); pick(); } }, "Elegir imágenes")));
+  wrap.classList.add("cam-msg");
+}
+
 /* ui: { el, openSheet, closeSheet, toast, busy, pageOp, save(bytes, name), download(bytes, name) } */
 export function scanSheet(ui, start = null) {
   const { el } = ui;
@@ -237,7 +301,12 @@ export function scanSheet(ui, start = null) {
     hint.hidden = !shots.length;
   }
   async function add(camera) {
-    const fs = await pickFiles(camera);
+    let fs;
+    if (camera && !isPhone()) {
+      const r = await webcam(el);
+      if (r.err) { noCamCard(el, r.err, () => add(false)); return; }
+      fs = r.files;
+    } else fs = await pickFiles(camera);
     if (!fs.length) return;
     ui.busy(true, "Buscando la hoja…");
     try {
