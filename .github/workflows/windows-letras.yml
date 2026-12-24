@@ -1,0 +1,36 @@
+# Arma el instalador de Windows de Letras Todo en Uno cada vez que cambia la app.
+# Se baja desde la pestaña Actions > la última ejecución > Artifacts.
+name: Armar el instalador de Windows de Letras
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "letras/**"
+      - "apps-desktop/letras/**"
+      - ".github/workflows/windows-letras.yml"
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Preparar la app
+        run: node apps-desktop/letras/preparar.mjs
+      - name: Armar el instalador
+        working-directory: apps-desktop/letras
+        shell: bash
+        run: |
+          npm pkg set version=1.${{ github.run_number }}.0
+          npm install --no-audit --no-fund
+          npx electron-builder --win nsis --publish never
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Letras-Todo-en-Uno-Windows
+          path: apps-desktop/letras/dist/*.exe
