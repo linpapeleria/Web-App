@@ -1,5 +1,7 @@
 # Arma los .apk de prueba (Cuaderno Todo en Uno, App web Todo en Uno, Editor Todo en Uno, Letras Todo en Uno y Dibujo Todo en Uno) cada vez
 # que cambian las apps. Se bajan desde la pestaña Actions > la última ejecución > Artifacts.
+# El del Cuaderno también queda como .apk suelto, con link directo:
+# https://github.com/linpapeleria/Web-App/releases/download/cuaderno-apk/Cuaderno-Todo-en-Uno.apk
 name: Armar los .apk
 on:
   workflow_dispatch:
@@ -16,7 +18,7 @@ on:
       - "!apps-android/teclado/**"
       - ".github/workflows/apk.yml"
 permissions:
-  contents: read
+  contents: write
 jobs:
   apk:
     runs-on: ubuntu-latest
@@ -57,3 +59,12 @@ jobs:
         with:
           name: ${{ matrix.nombre }}
           path: ${{ matrix.nombre }}.apk
+      - name: Dejar el .apk del Cuaderno con link directo
+        if: matrix.app == 'cuaderno' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release view cuaderno-apk >/dev/null 2>&1 || gh release create cuaderno-apk --title "Cuaderno Todo en Uno para Android" --notes "El Cuaderno para instalar en el celu." --target "${{ github.sha }}" --latest=false
+          gh release upload cuaderno-apk "${{ matrix.nombre }}.apk" --clobber
+          gh release edit cuaderno-apk --notes "Versión 1.${{ github.run_number }}. Toca Cuaderno-Todo-en-Uno.apk para bajarla e instalarla."
