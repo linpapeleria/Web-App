@@ -24,7 +24,8 @@ jobs:
         run: node apps-desktop/preparar.mjs
       - name: Poner el secreto de Google Drive
         shell: bash
-        run: node -e 'require("fs").writeFileSync("apps-desktop/cuaderno/drive-secret.json", JSON.stringify({ secret: (process.env.DRIVE_DESKTOP_SECRET || "").trim() }))'
+        run: |
+          node -e 'require("fs").writeFileSync("apps-desktop/cuaderno/drive-secret.json", JSON.stringify({ secret: (process.env.DRIVE_DESKTOP_SECRET || "").trim() }))'
         env:
           DRIVE_DESKTOP_SECRET: ${{ secrets.DRIVE_DESKTOP_SECRET }}
       - name: Armar el instalador
