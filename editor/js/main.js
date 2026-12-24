@@ -1562,6 +1562,18 @@ document.addEventListener("keydown", (e) => {
   recibirCompartido();
   window.addEventListener("compartido", recibirCompartido);
   recibirDeOtraApp();
+  // versión de Windows: videos o fotos abiertos con "Abrir con" o doble clic
+  if (window.editorPC) {
+    window.editorPC.alAbrir(async (f) => {
+      const file = new File([f.data], f.name);
+      try {
+        if (/\.zip$/i.test(f.name)) { const r = await PK.subirPack([file], f.name.replace(/\.zip$/i, ""), (t) => aviso(t, 0)); aviso(`${r.medios} recursos sumados`); }
+        else { const m = await M.importar(file); if (estado.proyecto) await sumarMedio(m, false, true); aviso(estado.proyecto ? "Listo: está en tu video y en Archivos" : "Listo: está en Archivos", 3500); }
+        dibujarBiblioteca();
+      } catch (e) { aviso(e.message, 4000); }
+    });
+    window.editorPC.listo();
+  }
   try { new BroadcastChannel("editor-recibir").onmessage = () => recibirDeOtraApp(); } catch {}
   document.addEventListener("visibilitychange", () => { if (!document.hidden) recibirDeOtraApp(); });
   if (!NATIVO && "serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("sw.js").catch(() => {});

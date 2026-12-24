@@ -1,0 +1,37 @@
+# Arma el instalador de Windows del Editor Todo en Uno cada vez que cambia el editor.
+# Se baja desde la pestaña Actions > la última ejecución > Artifacts.
+name: Armar el instalador de Windows del Editor
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "editor/**"
+      - "apps-desktop/editor/**"
+      - "apps-desktop/preparar-editor.mjs"
+      - ".github/workflows/windows-editor.yml"
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Preparar la app
+        run: node apps-desktop/preparar-editor.mjs
+      - name: Armar el instalador
+        working-directory: apps-desktop/editor
+        shell: bash
+        run: |
+          npm pkg set version=1.${{ github.run_number }}.0
+          npm install --no-audit --no-fund
+          npx electron-builder --win nsis --publish never
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Editor-Todo-en-Uno-Windows
+          path: apps-desktop/editor/dist/*.exe
