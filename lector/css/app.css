@@ -876,3 +876,4 @@ svg.shape-stage{display:block;width:100%;height:auto;aspect-ratio:1;touch-action
 .cam-msg .cam-box{background:var(--card,#fff);color:var(--ink,#2b2330);border-radius:18px;padding:18px 20px;max-width:420px;align-items:stretch}
 .cam-err{margin:0;line-height:1.45}
 .shelf-agenda{max-width:520px;margin:26px auto 8px;text-align:center}
+.shelf-hand{text-align:center;margin:12px auto 4px}
