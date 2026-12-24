@@ -1887,7 +1887,13 @@ function wrapText(g, text, max) {
   return out;
 }
 $("#newShelfBtn").onclick = async () => { const sh = await newShelf(); if (sh) { await renderLibrary(); toast(`Lista "${sh.name}". Toca ⋯ en un cuaderno para guardarlo ahí`, 3600); } };
+/* la compra de la agenda va al formulario de personalización; solo en la web y en la app de Windows */
+const AGENDA_FORM = "https://linpapeleria.github.io/Web-App/personalizar/";
+const showShop = !globalThis.Capacitor?.isNativePlatform?.();
+if (!showShop) $("#wantAgenda")?.remove();
 $("#libMenuBtn").onclick = () => openSheet("Opciones", [
+  showShop ? group("La agenda",
+    menuItem("i-book", "Pedir mi Agenda Todo en Uno", () => { closeSheet(); window.open(AGENDA_FORM, "_blank", "noopener"); }, { sub: "Elige cómo la quieres y haz el pedido" })) : null,
   group("Apariencia",
     menuItem("i-star", "Tema automático", () => setTheme(null), { on: !document.documentElement.dataset.theme }),
     menuItem("i-star", "Tema claro", () => setTheme("light"), { on: document.documentElement.dataset.theme === "light" }),
