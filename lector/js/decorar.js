@@ -321,12 +321,26 @@ export async function stickersSheet(ctx) {
   };
   search.oninput = render;
   input.onchange = async () => {
-    for (const f of input.files) {
+    // una sola foto: se ofrece recortarla como sticker (rodear, con una forma o quitar el fondo)
+    if (input.files.length === 1 && ctx.cutout) {
+      const f = input.files[0]; input.value = "";
+      ctx.openSheet("¿La recortas como sticker?", [
+        el("p", { class: "muted", text: "Puedes rodear lo que quieres, recortarla con una forma o quitarle el fondo, y elegir el borde blanco." }),
+        el("div", { class: "row end" },
+          el("button", { class: "btn ghost small", onclick: async () => { await addMine([f]); stickersSheet(ctx); } }, "Usarla así"),
+          el("button", { class: "btn small", onclick: () => { ctx.closeSheet(); ctx.cutout(f); } }, "Recortar")),
+      ]);
+      return;
+    }
+    await addMine([...input.files]); input.value = ""; render();
+  };
+  const addMine = async files => {
+    for (const f of files) {
       const url = await shrinkToDataUrl(f, 512);
       if (url) { mine.unshift(url); names.unshift(f.name.replace(/\.[^.]+$/, "").replace(/[-_]+/g, " ")); }
     }
-    input.value = ""; mine = mine.slice(0, 60); names = names.slice(0, 60);
-    await store.setPref("stickers", mine); await store.setPref("stickerNames", names); render();
+    mine = mine.slice(0, 60); names = names.slice(0, 60);
+    await store.setPref("stickers", mine); await store.setPref("stickerNames", names);
   };
   render();
   ctx.openSheet("Stickers", [

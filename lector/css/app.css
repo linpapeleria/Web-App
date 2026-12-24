@@ -885,3 +885,23 @@ svg.shape-stage{display:block;width:100%;height:auto;aspect-ratio:1;touch-action
 .is-item:active{transform:scale(.96)}
 .is-msg{text-align:center}
 .stk-web{grid-column:1/-1;justify-self:center;margin-top:6px}
+/* QR */
+.qr-prev{display:flex;justify-content:center;min-height:20px;margin:8px 0}
+.qr-prev .qr-cv{width:170px;height:170px;image-rendering:pixelated;border-radius:8px;box-shadow:0 2px 10px rgba(47,42,54,.12)}
+.qr-text{word-break:break-all;background:var(--card,#fff);border:1px solid var(--line,#e5dfe8);border-radius:12px;padding:10px 12px;margin:0 0 10px}
+.qr-cam .cam-video{max-width:100%;max-height:78vh;border-radius:14px}
+.qr-aim{position:absolute;width:min(62vw,260px);aspect-ratio:1;border:3px solid rgba(255,255,255,.9);border-radius:18px;box-shadow:0 0 0 9999px rgba(20,14,26,.25);pointer-events:none}
+.qr-cam .cam-msg{position:absolute;top:18px;left:0;right:0;text-align:center;color:#fff}
+.qr-cam .cam-bar{position:absolute;bottom:22px;left:0;right:0;display:flex;justify-content:center}
+.co-shapes,.co-borders{display:flex;gap:6px;flex-wrap:wrap;align-items:center;padding:4px 12px}
+.stab-row{display:inline-flex;align-items:center;gap:6px;font-size:.8rem}.stab-row input{width:110px}
+.pal-row h3{display:flex;align-items:center;gap:6px}
+.pal-x{border:0;background:none;color:var(--muted,#8a7f90);font-size:.8rem;cursor:pointer;padding:2px 6px}
+.sw.sw-add{display:inline-flex;align-items:center;justify-content:center;background:var(--card,#fff);border:1.5px dashed var(--acc,#9A72B5);color:var(--acc,#9A72B5);font-size:18px}
+.pg-card{border:0;background:none;cursor:pointer;padding:0}.pg-card[hidden]{display:none}
+/* lupa de escritura */
+.zbox{position:fixed;left:8px;right:8px;bottom:calc(var(--dock-h,96px) + 6px);height:min(34vh,260px);z-index:24;background:#fff;border:2px solid var(--acc,#9A72B5);border-radius:16px;box-shadow:0 6px 24px rgba(47,42,54,.22);display:flex;flex-direction:column;overflow:hidden}
+.zb-cv{flex:1;width:100%;min-height:0;touch-action:none;cursor:crosshair}
+.zb-bar{display:flex;gap:2px;justify-content:center;flex-wrap:wrap;padding:2px 4px;background:var(--card,#faf6f2);border-top:1px solid rgba(154,114,181,.25)}
+.zb-b{font-size:18px;width:38px;height:34px}
+.page .zb-frame{position:absolute;border:2px solid var(--acc,#9A72B5);border-radius:6px;background:rgba(154,114,181,.06);pointer-events:none;z-index:40}

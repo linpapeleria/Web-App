@@ -10,6 +10,7 @@ import { openLiquid } from "./liquido.js";
 import { imageSearchSheet } from "./buscar-imagenes.js";
 import { shapesSheet, textSheet, stickersSheet, tapeSheet, lineFile, FONTS, allStickers, shrinkToDataUrl, rasterIfSvg, myShapesSheet } from "./decorar.js";
 import { cutoutSticker } from "./recorte.js";
+import { qrCanvas, readQr, scanQrCamera } from "./enlaces.js";
 import { FRAMES, frameCanvas, frameFile, readFrameMark, frameSlot } from "./marcos.js";
 import { applyAccent, colorDialog, colorWheel, wheelButton, pickColor, normHex, ACCENT_PRESETS } from "./theme.js";
 import * as store from "./store.js";
@@ -231,26 +232,6 @@ function createCard() {
   return el("div", { class: "nb nb-create" },
     el("button", { class: "nb-cover", id: "newNbBtn", "aria-label": "Crear un cuaderno nuevo", onclick: () => newNotebookSheet() }, icon("i-plus"), el("span", { text: "Crear" })));
 }
-// herramientas a mano en el inicio: un toque dice para qué es, el botón (o otro toque) la abre
-const LIB_TOOLS = [
-  { ic: "i-scan", name: "Escanear", tip: "Saca fotos de papeles y los guarda como PDF.", go: () => openScan() },
-  { ic: "i-compress", name: "Comprimir", tip: "Elige un PDF y descárgalo más liviano. No se suma a tu biblioteca.", go: () => compressTool() },
-  { ic: "i-wmfile", name: "Marca a un PDF", tip: "Elige un PDF, ponle tu marca de agua y descárgalo. No se suma a tu biblioteca.", go: () => watermarkTool() },
-  { ic: "i-wm", name: "Mis marcas", tip: "Escribe tu marca de agua o sube tu logo para usarla después.", go: () => marksSheet() },
-  { ic: "i-tag", name: "Etiquetas", tip: "Crea o borra las etiquetas de colores para ordenar tus cuadernos.", go: () => tagsSheet() },
-];
-function renderLibTools() {
-  const row = $("#libTools"), tip = $("#libToolTip"); if (!row || row.childElementCount) return;
-  let cur = null;
-  const btns = LIB_TOOLS.map(t => el("button", { class: "lt-btn", type: "button", "aria-label": t.name, onclick: () => {
-    if (cur === t) { t.go(); return; }
-    cur = t; btns.forEach(b => b.classList.toggle("on", b._t === t));
-    tip.querySelector("p").textContent = t.tip; tip.hidden = false;
-  } }, el("span", { class: "lt-ic" }, icon(t.ic)), el("small", { text: t.name })));
-  btns.forEach((b, i) => b._t = LIB_TOOLS[i]);
-  row.replaceChildren(...btns);
-  tip.querySelector("button").onclick = () => cur?.go();
-}
 /* la tira de cuero del candado toma el color que más se ve en la tapa */
 const leatherCache = new Map();
 function leatherClasp(d) {
@@ -307,9 +288,9 @@ async function moveToShelf(d) {
     menuItem("i-plus", "Nueva estantería…", async () => { const sh = await newShelf(); if (sh) put(sh.id); }),
   ]);
 }
+let HAD_DOCS = null;
 const fold = t => (t || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
 async function renderLibrary() {
-  renderLibTools();
   const all = await store.listDocs(), shelves = await getShelves();
   const q = fold($("#libSearch")?.value.trim());
   $("#libSearchWrap").hidden = all.length < 2;
@@ -328,6 +309,10 @@ async function renderLibrary() {
   const shelf = $("#shelf"), wrap = $("#shelves");
   shelf.replaceChildren(); wrap.replaceChildren();
   $("#emptyShelf").hidden = all.length > 0 || shelves.length > 0;
+  // el aviso para pedir la agenda: solo hasta que se importa o se crea el primer cuaderno
+  if (all.length && !HAD_DOCS) { HAD_DOCS = true; store.setPref("hadDocs", true); }
+  if (HAD_DOCS == null) HAD_DOCS = await store.getPref("hadDocs", false);
+  const want = $("#wantAgenda"); if (want) want.hidden = all.length > 0 || !!HAD_DOCS;
   const ids = new Set(shelves.map(s => s.id));
   for (const sh of shelves) {
     const mine = docs.filter(d => d.shelf === sh.id);
@@ -354,8 +339,8 @@ async function renderLibrary() {
     return;
   }
   $("#storageInfo").textContent = est
-    ? `Tus cuadernos se guardan solo en este dispositivo (${(est.usage / 1048576).toFixed(0)} MB usados). Haz una copia de vez en cuando desde ⋯ arriba a la derecha.`
-    : "Tus cuadernos se guardan solo en este dispositivo. Haz una copia de vez en cuando desde ⋯ arriba a la derecha.";
+    ? `Tus cuadernos se guardan solo en este dispositivo (${(est.usage / 1048576).toFixed(0)} MB usados). Inicia sesión en Google Drive para sincronizar o haz una copia de seguridad con frecuencia.`
+    : "Tus cuadernos se guardan solo en este dispositivo. Inicia sesión en Google Drive para sincronizar o haz una copia de seguridad con frecuencia.";
 }
 function fmtDate(t) {
   if (!t) return "";
@@ -544,6 +529,16 @@ async function createDoc(name, bytes) {
   return meta;
 }
 
+/* los íconos de arriba: la primera vez que se tocan dicen para qué son (el resto de las herramientas,
+   como comprimir o las marcas de agua, está en ⋯) */
+const TOP_HINTS = { scanBtn: "Escanear: saca fotos de papeles y los guarda como PDF", importBtn: "Importar: suma un PDF, imágenes o un documento a tu biblioteca",
+  newShelfBtn: "Estantería: una lista para agrupar tus cuadernos", libMenuBtn: "Más opciones: comprimir, marcas de agua, etiquetas, copia de seguridad y más" };
+for (const id of Object.keys(TOP_HINTS)) document.getElementById(id)?.addEventListener("click", async () => {
+  const seen = await store.getPref("topHints", {});
+  if (seen[id]) return;
+  await store.setPref("topHints", { ...seen, [id]: 1 });
+  toast(TOP_HINTS[id], 3800);
+});
 $("#importBtn").onclick = () => $("#importInput").click();
 $("#scanBtn").onclick = () => openScan();
 $("#liquidBtn").onclick = () => { if (!R.pdf || !R.viewer) return;
@@ -1912,6 +1907,7 @@ $("#libMenuBtn").onclick = () => openSheet("Opciones", [
     menuItem("i-file", "Mis marcas de agua", () => marksSheet(), { sub: "Escribe tu marca o sube tu logo" }),
     menuItem("i-file", "Marca de agua a un PDF", () => watermarkTool(), { sub: "Eliges un PDF, le pones tu marca y lo descargas. No se suma a tu biblioteca" }),
     menuItem("i-scan", "Escanear documentos", () => { closeSheet(); openScan(); }, { sub: "Fotos de papeles que se guardan como PDF" }),
+    menuItem("i-qr", "Código QR", () => qrMenu(), { sub: "Crear uno o leerlo con la cámara o de una foto" }),
     menuItem("i-down", "Comprimir un PDF", () => compressTool(), { sub: "Eliges un PDF y lo descargas más liviano. No se suma a tu biblioteca" })),
   group("Copia de seguridad",
     menuItem("i-down", "Hacer una copia", () => makeBackup(), { sub: "Todos tus cuadernos en un archivo, para guardarlo en Drive" }),
@@ -2357,6 +2353,8 @@ async function loadPdf(bytes, page = 1) {
   });
   for (const ev of ["pagesloaded", "scalechanging", "pagechanging", "rotationchanging", "scrollmodechanged", "spreadmodechanged"])
     bus.on(ev, () => requestAnimationFrame(() => requestAnimationFrame(fitPad)));
+  for (const ev of ["pagesinit", "pagesloaded", "scrollmodechanged", "spreadmodechanged"]) bus.on(ev, () => markInnerBack());
+  for (const ev of ["pagerendered", "pagechanging", "scalechanging"]) bus.on(ev, () => { if (ZB.on) requestAnimationFrame(zbDraw); });
   // cerrado por detrás: cualquier otro cambio de hoja o de vista lo vuelve a abrir
   for (const ev of ["pagechanging", "scalechanging", "rotationchanging", "scrollmodechanged", "spreadmodechanged"])
     bus.on(ev, () => { if (R.closedBack && !flipping) hideClosedBack(); });
@@ -2440,6 +2438,7 @@ document.addEventListener("visibilitychange", () => { if (document.visibilitySta
 window.addEventListener("pagehide", () => saveNow());
 
 async function closeReader() {
+  if (ZB.on) zoomBoxToggle(false);
   hideClosedBack();
   stopReading(); unlocked.clear(); markOpening(null);
   applyOrientation(null);
@@ -2606,7 +2605,7 @@ async function beginCloseCurl(dir, corner) {
   if (!W) return null;
   flipping = true;
   const right = { left: spine, top, width: W, height: H, right: spine + W, bottom: top + H };
-  const c = makeCurl({ front: snapPage(back), backPage: snapPage(back), under: null, underLeft: snapPage(left),
+  const c = makeCurl({ front: snapFace(back, N), backPage: snapPage(back), under: null, underLeft: evenEnd ? snapFace(left, N) : snapPage(left),
     rect: right, corner, host: $("#reader"), bounds: container.getBoundingClientRect(), spread: true, ...curlOpts(true) });
   const viewer = $("#viewer");
   if (dir < 0) { c.set(c.open); hideClosedBack(true); await slide(c.root, W / 2, 0); }
@@ -2628,7 +2627,7 @@ async function beginCloseSingle(dir, corner) {
   flipping = true;
   const rect = { left: r.left, top: r.top, width: r.width, height: r.height, right: r.left + r.width, bottom: r.top + r.height };
   const host = $("#reader"), bounds = container.getBoundingClientRect();
-  const c = makeCurl({ front: snapPage(back), under: dir > 0 ? snapPage(back) : null, rect, corner, host, bounds, ...curlOpts(true) });
+  const c = makeCurl({ front: snapFace(back, N), under: dir > 0 ? snapPage(back) : null, rect, corner, host, bounds, ...curlOpts(true) });
   const viewer = $("#viewer");
   if (dir < 0) { c.set(c.open); hideClosedBack(true); }
   viewer.style.visibility = "hidden";
@@ -2659,7 +2658,7 @@ async function beginSpreadCurl(dir, corner) {
   flipping = true;
   for (const p of tgt) if (!(await waitRendered(p, 1500))) { flipping = false; return null; }
   if (v.currentPageNumber !== cur) { flipping = false; return null; }
-  const snap = p => p ? snapPage(now.includes(p) ? pageEl(p) : v.getPageView(p - 1).div) : null;
+  const snap = p => p ? snapFace(now.includes(p) ? pageEl(p) : v.getPageView(p - 1).div, p) : null;
   const c = makeCurl({ front: snap(leaf), backPage: snap(backP),
     under: snap(dir > 0 ? tgtR : curR), underLeft: snap(dir > 0 ? curL : tgtL),
     rect: right, corner, host: $("#reader"), bounds: container.getBoundingClientRect(), spread: true,
@@ -2680,6 +2679,36 @@ const zoomedIn = () => container.classList.contains("recorte")
   ? R.viewer?.currentScale > R.fitScale * 1.02
   : container.scrollWidth > container.clientWidth + 4;
 const pageEl = n => container.querySelector(`.page[data-page-number="${n}"]`);
+/* contratapa, como en un cuaderno de verdad: por dentro es lisa y blanca y no se puede dibujar ni
+   escribir; su diseño se ve recién con el cuaderno cerrado. En la vista de corrido (que no se cierra)
+   se ve el diseño, pero tampoco se edita. */
+const innerBackOn = () => !!R.meta?.backMade && (R.viewer?.pagesCount || 0) >= 3;
+function markInnerBack() {
+  let css = "";
+  if (innerBackOn()) {
+    const N = R.viewer.pagesCount, white = R.view?.scroll === 3;
+    css = `#viewer .page[data-page-number="${N}"]::after{content:"";display:block;position:absolute;inset:0;z-index:90;background:${white ? "#fff" : "transparent"};cursor:default}`;
+  }
+  let st = document.getElementById("innerBackCss");
+  if (!st) { st = el("style", { id: "innerBackCss" }); document.head.append(st); }
+  if (st.textContent !== css) st.textContent = css;
+}
+// copia de la contratapa vista por dentro: blanca
+function innerSnap(div) {
+  const s = snapPage(div);
+  s._white = true;
+  s.append(el("div", { style: "position:absolute;inset:0;background:#fff;z-index:90" }));
+  return s;
+}
+// por dentro la contratapa no se dibuja ni se escribe: ninguna herramienta la toma
+document.addEventListener("pointerdown", e => {
+  if (!R.viewer || !R.tool || R.tool === "type" || !innerBackOn()) return;
+  const pg = e.target.closest?.("#viewer .page[data-page-number]");
+  if (!pg || +pg.dataset.pageNumber !== R.viewer.pagesCount) return;
+  e.preventDefault(); e.stopImmediatePropagation();
+  toast("La contratapa por dentro queda lisa, como en un cuaderno de verdad", 2600);
+}, true);
+const snapFace = (div, n) => innerBackOn() && n === R.viewer.pagesCount ? innerSnap(div) : snapPage(div);
 /* espera a que una hoja esté dibujada; si no lo está, la manda a dibujar aunque no esté a la vista
    (en página por página el visor tiene las demás hojas fuera de la pantalla) */
 function waitRendered(n, ms = 1500) {
@@ -2711,8 +2740,8 @@ async function beginCurl(dir, corner) {
   if (!ok || !td || v.currentPageNumber !== n) { flipping = false; return null; }
   const host = $("#reader"), bounds = container.getBoundingClientRect();
   const c = dir > 0
-    ? makeCurl({ front: snapPage(pd), under: snapPage(td), rect: r, corner, host, bounds, ...curlOpts(n === 1) })
-    : makeCurl({ front: snapPage(td), under: null, rect: r, corner, host, bounds, ...curlOpts(target === 1) });
+    ? makeCurl({ front: snapFace(pd, n), under: snapFace(td, target), rect: r, corner, host, bounds, ...curlOpts(n === 1) })
+    : makeCurl({ front: snapFace(td, target), under: null, rect: r, corner, host, bounds, ...curlOpts(target === 1) });
   if (dir < 0) c.set(c.open);
   return { c, dir, n, target };
 }
@@ -3531,10 +3560,6 @@ async function deletePickedThumbs() {
   thumbs.forEach(t => t.classList.remove("picked"));
   if (moved) await runPageOp("reorderPages", [order], 1, null);
   const idx = moved ? picked.map(p => order.indexOf(p)) : picked;
-  if (R.meta.bookmarks?.length) {
-    R.meta.bookmarks = R.meta.bookmarks.filter(b => !idx.includes(b.page - 1)).map(b => ({ ...b, page: b.page - idx.filter(i => i < b.page - 1).length }));
-    await store.putDoc(R.meta);
-  }
   const cur = R.viewer.currentPageNumber - 1, left = cur - idx.filter(i => i < cur).length;
   runPageOp("deletePages", [idx], Math.max(1, Math.min(total - n, left + 1)), n > 1 ? `${n} hojas borradas` : "Hoja borrada");
 }
@@ -3552,7 +3577,6 @@ async function stopThumbReorder(save) {
     return;
   }
   const cur = R.viewer.currentPageNumber - 1;
-  if (R.meta.bookmarks?.length) { for (const b of R.meta.bookmarks) b.page = order.indexOf(b.page - 1) + 1; await store.putDoc(R.meta); }
   runPageOp("reorderPages", [order], order.indexOf(cur) + 1, "Hojas ordenadas");
 }
 async function pumpThumbs() {
@@ -3645,6 +3669,7 @@ function dispatchParam(type, value) { R.bus?.dispatch("switchannotationeditorpar
 
 async function setTool(t) {
   R.tool = t;
+  if (ZB.on && t !== "pen") zoomBoxToggle(false);
   document.querySelectorAll(".tool[data-tool]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.tool === t)));
   container.classList.toggle("drawing", t === "pen" || t === "eraser" || t === "graffiti" || t === "marker");
   container.classList.toggle("erasing", t === "eraser");
@@ -3677,6 +3702,10 @@ const PALETTES = [
   ["Fríos", ["#4F8DBF", "#3E9C9A", "#6E9E6A", "#5B6FB5", "#7FB3D5", "#2F4858"]],
   ["Lin", ["#2F2A36", "#6B4D84", "#9A72B5", "#E3D0F0", "#FAF6F2", "#D9768F"]],
 ];
+// paletas propias: con nombre y colores en código HEX, guardadas en el dispositivo
+let MY_PALS = []; store.getPref("myPalettes", []).then(v => { MY_PALS = Array.isArray(v) ? v : []; });
+const savePals = () => store.setPref("myPalettes", MY_PALS);
+const isHex = v => /^#?[0-9a-f]{6}$/i.test(String(v || "").trim());
 function colorPanel(t) {
   const p = R.toolPrefs[t]; if (!p) return;
   const list = t === "marker" ? MARK_COLORS : PEN_COLORS;
@@ -3684,9 +3713,27 @@ function colorPanel(t) {
     store.setPref("recentColors", R.recentColors); applyToolParams(); store.setPref("tools", R.toolPrefs); closeSheet(); showToolOpts(); };
   const row = (title, cols) => cols.length ? el("div", { class: "pal-row" }, el("h3", { text: title }), el("div", { class: "swatches pal" },
     ...cols.map(c => el("button", { class: "sw", style: `background:${c}`, "aria-label": "Color " + c, "aria-pressed": String(c.toLowerCase() === p.color.toLowerCase()), onclick: () => pick(c) })))) : null;
+  const myRow = (pal, i) => el("div", { class: "pal-row" },
+    el("h3", {}, pal.name, el("button", { class: "pal-x", "aria-label": "Borrar la paleta " + pal.name, onclick: async () => {
+      if (!await confirmBox(`¿Borrar la paleta "${pal.name}"?`, "Solo se borra la paleta, no los colores que ya usaste.", "Borrar", true)) return colorPanel(t);
+      MY_PALS.splice(i, 1); savePals(); colorPanel(t); } }, "✕")),
+    el("div", { class: "swatches pal" },
+      ...pal.colors.map((c, j) => el("button", { class: "sw", style: `background:${c}`, "aria-label": "Color " + c, title: c, "aria-pressed": String(c.toLowerCase() === p.color.toLowerCase()),
+        onclick: () => pick(c), oncontextmenu: ev => { ev.preventDefault(); pal.colors.splice(j, 1); savePals(); colorPanel(t); } })),
+      el("button", { class: "sw sw-add", "aria-label": "Sumar un color a " + pal.name, onclick: async () => {
+        const v = await ask("Sumar un color", { label: "Código HEX (por ejemplo #9A72B5)", value: p.color, ok: "Sumar" });
+        if (v == null) return colorPanel(t);
+        if (!isHex(v)) { toast("Ese código no es un color HEX"); return colorPanel(t); }
+        pal.colors.push(normHex(v)); pal.colors = pal.colors.slice(0, 24); savePals(); colorPanel(t); } }, "+")));
   openSheet(t === "marker" ? "Color del resaltador" : t === "text" ? "Color de la nota" : t === "graffiti" ? "Color del grafiti" : "Color del lápiz", [
     row("Los de siempre", list),
     row("Usados hace poco", R.recentColors || []),
+    ...MY_PALS.map(myRow),
+    el("button", { class: "btn ghost small", onclick: async () => {
+      const name = await ask("Nueva paleta", { label: "Nombre de la paleta", value: "Mi paleta " + (MY_PALS.length + 1), ok: "Crear" });
+      if (!name) return colorPanel(t);
+      MY_PALS.push({ name: name.trim().slice(0, 30), colors: [p.color.toUpperCase()] }); savePals(); colorPanel(t);
+    } }, icon("i-plus"), "Nueva paleta"),
     ...(t === "marker" ? [] : PALETTES.map(([n, cols]) => row(n, cols))),
     el("div", { class: "row" },
       el("button", { class: "btn ghost small", onclick: async () => {
@@ -3725,8 +3772,9 @@ function showToolOpts(force = false) {
     const gs = $("#graffitiStyles"); gs.hidden = false;
     const save = () => { store.setPref("erase", R.erase); showToolOpts(); };
     gs.replaceChildren(
-      el("button", { class: "chip", text: "Entero", "aria-pressed": String(!R.erase.part), onclick: () => { R.erase.part = false; save(); } }),
-      el("button", { class: "chip", text: "Partes", "aria-pressed": String(R.erase.part), onclick: () => { R.erase.part = true; save(); toast("Pasa el dedo y se borra solo esa parte", 3000); } }),
+      el("button", { class: "chip", text: "Entero", "aria-pressed": String(!R.erase.part && !R.erase.only), onclick: () => { R.erase.part = false; R.erase.only = false; save(); toast("Toca un trazo y se borra completo", 2600); } }),
+      el("button", { class: "chip", text: "Partes", "aria-pressed": String(R.erase.part), onclick: () => { R.erase.part = true; R.erase.only = false; save(); toast("Pasa el dedo y se borra solo esa parte", 3000); } }),
+      el("button", { class: "chip", text: "Solo resaltado", "aria-pressed": String(!!R.erase.only && !R.erase.part), onclick: () => { R.erase.part = false; R.erase.only = true; save(); toast("Toca un resaltado: se borra y lo escrito debajo queda", 3000); } }),
       ...(R.erase.part ? ERASE_SIZES.map(([l, v]) => el("button", { class: "chip erase-size", "aria-label": l, title: l, "aria-pressed": String(R.erase.size === v),
         onclick: () => { R.erase.size = v; save(); } }, el("i", { style: `width:${6 + v * 0.8}px;height:${6 + v * 0.8}px` }))) : []));
   }
@@ -3757,7 +3805,17 @@ function showToolOpts(force = false) {
     el("button", { class: "chip", text: "Presión", "aria-pressed": String(p.pressure !== false),
       onclick: () => { p.pressure = p.pressure === false; store.setPref("tools", R.toolPrefs); showToolOpts(); if (p.pressure) toast("Con un lápiz óptico o una tableta, el trazo cambia según cuánto aprietes", 3200); } }),
     el("button", { class: "chip", text: "Forma perfecta", "aria-pressed": String(p.shapes !== false),
-      onclick: () => { p.shapes = p.shapes === false; store.setPref("tools", R.toolPrefs); showToolOpts(); if (p.shapes) toast("Dibuja una forma y deja el dedo quieto: se endereza sola", 3200); } }));
+      onclick: () => { p.shapes = p.shapes === false; store.setPref("tools", R.toolPrefs); showToolOpts(); if (p.shapes) toast("Dibuja una forma y deja el dedo quieto: se endereza sola", 3200); } }),
+    el("button", { class: "chip", text: "Estabilizar", "aria-pressed": String((p.stab || 0) > 0),
+      onclick: () => { p.stab = (p.stab || 0) > 0 ? 0 : (p.stabLast || 45); store.setPref("tools", R.toolPrefs); showToolOpts(); if (p.stab) toast("El trazo se suaviza mientras escribes: la letra sale más prolija", 3200); } }),
+    el("button", { class: "chip", text: "Lupa", "aria-pressed": String(ZB.on),
+      onclick: () => { zoomBoxToggle(); showToolOpts(); } }),
+    el("button", { class: "chip", text: "Textura: " + (PEN_TEX.find(x => x[0] === (p.tex || "liso"))?.[1] || "Liso"), "aria-pressed": String(!!p.tex && p.tex !== "liso"),
+      onclick: () => { const i = PEN_TEX.findIndex(x => x[0] === (p.tex || "liso")); p.tex = PEN_TEX[(i + 1) % PEN_TEX.length][0]; store.setPref("tools", R.toolPrefs); showToolOpts();
+        if (p.tex !== "liso") toast("Trazo con textura: " + PEN_TEX.find(x => x[0] === p.tex)[1] + ". Toca de nuevo para cambiarla", 3000); } }),
+    (p.stab || 0) > 0 ? el("label", { class: "stab-row" }, el("small", { text: "Suave" }),
+      (() => { const r = el("input", { type: "range", min: "10", max: "90", step: "5", value: String(p.stab), "aria-label": "Cuánto se estabiliza el trazo" });
+        r.onchange = () => { p.stab = p.stabLast = +r.value; store.setPref("tools", R.toolPrefs); }; return r; })(), el("small", { text: "Más" })) : null);
   if (t === "graffiti") gs.replaceChildren(...GRAFFITI.map(([k, l]) => el("button", { class: "chip", text: l, "aria-label": k, "aria-pressed": String(p.style === k),
     onclick: async () => {
       if (k === "sticker") { const url = await pickStickerFor(); if (!url) return; p.sticker = url; }
@@ -4281,12 +4339,90 @@ const loadImg = src => new Promise((ok, no) => { const i = new Image(); i.onload
   }, true);
 }
 
+/* ---------- trazo estabilizado: suaviza el temblor de la mano en tiempo real ----------
+   El trazo sigue al dedo con un poco de retraso (como un pincel atado con un hilo): las vueltas
+   chiquitas del pulso se borran y la letra sale más prolija. Funciona con el lápiz de siempre:
+   se toman los movimientos del dedo y se le pasan al lápiz ya suavizados. */
+{
+  const ST = { id: null, s: null };
+  const amount = () => Math.min(0.9, (R.toolPrefs.pen?.stab || 0) / 100);
+  const fire = (type, src, x, y) => {
+    const ev = new PointerEvent(type, { bubbles: true, cancelable: true, composed: true, clientX: x, clientY: y,
+      screenX: src.screenX + (x - src.clientX), screenY: src.screenY + (y - src.clientY), pointerId: src.pointerId, pointerType: src.pointerType,
+      isPrimary: src.isPrimary, pressure: src.pressure, buttons: src.buttons, button: src.button, width: src.width, height: src.height, tiltX: src.tiltX, tiltY: src.tiltY });
+    (src.target?.isConnected ? src.target : document.elementFromPoint(x, y) || container).dispatchEvent(ev);
+  };
+  window.addEventListener("pointerdown", e => {
+    if (!e.isTrusted || R.tool !== "pen" || !(amount() > 0) || R.toolPrefs.pen?.straight || !e.target.closest?.("#viewer .page")) return;
+    if (ST.id != null) { ST.id = null; ST.s = null; return; } // segundo dedo: zoom
+    ST.id = e.pointerId; ST.s = [e.clientX, e.clientY];
+  }, true);
+  window.addEventListener("pointermove", e => {
+    if (!e.isTrusted || ST.id !== e.pointerId || !ST.s) return;
+    e.stopImmediatePropagation(); e.preventDefault();
+    const a = amount(), list = e.getCoalescedEvents?.();
+    const raw = list?.length ? list : [e], step = Math.max(1, Math.ceil(raw.length / 6));
+    for (let i = 0; i < raw.length; i++) {
+      const c = raw[i];
+      ST.s = [ST.s[0] + (c.clientX - ST.s[0]) * (1 - a), ST.s[1] + (c.clientY - ST.s[1]) * (1 - a)];
+      if ((i + 1) % step === 0 || i === raw.length - 1) fire("pointermove", e, ST.s[0], ST.s[1]);
+    }
+  }, true);
+  const end = e => {
+    if (!e.isTrusted || ST.id !== e.pointerId) return;
+    const s = ST.s; ST.id = null; ST.s = null;
+    if (!s || e.type === "pointercancel") return;
+    e.stopImmediatePropagation(); fire("pointerup", e, s[0], s[1]);
+  };
+  window.addEventListener("pointerup", end, true); window.addEventListener("pointercancel", end, true);
+}
+
 /* ---------- lápiz con presión: con un lápiz óptico o una tableta gráfica, el trazo es más fino o más grueso
    según cuánto aprietes. Los trazos seguidos de la misma hoja quedan juntos como una sola imagen
    (un "deshacer" los quita a todos), así la hoja no se llena de pedacitos. */
 const PRESS = { ses: null, chain: Promise.resolve() };
+/* texturas del lápiz: grafito, crayón y rayado. La textura se arma con un patrón que crece con la hoja,
+   así se ve igual mientras dibujas y en lo guardado (y siempre la misma para ese trazo) */
+const PEN_TEX = [["liso", "Liso"], ["lapiz", "Grafito"], ["crayon", "Crayón"], ["rayado", "Rayado"]];
+function texTile(kind, color, seed) {
+  const N = 96, c = document.createElement("canvas"); c.width = c.height = N;
+  const g = c.getContext("2d");
+  let r = seed >>> 0 || 1; const rnd = () => (r = (r * 1664525 + 1013904223) >>> 0) / 4294967296;
+  if (kind === "rayado") {
+    g.strokeStyle = color; g.lineWidth = 9; g.lineCap = "square";
+    for (let i = -N; i < N * 2; i += 24) { g.beginPath(); g.moveTo(i, N); g.lineTo(i + N, 0); g.stroke(); }
+    return c;
+  }
+  if (kind === "crayon") { // tinta pareja con huequitos, como la cera sobre el papel
+    g.fillStyle = color; g.fillRect(0, 0, N, N);
+    g.globalCompositeOperation = "destination-out";
+    for (let i = 0; i < 420; i++) { g.globalAlpha = 0.35 + rnd() * 0.6; g.fillRect(rnd() * N, rnd() * N, 1 + rnd() * 3, 1 + rnd() * 2.2); }
+    return c;
+  }
+  // grafito: muchos puntitos de distinta intensidad
+  g.fillStyle = color;
+  for (let i = 0; i < 1500; i++) { g.globalAlpha = 0.18 + rnd() * 0.55; g.fillRect(rnd() * N, rnd() * N, 1.3, 1.3); }
+  return c;
+}
 function pressPaint(g, st, W, H, k = 1) {
   const pts = st.pts; if (!pts.length) return;
+  if (st.tex && st.tex !== "liso") {
+    // el trazo entero en su propio lienzo (así los huequitos no tocan otros trazos), pintado con la textura
+    const cw = g.canvas.width, ch = g.canvas.height, tmp = document.createElement("canvas"); tmp.width = cw; tmp.height = ch;
+    const tg = tmp.getContext("2d"); tg.setTransform(g.getTransform());
+    const tile = st._tile ||= texTile(st.tex, st.color, st.seed);
+    const pat = tg.createPattern(tile, "repeat"), sc = W * k * (st.tex === "rayado" ? 0.02 : 0.012) / tile.width;
+    try { pat.setTransform(new DOMMatrix().scale(sc)); } catch {}
+    tg.strokeStyle = tg.fillStyle = pat; tg.lineCap = tg.lineJoin = "round";
+    const wid = q => Math.max(0.8 * k, st.base * (0.35 + 1.3 * q) * W * k * (st.tex === "lapiz" ? 0.8 : 1.15));
+    if (pts.length === 1) { tg.beginPath(); tg.arc(pts[0][0] * W * k, pts[0][1] * H * k, wid(pts[0][2]) / 2, 0, 7); tg.fill(); }
+    for (let i = 1; i < pts.length; i++) {
+      const [x0, y0, q0] = pts[i - 1], [x1, y1, q1] = pts[i];
+      tg.lineWidth = wid((q0 + q1) / 2); tg.beginPath(); tg.moveTo(x0 * W * k, y0 * H * k); tg.lineTo(x1 * W * k, y1 * H * k); tg.stroke();
+    }
+    g.save(); g.setTransform(1, 0, 0, 1, 0, 0); g.drawImage(tmp, 0, 0); g.restore();
+    return;
+  }
   g.strokeStyle = g.fillStyle = st.color; g.lineCap = g.lineJoin = "round";
   const wid = q => Math.max(0.6 * k, st.base * (0.2 + 1.6 * q) * W * k);
   if (pts.length === 1) { g.beginPath(); g.arc(pts[0][0] * W * k, pts[0][1] * H * k, wid(pts[0][2]) / 2, 0, 7); g.fill(); return; }
@@ -4297,18 +4433,20 @@ function pressPaint(g, st, W, H, k = 1) {
 }
 {
   container.addEventListener("pointerdown", e => {
-    const p = R.toolPrefs.pen;
-    if (R.tool !== "pen" || e.pointerType !== "pen" || p?.pressure === false || p?.straight || !R.viewer) return;
+    const p = R.toolPrefs.pen, tex = p?.tex && p.tex !== "liso" ? p.tex : null;
+    if (R.tool !== "pen" || p?.straight || !R.viewer) return;
+    if (!tex && (e.pointerType !== "pen" || p?.pressure === false)) return;
+    if (PRESS.live) { PRESS.live.cancel(); return; } // segundo dedo: zoom, no trazo
     const pg = e.target.closest?.(".page[data-page-number]"); if (!pg) return;
     e.preventDefault(); e.stopImmediatePropagation();
     const pageIndex = +pg.dataset.pageNumber - 1, b = pg.getBoundingClientRect();
     const ptsW = R.viewer.getPageView(pageIndex)?.pdfPage?.view?.[2] || 595;
-    const st = { color: p.color, base: p.size / ptsW, pts: [] };
+    const st = { color: p.color, base: p.size / ptsW, pts: [], tex, seed: (Math.random() * 4e9) | 0 };
     const dpr = Math.min(3, devicePixelRatio || 1);
     const cv = el("canvas", { class: "graffiti-live" }); cv.width = Math.round(b.width * dpr); cv.height = Math.round(b.height * dpr); pg.append(cv);
     const g = cv.getContext("2d");
     const add = ev => {
-      const q = ev.pressure > 0 ? ev.pressure : 0.5;
+      const q = ev.pointerType === "pen" && p.pressure !== false && ev.pressure > 0 ? ev.pressure : 0.5;
       st.pts.push([(ev.clientX - b.left) / b.width, (ev.clientY - b.top) / b.height, q]);
     };
     const redraw = () => { g.clearRect(0, 0, cv.width, cv.height); pressPaint(g, st, b.width, b.height, dpr); };
@@ -4320,11 +4458,14 @@ function pressPaint(g, st, W, H, k = 1) {
       for (const c of list?.length ? list : [ev]) add(c);
       redraw();
     };
+    const unlisten = () => { removeEventListener("pointermove", move, true); removeEventListener("pointerup", up, true); removeEventListener("pointercancel", up, true); PRESS.live = null; };
     const up = ev => {
       if (ev.pointerId !== e.pointerId) return; ev.stopImmediatePropagation();
-      removeEventListener("pointermove", move, true); removeEventListener("pointerup", up, true); removeEventListener("pointercancel", up, true);
+      unlisten();
+      if (ev.type === "pointercancel" && st.pts.length < 3) { cv.remove(); return; }
       PRESS.chain = PRESS.chain.then(() => pressCommit(pageIndex, st, b.width / b.height)).catch(err => console.warn(err)).finally(() => cv.remove());
     };
+    PRESS.live = { cancel: () => { unlisten(); cv.remove(); } };
     addEventListener("pointermove", move, { capture: true, passive: false }); addEventListener("pointerup", up, true); addEventListener("pointercancel", up, true);
   }, true);
 }
@@ -4352,6 +4493,108 @@ async function pressCommit(pageIndex, st, aspect) {
   ses.hist = H.undo.length - 1;
   if (R.tool === "pen") { await setMode(ED.INK); applyToolParams(false); }
   markDirty();
+}
+
+/* ---------- lupa de escritura (zoom box): un recuadro grande abajo donde escribes con letra chica ----------
+   Muestra ampliado un pedazo de la hoja (el marco violeta). Lo que escribes ahí va a ese pedazo,
+   más chico y prolijo. Cuando llegas al borde derecho, el marco avanza solo; al final del renglón baja. */
+const ZB = { on: false, page: 0, x: 0.08, y: 0.1, w: 0.34, lineX: 0.08, strokes: [], box: null, frame: null };
+function zoomBoxToggle(on = !ZB.on) {
+  ZB.on = on;
+  if (!on) { ZB.box?.remove(); ZB.frame?.remove(); ZB.box = ZB.frame = null; $("#reader").classList.remove("zb-on"); return; }
+  if (!R.viewer) return;
+  ZB.page = R.viewer.currentPageNumber - 1; ZB.strokes = [];
+  const cv = el("canvas", { class: "zb-cv" });
+  const btn = (t, l, fn) => el("button", { class: "icon-btn zb-b", "aria-label": l, title: l, onclick: e => { e.preventDefault(); fn(); } }, t);
+  ZB.box = el("div", { class: "zbox", role: "region", "aria-label": "Lupa de escritura" }, cv,
+    el("div", { class: "zb-bar" },
+      btn("←", "Mover a la izquierda", () => zbMove(-0.5, 0)), btn("→", "Mover a la derecha", () => zbMove(0.5, 0)),
+      btn("↑", "Subir", () => zbMove(0, -0.5)), btn("↓", "Bajar", () => zbMove(0, 0.5)),
+      btn("↵", "Renglón nuevo", () => zbNewLine()),
+      btn("−", "Ver más hoja", () => zbZoom(1.25)), btn("+", "Ver más grande", () => zbZoom(0.8)),
+      btn("✕", "Cerrar la lupa", () => zoomBoxToggle(false))));
+  $("#reader").append(ZB.box); $("#reader").classList.add("zb-on");
+  zbDraw(); zbInput(cv);
+  toast("Escribe en el recuadro de abajo: va al marco violeta de la hoja", 3600);
+}
+function zbGeom() {
+  const pg = pageEl(ZB.page + 1), cv = ZB.box?.querySelector(".zb-cv");
+  if (!pg || !cv) return null;
+  const pr = pg.getBoundingClientRect(), cr = cv.getBoundingClientRect();
+  if (!pr.width || !cr.width) return null;
+  const h = ZB.w * (cr.height / cr.width) * (pr.width / pr.height);
+  return { pg, pr, cr, h };
+}
+function zbClamp() { const g = zbGeom(); const h = g?.h || 0.1; ZB.x = Math.max(0, Math.min(1 - ZB.w, ZB.x)); ZB.y = Math.max(0, Math.min(1 - h, ZB.y)); }
+function zbMove(dx, dy) { const g = zbGeom(); ZB.x += dx * ZB.w; ZB.y += dy * (g?.h || 0.1); zbClamp(); zbDraw(); }
+function zbNewLine() { const g = zbGeom(); ZB.x = ZB.lineX; ZB.y += (g?.h || 0.1) * 0.85; zbClamp(); zbDraw(); }
+function zbZoom(f) { const cx = ZB.x + ZB.w / 2; ZB.w = Math.max(0.12, Math.min(0.8, ZB.w * f)); ZB.x = cx - ZB.w / 2; zbClamp(); zbDraw(); }
+function zbDraw() {
+  if (!ZB.on) return;
+  if (R.viewer && R.viewer.currentPageNumber - 1 !== ZB.page) { ZB.page = R.viewer.currentPageNumber - 1; ZB.strokes = []; }
+  const g = zbGeom(); if (!g) return;
+  const { pg, pr, cr, h } = g, cv = ZB.box.querySelector(".zb-cv"), dpr = Math.min(3, devicePixelRatio || 1);
+  cv.width = Math.round(cr.width * dpr); cv.height = Math.round(cr.height * dpr);
+  const x = cv.getContext("2d");
+  x.fillStyle = "#fff"; x.fillRect(0, 0, cv.width, cv.height);
+  // la hoja (y lo pegado encima) ampliada
+  const src = [pg.querySelector(".canvasWrapper canvas"), ...pg.querySelectorAll(".annotationEditorLayer canvas")].filter(Boolean);
+  for (const c of src) {
+    const r = c.getBoundingClientRect(); if (!r.width) continue;
+    const kx = cv.width / (ZB.w * pr.width), ky = cv.height / (h * pr.height);
+    const dx = (r.left - pr.left - ZB.x * pr.width) * kx, dy = (r.top - pr.top - ZB.y * pr.height) * ky;
+    try { x.drawImage(c, dx, dy, r.width * kx, r.height * ky); } catch {}
+  }
+  // los trazos hechos con la lupa
+  x.save(); x.translate(-ZB.x / ZB.w * cv.width, -ZB.y / h * cv.height);
+  for (const st of ZB.strokes) pressPaint(x, st, cv.width / ZB.w, cv.height / h);
+  x.restore();
+  // guía del renglón
+  x.strokeStyle = "rgba(154,114,181,.35)"; x.setLineDash([6 * dpr, 6 * dpr]); x.lineWidth = dpr;
+  x.beginPath(); x.moveTo(cv.width * 0.78, 0); x.lineTo(cv.width * 0.78, cv.height); x.stroke();
+  // el marco sobre la hoja
+  if (!ZB.frame || ZB.frame.parentElement !== pg) { ZB.frame?.remove(); ZB.frame = el("div", { class: "zb-frame", "aria-hidden": "true" }); pg.append(ZB.frame); }
+  Object.assign(ZB.frame.style, { left: ZB.x * 100 + "%", top: ZB.y * 100 + "%", width: ZB.w * 100 + "%", height: h * 100 + "%" });
+}
+function zbInput(cv) {
+  let st = null, sm = null;
+  const toPage = (ev, g) => [ZB.x + (ev.clientX - g.cr.left) / g.cr.width * ZB.w, ZB.y + (ev.clientY - g.cr.top) / g.cr.height * g.h];
+  cv.addEventListener("pointerdown", e => {
+    if (st) { st = null; zbDraw(); return; }
+    const g = zbGeom(); if (!g) return;
+    e.preventDefault(); cv.setPointerCapture(e.pointerId);
+    const p = R.toolPrefs.pen, ptsW = R.viewer.getPageView(ZB.page)?.pdfPage?.view?.[2] || 595;
+    st = { color: p.color, base: p.size / ptsW, pts: [], tex: p.tex && p.tex !== "liso" ? p.tex : null, seed: (Math.random() * 4e9) | 0, id: e.pointerId };
+    const [fx, fy] = toPage(e, g); sm = [fx, fy];
+    st.pts.push([fx, fy, e.pointerType === "pen" && e.pressure > 0 ? e.pressure : 0.5]);
+    ZB.strokes.push(st); zbDraw();
+  });
+  cv.addEventListener("pointermove", e => {
+    if (!st || e.pointerId !== st.id) return;
+    e.preventDefault();
+    const g = zbGeom(); if (!g) return;
+    const a = Math.min(0.9, (R.toolPrefs.pen?.stab || 0) / 100);
+    for (const c of e.getCoalescedEvents?.()?.length ? e.getCoalescedEvents() : [e]) {
+      const [fx, fy] = toPage(c, g); sm = [sm[0] + (fx - sm[0]) * (1 - a), sm[1] + (fy - sm[1]) * (1 - a)];
+      st.pts.push([sm[0], sm[1], c.pointerType === "pen" && c.pressure > 0 ? c.pressure : 0.5]);
+    }
+    zbDraw();
+  });
+  const up = e => {
+    if (!st || e.pointerId !== st.id) return;
+    const done = st; st = null;
+    if (done.pts.length < 2 && e.type === "pointercancel") { ZB.strokes.pop(); zbDraw(); return; }
+    const g = zbGeom(), aspect = g ? g.pr.width / g.pr.height : 0.707, page = ZB.page;
+    const copy = { ...done, pts: done.pts.slice() };
+    PRESS.chain = PRESS.chain.then(() => pressCommit(page, copy, aspect)).catch(err => console.warn(err))
+      .finally(() => { const i = ZB.strokes.indexOf(done); if (i >= 0) ZB.strokes.splice(i, 1); requestAnimationFrame(zbDraw); });
+    // al llegar al borde derecho del recuadro, el marco avanza solo
+    const lastX = (done.pts[done.pts.length - 1][0] - ZB.x) / ZB.w;
+    if (lastX > 0.78) setTimeout(() => {
+      if (ZB.x + ZB.w >= 0.995) zbNewLine(); else { ZB.x = Math.min(1 - ZB.w, ZB.x + ZB.w * 0.6); zbDraw(); }
+    }, 350);
+  };
+  cv.addEventListener("pointerup", up); cv.addEventListener("pointercancel", up);
 }
 
 /* ---------- línea recta con el lápiz (como en Kilonotes): se arrastra de un punto a otro ----------
@@ -4384,6 +4627,8 @@ async function pressCommit(pageIndex, st, aspect) {
       if (ev.pointerId !== e.pointerId) return;
       stop();
       if (Math.hypot(z[0] - a[0], z[1] - a[1]) < 4) return;
+      // el resaltado recto se hace con el resaltador de verdad: queda debajo de la tinta, sin taparla
+      if (hl && await straightHighlight(pg, b, a, z, e.pointerType)) { markDirty(); return; }
       const pad = Math.max(lw, 8), L = Math.max(0, Math.min(a[0], z[0]) - pad), T = Math.max(0, Math.min(a[1], z[1]) - pad);
       const Rr = Math.min(b.width, Math.max(a[0], z[0]) + pad), B = Math.min(b.height, Math.max(a[1], z[1]) + pad);
       const k = Math.max(3, dpr), out = document.createElement("canvas"); out.width = Math.max(1, Math.ceil((Rr - L) * k)); out.height = Math.max(1, Math.ceil((B - T) * k));
@@ -4399,6 +4644,23 @@ async function pressCommit(pageIndex, st, aspect) {
   }, true);
 }
 
+async function straightHighlight(pg, b, a, z, ptype) {
+  // el resaltador libre de PDF.js empieza cuando se apoya sobre la capa de texto (no sobre una letra)
+  const layer = pg.querySelector(".textLayer"), n = +pg.dataset.pageNumber - 1;
+  if (!layer || !R.ui) return false;
+  const count = () => [...(R.ui.getEditors(n) || [])].filter(x => x.constructor?._type === "highlight").length;
+  const before = count(), id = 7000 + Math.floor(Math.random() * 1000);
+  const ev = (type, x, y) => new PointerEvent(type, { bubbles: true, cancelable: true, composed: true, clientX: b.left + x, clientY: b.top + y,
+    pointerId: id, pointerType: ptype || "mouse", isPrimary: true, button: 0, buttons: type === "pointerup" ? 0 : 1, pressure: type === "pointerup" ? 0 : 0.5 });
+  try {
+    layer.dispatchEvent(ev("pointerdown", a[0], a[1]));
+    const steps = Math.max(6, Math.round(Math.hypot(z[0] - a[0], z[1] - a[1]) / 6));
+    for (let i = 1; i <= steps; i++) { const t = i / steps; layer.dispatchEvent(ev("pointermove", a[0] + (z[0] - a[0]) * t, a[1] + (z[1] - a[1]) * t)); await sleep(4); }
+    layer.dispatchEvent(ev("pointerup", z[0], z[1]));
+  } catch (err) { console.warn(err); return false; }
+  for (let i = 0; i < 20; i++) { if (count() > before) { R.ui.unselectAll?.(); return true; } await sleep(25); }
+  return false;
+}
 /* ---------- forma perfecta: dibujas una forma con el lápiz, dejas el dedo quieto y se endereza ----------
    Reconoce línea, círculo, óvalo, triángulo, rectángulo y estrella. Queda como un trazo de lápiz más. */
 function rdp(pts, eps) {
@@ -4634,14 +4896,26 @@ window.addEventListener("pointerdown", e => {
   const t = R.picking; if (!t || !container.contains(e.target)) return;
   e.preventDefault(); e.stopImmediatePropagation();
   R.picking = null; container.classList.remove("picking");
+  // primero lo que está encima (una foto o un sticker pegado), después la hoja
+  const under = document.elementsFromPoint(e.clientX, e.clientY).filter(n => (n.tagName === "CANVAS" || n.tagName === "IMG") && n.closest("#viewer .page") && !n.classList.contains("graffiti-live"));
   const cv = [...document.querySelectorAll(".page .canvasWrapper canvas")].find(c => { const r = c.getBoundingClientRect(); return e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom; });
-  if (!cv) { toast("Toca dentro de la hoja"); return; }
-  const r = cv.getBoundingClientRect();
+  if (!cv && !under.length) { toast("Toca dentro de la hoja"); return; }
+  const sample = n => {
+    const r = n.getBoundingClientRect(), w = n.width || n.naturalWidth, h = n.height || n.naturalHeight;
+    const px = Math.floor((e.clientX - r.left) * (n.naturalWidth || n.width) / r.width), py = Math.floor((e.clientY - r.top) * (n.naturalHeight || n.height) / r.height);
+    let g;
+    if (n.tagName === "CANVAS") g = n.getContext("2d", { willReadFrequently: true });
+    else { const c = document.createElement("canvas"); c.width = n.naturalWidth; c.height = n.naturalHeight; g = c.getContext("2d", { willReadFrequently: true }); g.drawImage(n, 0, 0); }
+    if (!g || !w || !h) return null;
+    const d = g.getImageData(Math.max(0, px), Math.max(0, py), 1, 1).data;
+    if (d[3] < 40) return null; // transparente: se mira lo de abajo
+    return "#" + [d[0], d[1], d[2]].map(v => v.toString(16).padStart(2, "0")).join("").toUpperCase();
+  };
   let hex = null;
-  try {
-    const d = cv.getContext("2d", { willReadFrequently: true }).getImageData(Math.floor((e.clientX - r.left) * cv.width / r.width), Math.floor((e.clientY - r.top) * cv.height / r.height), 1, 1).data;
-    hex = "#" + [d[0], d[1], d[2]].map(v => v.toString(16).padStart(2, "0")).join("").toUpperCase();
-  } catch (err) { console.warn(err); }
+  for (const n of [...under.filter(n => !n.closest(".canvasWrapper")), cv].filter(Boolean)) {
+    try { hex = sample(n); } catch (err) { console.warn(err); }
+    if (hex) break;
+  }
   if (!hex) { toast("No pude tomar ese color"); return; }
   const p = R.toolPrefs[t]; if (!p) return;
   p.color = hex; store.setPref("tools", R.toolPrefs);
@@ -4799,7 +5073,9 @@ async function eraseStampParts(pageIndex, pageDiv, screen, radPx) {
   markDirty(); return true;
 }
 function eraseWholeAt(x, y) {
-  const target = document.elementsFromPoint(x, y).find(n => n.closest?.(".annotationEditorLayer .editor, .annotationEditorLayer [id^='pdfjs_internal_editor_']"));
+  // "Solo resaltado": borra el resaltado y deja lo escrito debajo
+  const sel = R.erase.only ? ".annotationEditorLayer .highlightEditor" : ".annotationEditorLayer .editor, .annotationEditorLayer [id^='pdfjs_internal_editor_']";
+  const target = document.elementsFromPoint(x, y).find(n => n.closest?.(sel));
   const node = target?.closest(".annotationEditorLayer [id^='pdfjs_internal_editor_']");
   const ed = node && R.ui.getEditor(node.id);
   if (ed) { R.ui.setSelected(ed); R.ui.delete(); toast("Borrado · puedes deshacerlo"); markDirty(); }
@@ -4966,7 +5242,8 @@ function upFontChip(mk, pick) {
 }
 const DECO_CTX = { openSheet, closeSheet, el, toast, colorWheel, store, downloadBlob, icon: n => icon(n), upFontChip,
   addImage: (f, o) => f && addStamp(f, "Muévelo o agrándalo. Toca Tipear para terminar. Después: mantenlo apretado para moverlo.", o?.width),
-  searchImages: q => imageSearchSheet({ el, openSheet, closeSheet, toast, busy, pick: f => DECO_CTX.addImage(f) }, q, "sinfondo") };
+  searchImages: q => imageSearchSheet({ el, openSheet, closeSheet, toast, busy, pick: f => DECO_CTX.addImage(f) }, q, "sinfondo"),
+  cutout: f => cutoutSticker(DECO_CTX, f) };
 function addMenu() {
   openSheet("Insertar", [
     menuItem("i-addpage", "Agregar hojas", () => addPagesSheet(), { sub: "Lisas, rayadas, plantillas, de otro PDF o una imagen" }),
@@ -4981,6 +5258,108 @@ function addMenu() {
     menuItem("i-pen", "Mis formas", () => myShapesSheet(DECO_CTX), { sub: "Dibuja tu forma, rellénala, guárdala o bájala. También sube SVG" }),
     menuItem("i-book", "Bloques", () => blocksSheet(), { sub: "Un mapa mental, una lista con casillas y más, sacados de las plantillas" }),
     menuItem("i-sticker", "Cinta", () => tapeSheet(DECO_CTX), { sub: "Washi tape con rayas, lunares, cuadrillé o tu diseño" }),
+    menuItem("i-qr", "Código QR", () => qrMenu(), { sub: "Crea uno para pegar en la hoja o lee uno" }),
+  ]);
+}
+/* ---------- links: tocar un sticker, una imagen o un texto y que abra una página web u otra hoja ---------- */
+async function linkForHit(hit) {
+  const ed = await editorForHit(hit);
+  if (!ed) { await backToType(); return; }
+  const rect = [ed.x, ed.y, ed.width, ed.height], page = hit.page;
+  R.ui.unselectAll?.();
+  await backToType();
+  linkSheet(page, rect);
+}
+function linkSheet(pageIndex, rect) {
+  const N = R.viewer.pagesCount;
+  let kind = "web";
+  const url = el("input", { type: "url", placeholder: "https://…", autocomplete: "off", inputmode: "url" });
+  const pg = el("input", { type: "number", min: "1", max: String(N), placeholder: `De 1 a ${N}`, inputmode: "numeric" });
+  const webBox = el("label", { class: "field" }, "Página web", url), pageBox = el("label", { class: "field", hidden: true }, "Número de hoja", pg);
+  const seg = el("div", { class: "seg" }, ...[["web", "A una página web"], ["hoja", "A otra hoja"]].map(([k, t]) => el("button", { "data-k": k, text: t, "aria-pressed": String(k === kind), onclick: () => {
+    kind = k; seg.querySelectorAll("button").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.k === kind)));
+    webBox.hidden = kind !== "web"; pageBox.hidden = kind !== "hoja"; (kind === "web" ? url : pg).focus(); } })));
+  openSheet("Link", [
+    el("p", { class: "muted small-hint", text: "Al tocarlo se abre. Si después lo mueves, vuelve a ponerle el link." }),
+    seg, webBox, pageBox,
+    el("div", { class: "row end", style: "flex-wrap:wrap" },
+      el("button", { class: "btn ghost small danger", onclick: () => { closeSheet(); runPageOp("removeLinks", [rect], pageIndex + 1, res => res.count ? "Link quitado" : "No tenía link", pageIndex); } }, "Quitar link"),
+      el("button", { class: "btn small", onclick: () => {
+        let target;
+        if (kind === "web") {
+          let u = url.value.trim(); if (!u) { toast("Escribe la página web"); return; }
+          if (!/^[a-z][a-z0-9+.-]*:/i.test(u)) u = "https://" + u;
+          if (!/^(https?|mailto|tel):/i.test(u)) { toast("Esa dirección no se puede usar"); return; }
+          target = { url: u };
+        } else {
+          const n = parseInt(pg.value, 10); if (!(n >= 1 && n <= N)) { toast(`Elige una hoja de 1 a ${N}`); return; }
+          target = { page: n };
+        }
+        closeSheet();
+        runPageOp("addLink", [rect, target], pageIndex + 1, target.url ? "Listo: al tocarlo se abre la página" : `Listo: al tocarlo va a la hoja ${target.page}`, pageIndex);
+      } }, "Guardar")),
+  ]);
+  setTimeout(() => url.focus(), 200);
+}
+/* ---------- códigos QR ---------- */
+function qrMenu() {
+  openSheet("Código QR", [
+    menuItem("i-qr", "Crear un QR", () => qrCreateSheet(), { sub: "De un link o un texto, para pegarlo en la hoja" }),
+    menuItem("i-scan", "Leer con la cámara", () => qrRead("camara"), { keep: true }),
+    menuItem("i-image", "Leer de una foto", () => qrRead("foto"), { keep: true }),
+    R.viewer ? menuItem("i-file", "Leer de esta hoja", () => qrRead("hoja"), { keep: true, sub: "Si la hoja tiene un QR impreso" }) : null,
+  ]);
+}
+function qrCreateSheet(text = "") {
+  const inp = el("input", { type: "text", value: text, placeholder: "https://… o un texto", autocomplete: "off" });
+  let color = "#2F2A36";
+  const prev = el("div", { class: "qr-prev" });
+  const show = async () => { const t = inp.value.trim(); if (!t) { prev.replaceChildren(); return; } try { const c = await qrCanvas(t, { color, px: 5 }); c.className = "qr-cv"; prev.replaceChildren(c); } catch { prev.replaceChildren(el("p", { class: "muted small-hint", text: "Es demasiado largo para un QR" })); } };
+  inp.oninput = show;
+  const colors = el("div", { class: "swatches" }, ...["#2F2A36", "#6B4D84", "#9A72B5", "#E06C5A", "#4F8DBF", "#6E9E6A"].map(c => el("button", { class: "sw", "data-c": c, style: `background:${c}`, "aria-label": "Color " + c, "aria-pressed": String(c === color),
+    onclick: () => { color = c; colors.querySelectorAll(".sw").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.c === c))); show(); } })));
+  openSheet("Crear un QR", [
+    el("label", { class: "field" }, "Link o texto", inp), colors, prev,
+    el("div", { class: "row end" }, el("button", { class: "btn small", onclick: async () => {
+      const t = inp.value.trim(); if (!t) { toast("Escribe el link o el texto"); return; }
+      let c; try { c = await qrCanvas(t, { color, px: 12 }); } catch { toast("Es demasiado largo para un QR"); return; }
+      const file = new File([await new Promise(r => c.toBlob(r, "image/png"))], "qr.png", { type: "image/png" });
+      closeSheet();
+      if (!R.viewer) { downloadBlob(file, "codigo-qr.png"); return; }
+      await addStamp(file, "Muévelo o agrándalo. Para que también se pueda tocar, mantenlo apretado y elige Link.", 0.25);
+    } }, R.viewer ? "Ponerlo en la hoja" : "Descargar")),
+  ]);
+  show(); setTimeout(() => inp.focus(), 200);
+}
+async function qrRead(from) {
+  let text = null;
+  if (from === "camara") {
+    const r = await scanQrCamera({ el, icon });
+    if (!r) return;
+    if (r.err) { toast(r.err === "denied" ? "La app no tiene permiso para usar la cámara" : "No encontré una cámara. Prueba con una foto", 4000); return; }
+    text = r.text;
+  } else if (from === "foto") {
+    const f = await pickImageFile(); if (!f) return;
+    busy(true, "Buscando el QR…");
+    try { const bmp = await createImageBitmap(f); text = await readQr(bmp); } catch (e) { console.warn(e); } finally { busy(false); }
+  } else {
+    const n = R.viewer.currentPageNumber, cv = pageEl(n)?.querySelector(".canvasWrapper canvas");
+    busy(true, "Buscando el QR…");
+    try {
+      const pd = await R.pdf.getPage(n), vp = pd.getViewport({ scale: 2.5 });
+      const c = document.createElement("canvas"); c.width = Math.round(vp.width); c.height = Math.round(vp.height);
+      const g = c.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height);
+      await pd.render({ canvasContext: g, canvas: c, viewport: vp }).promise;
+      text = await readQr(c) || (cv ? await readQr(cv) : null);
+    } catch (e) { console.warn(e); } finally { busy(false); }
+  }
+  if (!text) { toast("No encontré ningún código QR", 3200); return; }
+  const isUrl = /^https?:\/\//i.test(text);
+  openSheet("Código QR", [
+    el("p", { class: "qr-text", text }),
+    el("div", { class: "row end", style: "flex-wrap:wrap" },
+      el("button", { class: "btn ghost small", onclick: async () => { try { await navigator.clipboard.writeText(text); toast("Copiado"); } catch { toast("No se pudo copiar"); } } }, "Copiar"),
+      isUrl ? el("a", { class: "btn small", href: text, target: "_blank", rel: "noopener" }, "Abrir") : null),
   ]);
 }
 /* ---------- marcos para fotos ---------- */
@@ -5648,6 +6027,7 @@ function showTurnPill(hit) {
     el("div", { class: "turn-layers" },
       el("button", { class: "btn ghost small", onclick: async () => { hideTurnPill(); await restack(hit, true); } }, "Al frente"),
       el("button", { class: "btn ghost small", onclick: async () => { hideTurnPill(); await restack(hit, false); } }, "Atrás"),
+      el("button", { class: "btn ghost small", onclick: async () => { hideTurnPill(); await linkForHit(hit); } }, icon("i-link"), "Link"),
       el("button", { class: "btn ghost small danger", onclick: async () => { hideTurnPill(); await deleteHit(hit); } }, "Borrar")),
     el("div", { class: "row end" },
       el("button", { class: "btn ghost small", onclick: () => hideTurnPill() }, "Cancelar"),
@@ -6089,12 +6469,57 @@ function dragGuide(pageDiv, axis, guide, e) {
   };
   addEventListener("pointermove", mv, true); addEventListener("pointerup", up, true); addEventListener("pointercancel", up, true);
 }
+/* todas las hojas en cuadrícula, con filtros: las que tienen pestaña (de un color), notas, audios, videos o tarjetas */
+async function pagesGridSheet() {
+  if (!R.viewer) return;
+  const pdf = R.pdf, total = R.viewer.pagesCount, m = R.meta;
+  const by = key => new Set((m[key] || []).map(x => x.page));
+  const marks = by("bookmarks"), audios = by("audios"), videos = by("videos"), cards = by("cards");
+  const notes = new Set();
+  const colors = [...new Set((m.bookmarks || []).map(b => b.color).filter(Boolean))];
+  let filter = "todas";
+  const grid = el("div", { class: "sort-grid pg-grid" });
+  const cardsEls = [];
+  for (let i = 1; i <= total; i++) {
+    const c = el("button", { class: "sort-card pg-card", "data-p": String(i), onclick: () => { closeSheet(); R.viewer.currentPageNumber = i; } },
+      el("div", { class: "ph" }), el("span", { text: String(i) }));
+    cardsEls.push(c); grid.append(c);
+  }
+  const FILTERS = [["todas", "Todas"], ["pestana", "Con pestaña"], ["notas", "Con notas"], ["audio", "Con audio"], ["video", "Con video"], ["tarjeta", "Con tarjetas"]];
+  const pass = p => filter === "todas" ? true : filter === "pestana" ? marks.has(p) : filter === "notas" ? notes.has(p) : filter === "audio" ? audios.has(p)
+    : filter === "video" ? videos.has(p) : filter === "tarjeta" ? cards.has(p) : filter.startsWith("color:") ? (m.bookmarks || []).some(b => b.page === p && b.color === filter.slice(6)) : true;
+  const empty = el("p", { class: "muted small-hint", hidden: true, text: "Ninguna hoja con eso." });
+  const apply = () => {
+    let n = 0;
+    for (const c of cardsEls) { const ok = pass(+c.dataset.p); c.hidden = !ok; if (ok) n++; }
+    empty.hidden = n > 0;
+    chips.querySelectorAll(".chip").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.k === filter)));
+  };
+  const chips = el("div", { class: "chips" },
+    ...FILTERS.map(([k, t]) => el("button", { class: "chip", "data-k": k, text: t, onclick: () => { filter = k; apply(); } })),
+    ...colors.map(c => el("button", { class: "chip", "data-k": "color:" + c, "aria-label": "Pestañas de este color", onclick: () => { filter = "color:" + c; apply(); } }, el("i", { class: "tag-dot", style: `background:${c}` }))));
+  openSheet("Todas las hojas", [chips, empty, grid]);
+  apply();
+  // notas y comentarios guardados en las hojas (se buscan de a poco)
+  (async () => {
+    for (let i = 1; i <= total; i++) {
+      if (pdf !== R.pdf || !grid.isConnected) return;
+      try { const an = await (await pdf.getPage(i)).getAnnotations(); if (an.some(a => a.subtype === "FreeText" || a.subtype === "Text")) notes.add(i); } catch {}
+    }
+    if (filter === "notas") apply();
+  })();
+  for (const c of cardsEls) {
+    if (pdf !== R.pdf || !grid.isConnected) break;
+    try { const pg = await pdf.getPage(+c.dataset.p); c.querySelector(".ph").replaceChildren(el("img", { src: await renderThumb(pg, 110), alt: "" })); } catch {}
+  }
+}
 function sheetsMenu() {
   openSheet("Hojas", [
     menuItem("i-palette", "Portada y hojas", () => coverAndPagesSheet(), { sub: "Cambiar la portada, sumar hojas y cómo se abre" }),
     menuItem("i-v-fijar", "Abrir siempre en…", () => openViewSheet(R.meta), { sub: R.meta?.openView ? OPEN_VIEWS.find(x => x[0] === R.meta.openView)[1] : "La última vista que usaste en este cuaderno" }),
     menuItem("i-book", "Contratapa", () => backCoverSheet(), { sub: R.meta?.backMade ? "Cambiarla o quitarla" : "Una tapa de atrás, como la portada pero sin el nombre" }),
     menuItem("i-side", "Ordenar hojas", () => sortSheet(), { sub: "Mantén apretada una hoja y arrástrala a su lugar" }),
+    menuItem("i-v-doble", "Ver todas las hojas", () => pagesGridSheet(), { sub: "En cuadrícula. Filtra las que tienen pestaña, notas, audios o tarjetas" }),
     menuItem("i-book", "Unir con otro cuaderno", () => joinSheet(), { sub: "Sus hojas se suman al final de este" }),
     menuItem("i-file", "Separar en un cuaderno nuevo", () => splitSheet(), { sub: "Copia las hojas que elijas a un cuaderno aparte" }),
     R.meta?.bleedTrimmed
@@ -6158,13 +6583,15 @@ async function exportSheet(keep = {}) {
   const wmBox = el("div", { class: "wm-box", hidden: !wm.on }, await markChooser(wm.id, v => { wm.id = v; }, back));
   wmOn.onchange = () => { wm.on = wmOn.checked; wmBox.hidden = !wm.on; };
   const comp = el("input", { type: "checkbox" }); comp.checked = !!(await store.getPref("compressPdf", false));
-  const remember = () => { store.setPref("watermark", { ...wm }); store.setPref("compressPdf", comp.checked); };
-  const go = how => { remember(); closeSheet(); exportPdf(how, { name: name.value.trim() || R.meta.name, pages: pages(), compress: comp.checked }); };
+  const flat = el("input", { type: "checkbox" }); flat.checked = !!(await store.getPref("flattenPdf", false));
+  const remember = () => { store.setPref("watermark", { ...wm }); store.setPref("compressPdf", comp.checked); store.setPref("flattenPdf", flat.checked); };
+  const go = how => { remember(); closeSheet(); exportPdf(how, { name: name.value.trim() || R.meta.name, pages: pages(), compress: comp.checked, flatten: flat.checked }); };
   openSheet("Exportar", [
     el("label", { class: "field" }, "Nombre del archivo", name),
     el("div", { class: "field" }, "Hojas", chips), fromTo,
     el("label", { class: "check-row" }, wmOn, el("span", { text: "Agregar marca de agua" })), wmBox,
     el("label", { class: "check-row" }, comp, el("span", { text: "Comprimir (las fotos pesan menos)" })),
+    el("label", { class: "check-row" }, flat, el("span", { text: "Aplanado: dibujos, textos y stickers quedan fijos en la hoja" })),
     menuItem("i-download", "Descargar PDF", () => go("download"), { keep: true }),
     navigator.canShare ? menuItem("i-export", "Compartir", () => go("share"), { keep: true }) : null,
     menuItem("i-file", "Imprimir", () => { closeSheet(); printDialog(); }, { keep: true }),
@@ -6179,7 +6606,7 @@ async function exportSheet(keep = {}) {
       exportForPrint("imprenta", a, b, nm, mm);
     }, { keep: true, sub: "Con sangrado y marcas de corte. Eliges los milímetros" }),
     menuItem("i-image", "Esta hoja como imagen", () => { closeSheet(); pageAsImage(cur); }, { keep: true }),
-    menuItem("i-v-revista", "Flipbook", () => { const [a, b] = pages(); remember(); closeSheet(); exportFlipbook(a, b, name.value.trim() || R.meta.name); },
+    menuItem("i-v-revista", "Flipbook", () => { const [a, b] = pages(); remember(); const nm = name.value.trim() || R.meta.name; menuGo(() => flipbookSheet(a, b, nm)); },
       { keep: true, sub: "Un archivo que se abre en el navegador, con la hoja curva y flechas" }),
     menuItem("i-play", "Video pasando las hojas", () => { const [a, b] = pages(); remember(); const nm = name.value.trim() || R.meta.name; menuGo(() => videoSheet({ from: a, to: b, name: nm })); },
       { keep: true, sub: "Para reels o para mostrar tu cuaderno" }),
@@ -6228,23 +6655,43 @@ async function shareOrDownload(file, title) {
   if (webShare || nativeShare || video) {
     openSheet(title, [
       el("p", { class: "muted", text: file.name }),
+      // el cartel queda abierto: se puede descargar y también mandar al Editor; se cierra con OK
       el("div", { class: "row end", style: "flex-wrap:wrap" },
-        el("button", { class: "btn ghost small", onclick: () => { closeSheet(); downloadBlob(file, file.name); } }, nativeSave() ? "Guardar en el celu" : "Descargar"),
-        webShare || nativeShare ? el("button", { class: "btn ghost small", onclick: () => { closeSheet();
+        el("button", { class: "btn ghost small", onclick: () => { downloadBlob(file, file.name); if (!nativeSave()) toast("Descargado: " + file.name); } }, nativeSave() ? "Guardar en el celu" : "Descargar"),
+        webShare || nativeShare ? el("button", { class: "btn ghost small", onclick: () => {
           if (webShare) navigator.share({ files: [file], title: R.meta?.name || file.name }).catch(() => {});
           else shareOnPhone(file, file.name).catch(e => toast("No se pudo compartir: " + e.message, 4000)); } }, "Compartir") : null,
-        video ? el("button", { class: "btn small", onclick: () => { closeSheet(); sendToEditor(file); } }, "Mandar al Editor") : null),
+        video ? el("button", { class: "btn ghost small", onclick: () => sendToEditor(file) }, "Mandar al Editor") : null,
+        el("button", { class: "btn small", onclick: () => closeSheet() }, "OK")),
     ]);
   } else { downloadBlob(file, file.name); if (!nativeSave()) toast("Descargado: " + file.name); }
 }
-async function exportFlipbook(a, b, nm) {
+// en las exportaciones con hojas que pasan: como revista o libro (a doble hoja) o de a una
+const bookCheck = on => {
+  const c = el("input", { type: "checkbox" }); c.checked = on !== false;
+  return [c, el("label", { class: "check-row" }, c, el("span", { text: "Como revista o libro (recomendado)" }))];
+};
+// la contratapa por dentro es blanca: solo cuando entra en lo exportado y se ve a doble hoja
+const innerBackOf = (b, book) => !!R.meta?.backMade && book !== false && b === R.viewer?.pagesCount;
+async function flipbookSheet(a, b, nm) {
+  const pref = (await store.getPref("videoOpts", null)) || {};
+  const [book, bookRow] = bookCheck(pref.book);
+  openSheet("Flipbook", [
+    bookRow,
+    el("p", { class: "muted small-hint", text: "A doble hoja se ve mejor, aunque tu cuaderno esté en otra vista." }),
+    el("div", { class: "row end" }, el("button", { class: "btn small", onclick: () => {
+      store.setPref("videoOpts", { ...pref, book: book.checked }); closeSheet(); exportFlipbook(a, b, nm, book.checked);
+    } }, "Armar flipbook")),
+  ]);
+}
+async function exportFlipbook(a, b, nm, book = true) {
   busy(true, "Preparando el flipbook…");
   try {
     const cvs = await exportPageImages(a, b, 1000, (i, n) => busy(true, `Preparando el flipbook… hoja ${i} de ${n}`));
     const urls = cvs.map(c => c.toDataURL("image/jpeg", 0.82));
     let sound = "";
     try { const r = await fetch("sonidos/pasar-hoja.mp3"); if (r.ok) sound = await blobToDataUrl(await r.blob()); } catch {}
-    const html = flipbookHtml(nm, urls, sound, "#EFEAF0", false);
+    const html = flipbookHtml(nm, urls, sound, "#EFEAF0", false, { single: !book, innerBack: innerBackOf(b, book) });
     const fname = safeName(nm).replace(/\.pdf$/i, "") + "-flipbook.html";
     busy(false);
     await shareOrDownload(new File([html], fname, { type: "text/html" }), "Flipbook listo");
@@ -6255,12 +6702,12 @@ async function exportFlipbook(a, b, nm) {
 const VIDEO_SIZES = [["cuaderno", "Solo el cuaderno", 0, 0], ["vertical", "Vertical (reels)", 1080, 1920], ["cuadrado", "Cuadrado", 1080, 1080], ["horizontal", "Horizontal", 1920, 1080]];
 // "Solo el cuaderno": el cuadro mide lo mismo que el cuaderno abierto, en alta resolución y sin fondo de color
 const VIDEO_PAGE_W = 1100;
-function videoDims(size, cvs, scale = 1) {
+function videoDims(size, cvs, scale = 1, single = false) {
   const v = VIDEO_SIZES.find(x => x[0] === size) || VIDEO_SIZES[1];
-  if (v[0] !== "cuaderno") return { VW: v[2], VH: v[3], bg: "#EFEAF0", margin: 0.05, pageW: Math.min(1400, Math.round(Math.min(v[2] * 0.45, v[3] * 0.9 / 1.3) * 2)) };
+  if (v[0] !== "cuaderno") return { VW: v[2], VH: v[3], bg: "#EFEAF0", margin: 0.05, pageW: Math.min(1400, Math.round(Math.min(v[2] * 0.45 * (single ? 2 : 1), v[3] * 0.9 / 1.3) * 2)) };
   const p = cvs?.[0], a = p ? p.height / p.width : 1.414, pw = VIDEO_PAGE_W * scale, m = 0.025;
   const even = x => Math.round(x / 2) * 2;
-  const VW = even(2 * pw / (1 - 2 * m)), VH = even(pw * a + 2 * m * VW);
+  const VW = even((single ? 1 : 2) * pw / (1 - 2 * m)), VH = even(pw * a + 2 * m * VW);
   return { VW, VH, bg: "#FFFFFF", margin: m, pageW: VIDEO_PAGE_W };
 }
 async function videoSheet({ from, to, name, tour = null }) {
@@ -6278,9 +6725,11 @@ async function videoSheet({ from, to, name, tour = null }) {
   const holdTxt = () => `${(+holdR.value).toLocaleString("es-AR")} s`;
   const holdOut = el("small", { text: holdTxt() }); holdR.oninput = () => { holdOut.textContent = holdTxt(); };
   const vary = el("input", { type: "checkbox" }); vary.checked = !!pref.vary;
+  const [book, bookRow] = bookCheck(pref.book);
   const paceOf = () => ({ turn: VIDEO_PACE[speed].turn, hold: Math.round(+holdR.value * 1000), vary: vary.checked });
   openSheet(tour ? "Video del recorrido" : "Video pasando las hojas", [
     el("div", { class: "field" }, "Formato", chips),
+    bookRow,
     el("div", { class: "field" }, "Velocidad al pasar la hoja", speeds),
     tour ? null : el("div", { class: "field" }, "Pausa en cada hoja", el("div", { class: "fid-row" }, holdR, holdOut)),
     tour ? null : el("label", { class: "check-row" }, vary, el("span", { text: "Ritmo variado, como hojeando a mano" })),
@@ -6288,8 +6737,8 @@ async function videoSheet({ from, to, name, tour = null }) {
     el("label", { class: "check-row" }, transp, el("span", { text: "Sin fondo (para mockups)" })),
     el("p", { class: "muted small-hint", text: "Deja la app abierta hasta que termine." }),
     el("div", { class: "row end" }, el("button", { class: "btn small", onclick: () => {
-      store.setPref("videoOpts", { size, sound: snd.checked, transp: transp.checked, speed, hold: +holdR.value, vary: vary.checked }); closeSheet();
-      recordVideo({ from, to, name, size, sound: snd.checked, tour, transp: transp.checked, pace: paceOf() });
+      store.setPref("videoOpts", { size, sound: snd.checked, transp: transp.checked, speed, hold: +holdR.value, vary: vary.checked, book: book.checked }); closeSheet();
+      recordVideo({ from, to, name, size, sound: snd.checked, tour, transp: transp.checked, pace: paceOf(), book: book.checked });
     } }, "Grabar video")),
   ]);
 }
@@ -6365,7 +6814,8 @@ async function encodeSoundTrack(snd, frames, FPS, add) {
   await aenc.flush(); aenc.close();
   if (err) throw err;
 }
-async function buildVideoTransparent({ from, to, name, size, sound, tour, pace = VIDEO_PACE.normal }) {
+async function buildVideoTransparent({ from, to, name, size, sound, tour, pace = VIDEO_PACE.normal, book = true }) {
+  const single = !book, fbx = { single, innerBack: innerBackOf(to, book), count: to - from + 1 };
   const findCfg = async (w, h) => {
     for (const codec of ["vp09.00.50.08", "vp09.00.41.08", "vp09.00.40.08", "vp8"]) {
       const c = { codec, width: w, height: h, bitrate: Math.round(Math.min(16e6, w * h * 30 * 0.15)), framerate: 30 };
@@ -6375,10 +6825,10 @@ async function buildVideoTransparent({ from, to, name, size, sound, tour, pace =
   };
   const { Muxer, ArrayBufferTarget } = await import("../vendor/webm-muxer.mjs");
   busy(true, "Preparando las hojas…");
-  const cvs = await exportPageImages(from, to, videoDims(size).pageW, (i, n) => busy(true, `Preparando las hojas… ${i} de ${n}`));
+  const cvs = await exportPageImages(from, to, videoDims(size, null, 1, single).pageW, (i, n) => busy(true, `Preparando las hojas… ${i} de ${n}`));
   let dims = null, vcfg = null;
   for (const sc of [1, 0.85, 0.7, 0.55]) {
-    dims = videoDims(size, cvs, sc); vcfg = await findCfg(dims.VW, dims.VH);
+    dims = videoDims(size, cvs, sc, single); vcfg = await findCfg(dims.VW, dims.VH);
     if (vcfg || size !== "cuaderno") break;
   }
   if (!vcfg) { busy(false); return false; }
@@ -6386,7 +6836,7 @@ async function buildVideoTransparent({ from, to, name, size, sound, tour, pace =
   const canvas = document.createElement("canvas");
   canvas.getContext("2d", { willReadFrequently: true }); // se lee cada cuadro para sacar la transparencia
   let clock = 0;
-  const fb = FlipBook(canvas, cvs, { bg: null, margin: dims.margin, clock: () => clock, arc: false });
+  const fb = FlipBook(canvas, cvs, { bg: null, margin: dims.margin, clock: () => clock, arc: false, ...fbx });
   fb.resize(VW, VH, 1);
   // colores (sobre un tono oscuro como la sombra, así la sombra no se aclara) y la transparencia
   // directo como luminancia (Y de 0 a 255), sin pasar por la conversión de color que la achica
@@ -6445,7 +6895,8 @@ async function buildVideoTransparent({ from, to, name, size, sound, tour, pace =
   await shareOrDownload(new File([target.buffer], fname, { type: "video/webm" }), "Video sin fondo listo");
   return true;
 }
-async function buildVideoOffline({ from, to, name, size, sound, tour, pace = VIDEO_PACE.normal }) {
+async function buildVideoOffline({ from, to, name, size, sound, tour, pace = VIDEO_PACE.normal, book = true }) {
+  const single = !book, fbx = { single, innerBack: innerBackOf(to, book), count: to - from + 1 };
   const vcodecs = ["avc1.640033", "avc1.4d0033", "avc1.420033", "avc1.640028", "avc1.4d0028", "avc1.420028", "avc1.42e01f"];
   const findCfg = async (w, h) => {
     for (const codec of vcodecs) {
@@ -6454,21 +6905,21 @@ async function buildVideoOffline({ from, to, name, size, sound, tour, pace = VID
     }
     return null;
   };
-  if (size !== "cuaderno") { const d = videoDims(size); if (!(await findCfg(d.VW, d.VH))) return false; }
+  if (size !== "cuaderno") { const d = videoDims(size, null, 1, single); if (!(await findCfg(d.VW, d.VH))) return false; }
   const { Muxer, ArrayBufferTarget } = await import("../vendor/mp4-muxer.mjs");
   busy(true, "Preparando las hojas…");
-  const cvs = await exportPageImages(from, to, videoDims(size).pageW, (i, n) => busy(true, `Preparando las hojas… ${i} de ${n}`));
+  const cvs = await exportPageImages(from, to, videoDims(size, null, 1, single).pageW, (i, n) => busy(true, `Preparando las hojas… ${i} de ${n}`));
   // si el celu no puede codificar tan grande, se achica hasta que entre
   let dims = null, vcfg = null;
   for (const sc of [1, 0.85, 0.7, 0.55]) {
-    dims = videoDims(size, cvs, sc); vcfg = await findCfg(dims.VW, dims.VH);
+    dims = videoDims(size, cvs, sc, single); vcfg = await findCfg(dims.VW, dims.VH);
     if (vcfg || size !== "cuaderno") break;
   }
   if (!vcfg) { busy(false); return false; }
   const { VW, VH } = dims;
   const canvas = document.createElement("canvas");
   let clock = 0;
-  const fb = FlipBook(canvas, cvs, { bg: dims.bg, margin: dims.margin, clock: () => clock, arc: false });
+  const fb = FlipBook(canvas, cvs, { bg: dims.bg, margin: dims.margin, clock: () => clock, arc: false, ...fbx });
   fb.resize(VW, VH, 1);
   const seg = videoTimeline(fb, tour, from, cvs.length, pace);
   const total = seg.reduce((t, x) => t + (x.hold || 0) + (x.ms || 0), 0);
@@ -6540,13 +6991,14 @@ async function buildVideoOffline({ from, to, name, size, sound, tour, pace = VID
   await shareOrDownload(new File([target.buffer], fname, { type: "video/mp4" }), "Video listo");
   return true;
 }
-async function recordVideoLive({ from, to, name, size, sound, tour, pace = VIDEO_PACE.normal }) {
+async function recordVideoLive({ from, to, name, size, sound, tour, pace = VIDEO_PACE.normal, book = true }) {
+  const single = !book, fbx = { single, innerBack: innerBackOf(to, book), count: to - from + 1 };
   if (!window.MediaRecorder || !HTMLCanvasElement.prototype.captureStream) { toast("Este navegador no puede grabar video", 4000); return; }
   busy(true, "Preparando las hojas…");
   let cvs;
-  try { cvs = await exportPageImages(from, to, Math.min(1000, videoDims(size).pageW), (i, n) => busy(true, `Preparando las hojas… ${i} de ${n}`)); }
+  try { cvs = await exportPageImages(from, to, Math.min(1000, videoDims(size, null, 1, single).pageW), (i, n) => busy(true, `Preparando las hojas… ${i} de ${n}`)); }
   catch (e) { busy(false); toast("No se pudo: " + e.message, 4000); return; }
-  const dims = videoDims(size, cvs, size === "cuaderno" ? 0.8 : 1), { VW, VH } = dims;
+  const dims = videoDims(size, cvs, size === "cuaderno" ? 0.8 : 1, single), { VW, VH } = dims;
   const canvas = el("canvas", { class: "rec-canvas" });
   document.body.append(canvas);
   let ac = null, buf = null, dest = null;
@@ -6557,7 +7009,7 @@ async function recordVideoLive({ from, to, name, size, sound, tour, pace = VIDEO
     } catch { buf = null; }
   }
   const ding = () => { if (!buf) return; const src = ac.createBufferSource(); src.buffer = buf; const g = ac.createGain(); g.gain.value = 0.7; src.connect(g).connect(dest); src.start(); };
-  const fb = FlipBook(canvas, cvs, { bg: dims.bg, margin: dims.margin, onTurn: ding, arc: false });
+  const fb = FlipBook(canvas, cvs, { bg: dims.bg, margin: dims.margin, onTurn: ding, arc: false, ...fbx });
   fb.resize(VW, VH, 1);
   const stream = canvas.captureStream(30);
   if (dest) for (const t of dest.stream.getAudioTracks()) stream.addTrack(t);
@@ -6759,6 +7211,27 @@ async function currentBytes() {
   // las imágenes quedan detrás o delante de lo escrito, también en el PDF que sale de la app
   try { return (await pageOp("stampLayers", bytes.slice(), R.meta.fronts || [])).bytes; } catch (e) { console.warn(e); return bytes; }
 }
+/* cómo cambia cada número de hoja con una operación (null: la hoja se borró) */
+function pageMapFor(op, extra, index, before, res) {
+  const added = op === "insertBlank" ? (res.count || extra[1] || 1) : op === "insertPdf" ? (res.count || 0)
+    : op === "duplicateFull" || op === "duplicateBlank" ? (extra[0] || 1) : 0;
+  if (added) return p => p > index + 1 ? p + added : p;
+  if (op === "deletePage") return p => p === index + 1 ? null : p > index + 1 ? p - 1 : p;
+  if (op === "deletePages") { const idx = extra[0]; return p => idx.includes(p - 1) ? null : p - idx.filter(i => i < p - 1).length; }
+  if (op === "movePage") {
+    const from = index, to = Math.max(0, Math.min(extra[0], before - 1));
+    return p => { const i = p - 1; if (i === from) return to + 1; if (from < to && i > from && i <= to) return p - 1; if (from > to && i >= to && i < from) return p + 1; return p; };
+  }
+  if (op === "reorderPages") { const order = extra[0]; return p => order.indexOf(p - 1) + 1 || null; }
+  return null;
+}
+function remapPageData(map) {
+  if (!map || !R.meta) return;
+  for (const key of ["bookmarks", "audios", "videos", "cards"]) {
+    const list = R.meta[key]; if (!Array.isArray(list) || !list.length) continue;
+    R.meta[key] = list.map(x => ({ ...x, page: map(x.page) })).filter(x => x.page != null);
+  }
+}
 async function runPageOp(op, extra, gotoPage, okMsg, at = null) {
   if (!R.viewer) return;
   const index = at ?? R.viewer.currentPageNumber - 1;
@@ -6777,8 +7250,13 @@ async function runPageOp(op, extra, gotoPage, okMsg, at = null) {
       : op === "setFieldSize" ? [bytes, extra[0], extra[1]]
       : op === "setBackCover" ? [bytes, extra[0], extra[1]]
       : op === "duplicateFull" || op === "duplicateBlank" ? [bytes, index, extra[0] || 1]
+      : op === "addLink" ? [bytes, index, extra[0], extra[1]]
+      : op === "removeLinks" ? [bytes, index, extra[0] || null]
       : [bytes, index];
+    const before = R.viewer.pagesCount;
     const res = await pageOp(op, ...args);
+    // pestañas, audios, videos y tarjetas siguen en su hoja aunque se agreguen, borren o muevan hojas
+    remapPageData(pageMapFor(op, extra, index, before, res));
     await store.putFile(R.meta.id, res.bytes);
     R.meta.updated = Date.now();
     await store.putDoc(R.meta);
@@ -6994,7 +7472,6 @@ async function sortSheet() {
         closeSheet();
         if (order.every((v, i) => v === i)) return;
         const cur = R.viewer.currentPageNumber - 1;
-        if (R.meta.bookmarks?.length) { for (const b of R.meta.bookmarks) b.page = order.indexOf(b.page - 1) + 1; await store.putDoc(R.meta); }
         runPageOp("reorderPages", [order], order.indexOf(cur) + 1, "Hojas ordenadas");
       } }, "Guardar orden")),
   ]);
@@ -7005,7 +7482,7 @@ async function sortSheet() {
   }
 }
 
-async function exportPdf(how, { name: nm = null, pages = null, compress = false } = {}) {
+async function exportPdf(how, { name: nm = null, pages = null, compress = false, flatten = false } = {}) {
   busy(true, "Preparando tu PDF…");
   try {
     R.dirty = true;
@@ -7015,6 +7492,10 @@ async function exportPdf(how, { name: nm = null, pages = null, compress = false 
     if (partial) bytes = (await pageOp("extractPages", bytes, pages[0] - 1, pages[1] - 1)).bytes;
     bytes = await withVideoPosters(bytes, partial ? pages[0] : 1, partial ? pages[1] : Infinity);
     bytes = await withWatermark(bytes);
+    if (flatten) {
+      busy(true, "Dejando todo fijo en la hoja…");
+      try { bytes = (await pageOp("flattenPdf", bytes)).bytes; } catch (e) { toast("No se pudo aplanar: " + e.message, 4000); }
+    }
     if (compress) {
       busy(true, "Comprimiendo…");
       const before = bytes.length;
@@ -7588,7 +8069,7 @@ async function jumpToSection(name) {
 }
 
 // para pruebas y depuración
-window.__cuaderno = { R, store, importFiles, openDoc, closeReader, saveNow, runPageOp, setTool, pageOp };
+window.__cuaderno = { R, store, importFiles, openDoc, closeReader, saveNow, runPageOp, setTool, pageOp, exportPdf, pagesGridSheet, qrRead, zoomBoxToggle, turnPage, linkSheet, shareOrDownload };
 
 
 /* ---------- deshacer y rehacer (campos, casillas, lápiz, notas, imágenes) ---------- */
