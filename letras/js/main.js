@@ -55,7 +55,7 @@ async function abrirEstado(st) {
     if (!F || F.id !== st.fuente) { await guardarYa(); F = await leer(st.fuente); if (!F) return ir("inicio", {}, true); ponerAlDia(F); }
   }
   if (st.id === "inicio") { await guardarYa(); F = null; await pintarInicio(); }
-  if (st.id === "fuente") pintarFuente();
+  if (st.id === "fuente") { pintarFuente(); pintarTerminar(); }
   if (st.id === "letra") abrirLetra(st.ch);
   mostrar(st.id);
   if (st.id === "letra") lienzo.medir();
@@ -92,7 +92,7 @@ async function pintarInicio() {
     const muestra = el("div", { class: "muestra" });
     const ver = ["A", "a", "b", "c"].filter((c) => tiene(f, c)).concat(hechas).filter((c, i, a) => a.indexOf(c) === i).slice(0, 4);
     muestra.innerHTML = ver.map((c) => svgMuestra(f, c)).join("") || '<span style="color:#77707D;font-size:13px">Sin letras todavía</span>';
-    const t = el("div", { class: "tarjeta", onclick: () => ir("fuente", { fuente: f.id }) }, muestra, el("b", {}, f.nombre), el("small", {}, `${hechas.length} de ${letrasDe(f).length} letras`));
+    const t = el("div", { class: "tarjeta", onclick: () => ir("fuente", { fuente: f.id }) }, muestra, el("b", {}, f.nombre), el("small", {}, `${hechas.length} de ${letrasDe(f).length} letras`, f.terminada ? el("span", { class: "lista-ok" }, "✓") : null));
     t.append(el("button", { class: "ico menu", title: "Opciones", onclick: (e) => { e.stopPropagation(); menuTarjeta(f); } }, "⋯"));
     cont.append(t);
   }
@@ -294,6 +294,24 @@ async function bajarOTF() {
   try { const buf = await armarOTF(F); await guardarArchivo(new Blob([buf], { type: "font/otf" }), `${F.nombre}.otf`); }
   catch (e) { console.error(e); avisar("No se pudo armar la fuente"); }
 }
+
+/* ---------- terminar ---------- */
+const pintarTerminar = () => $("#terminar").classList.toggle("hecha", !!F?.terminada);
+$("#terminar").onclick = async () => {
+  F.terminada = new Date().toISOString(); await guardar(F); pintarTerminar();
+  const todas = letrasDe(F), hechas = todas.filter((ch) => tiene(F, ch)), faltan = todas.filter((ch) => !tiene(F, ch));
+  if (!hechas.length) { F.terminada = null; await guardar(F); pintarTerminar(); return avisar("Todavía no hay letras dibujadas"); }
+  const ok = (fn) => async () => { cerrarVentana(); await fn(); };
+  abrirVentana([
+    el("h3", {}, `✓ ${F.nombre} terminada`),
+    el("p", {}, `${hechas.length} de ${todas.length} letras.`),
+    faltan.length ? el("p", { class: "faltan" }, "Sin dibujar: " + faltan.slice(0, 30).join(" ") + (faltan.length > 30 ? ` y ${faltan.length - 30} más` : "")) : null,
+    el("div", { class: "pila" },
+      el("button", { class: "btn principal", onclick: ok(bajarOTF) }, "Bajar fuente (.otf)"),
+      el("button", { class: "btn", onclick: ok(async () => guardarArchivo(zipSVG(F), `${F.nombre} SVG.zip`)) }, "Bajar letras en SVG"),
+      el("button", { class: "btn", onclick: cerrarVentana }, "Seguir editando")),
+  ]);
+};
 
 /* ---------- bajar ---------- */
 $("#bBajar").onclick = () => menu("Bajar", [

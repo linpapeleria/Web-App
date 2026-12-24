@@ -128,3 +128,10 @@ input[type=range] { accent-color: var(--morado); }
 .medidor-barra { width: 46px; height: 6px; border-radius: 3px; background: var(--linea); overflow: hidden; display: none; }
 .medidor.con .medidor-barra { display: inline-block; }
 .medidor-barra i { display: block; height: 100%; width: 0; background: var(--lavanda); }
+
+.terminar { flex: none; width: 40px; height: 40px; border-radius: 50%; border: 0; background: var(--morado); color: #fff; font-size: 20px; font-weight: 700; cursor: pointer; display: inline-grid; place-items: center; margin-left: 4px; }
+.terminar:active { transform: scale(.94); }
+.terminar.hecha { background: #4F8A63; }
+.tarjeta .lista-ok { color: #4F8A63; font-weight: 700; margin-left: 4px; }
+.faltan { font-size: 14px; color: #77707D; margin: 4px 0 12px; word-break: break-all; }
+.ventana .pila { display: grid; gap: 8px; margin-top: 8px; }
