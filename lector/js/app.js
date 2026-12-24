@@ -1889,7 +1889,7 @@ function wrapText(g, text, max) {
 $("#newShelfBtn").onclick = async () => { const sh = await newShelf(); if (sh) { await renderLibrary(); toast(`Lista "${sh.name}". Toca ⋯ en un cuaderno para guardarlo ahí`, 3600); } };
 /* la compra de la agenda va al formulario de personalización; solo en la web y en la app de Windows */
 const showShop = !globalThis.Capacitor?.isNativePlatform?.();
-if (!showShop) { $("#wantAgenda")?.remove(); $("#heroAgenda")?.remove(); }
+if (!showShop) $("#wantAgenda")?.remove();
 $("#libMenuBtn").onclick = () => openSheet("Opciones", [
   group("Apariencia",
     menuItem("i-star", "Tema automático", () => setTheme(null), { on: !document.documentElement.dataset.theme }),
