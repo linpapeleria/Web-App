@@ -3815,7 +3815,7 @@ function showToolOpts(force = false) {
         if (p.tex !== "liso") toast("Trazo con textura: " + PEN_TEX.find(x => x[0] === p.tex)[1] + ". Toca de nuevo para cambiarla", 3000); } }),
     (p.stab || 0) > 0 ? el("label", { class: "stab-row" }, el("small", { text: "Suave" }),
       (() => { const r = el("input", { type: "range", min: "10", max: "90", step: "5", value: String(p.stab), "aria-label": "Cuánto se estabiliza el trazo" });
-        r.onchange = () => { p.stab = p.stabLast = +r.value; store.setPref("tools", R.toolPrefs); }; return r; })(), el("small", { text: "Más" })) : null);
+        r.onchange = () => { p.stab = p.stabLast = +r.value; store.setPref("tools", R.toolPrefs); }; return r; })(), el("small", { text: "Más" })) : "");
   if (t === "graffiti") gs.replaceChildren(...GRAFFITI.map(([k, l]) => el("button", { class: "chip", text: l, "aria-label": k, "aria-pressed": String(p.style === k),
     onclick: async () => {
       if (k === "sticker") { const url = await pickStickerFor(); if (!url) return; p.sticker = url; }

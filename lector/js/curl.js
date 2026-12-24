@@ -103,7 +103,8 @@ export function makeCurl({ front, under, rect, corner = "bottom", host = documen
     back.style.clipPath = poly(folded);
     // al terminar de pasar (hacia cualquier lado) el doblez se desvanece antes de llegar al borde,
     // así no queda una franja de la otra hoja pegada al costado
-    const nearEnd = Math.min(1, (len - W * 0.1) / (W * 0.15));
+    // solo cuando la hoja vuelve a su lugar: al empezar a levantarla se ve entera, no transparente
+    const nearEnd = toC ? Math.min(1, (len - W * 0.1) / (W * 0.15)) : 1;
     if (!spread) flap.style.opacity = (Math.max(0, Math.min(1, (F[0] + W) / (W * 0.6))) * nearEnd).toFixed(3);
     else flap.style.opacity = nearEnd.toFixed(3);
     cast.style.opacity = nearEnd.toFixed(3);
@@ -116,11 +117,13 @@ export function makeCurl({ front, under, rect, corner = "bottom", host = documen
     Object.assign(cast.style, { width: L + "px", height: wc + "px",
       transform: `matrix(${u[0]},${u[1]},${n[0]},${n[1]},${M[0] - u[0] * L / 2},${M[1] - u[1] * L / 2})` });
   }
+  let toC = false; // la hoja va camino a su lugar (al terminar de volverla hacia atrás o al soltarla)
   set(F);
   let raf = 0;
   // va hasta "to" por una curva que pasa cerca de "via" (si se da), para que la esquina se levante
   function animate(to, ms, done, via) {
     cancelAnimationFrame(raf);
+    toC = Math.hypot(to[0] - C[0], to[1] - C[1]) < 1;
     const P0 = F.slice(), P1 = via || [(P0[0] + to[0]) / 2, (P0[1] + to[1]) / 2], t0 = performance.now();
     const step = now => {
       const t = Math.min(1, (now - t0) / ms), e = t < .5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2, m = 1 - e;
