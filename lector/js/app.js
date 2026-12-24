@@ -1926,7 +1926,7 @@ $("#libMenuBtn").onclick = () => openSheet("Opciones", [
 /* ---------- Google Drive ---------- */
 function syncMenu() {
   if (!sync.available()) return group("Google Drive",
-    el("p", { class: "muted", text: "Muy pronto vas a poder guardar tus cuadernos en tu Google Drive y abrirlos en el celular, la tablet y la compu." }));
+    el("p", { class: "muted", text: "Por ahora la sincronización funciona en la versión web: abre linpapeleria.github.io/Web-App/lector/ en tu navegador." }));
   if (!sync.connected()) return group("Google Drive",
     menuItem("i-cloud", "Usar en todos mis dispositivos", () => syncIntro(), { sub: "Guarda tus cuadernos en tu Google Drive" }));
   const last = sync.status.last ? ` · última vez ${fmtDate(sync.status.last)}` : "";

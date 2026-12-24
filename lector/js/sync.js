@@ -20,7 +20,9 @@ export const status = { on: false, state: "off", text: "", email: "", last: 0 };
 
 class AuthError extends Error { constructor() { super("Hay que volver a entrar con Google"); this.auth = true; } }
 
-export const available = () => !!GOOGLE_CLIENT_ID;
+// Google no deja iniciar sesión dentro de las apps instaladas (.apk y .exe): solo en la web.
+export const webOnly = () => !!globalThis.Capacitor?.isNativePlatform?.() || !/^https?:$/.test(location.protocol);
+export const available = () => !!GOOGLE_CLIENT_ID && !webOnly();
 export const connected = () => status.on;
 
 function setState(state, text = "") {
