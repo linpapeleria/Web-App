@@ -23,3 +23,9 @@ La misma app de la web (`letras/`), adentro de un programa de Windows con Electr
 - El instalador lo arma GitHub (Actions > "Armar el instalador de Windows del Editor") cada vez que cambia el editor. Se baja desde la última ejecución > Artifacts > `Editor-Todo-en-Uno-Windows`.
 - Queda en "Abrir con" para videos; también se le pueden arrastrar fotos, audios y packs .zip abriéndolos con el programa.
 - Los botones de Gemini, Adobe Podcast, Reddit y el navegador abren el navegador de la PC.
+
+# Dibujo Todo en Uno para Windows
+
+La misma app de la web (`dibujo/`), en `apps-desktop/dibujo`. GitHub arma el instalador solo
+(Actions > "Armar el instalador de Windows de Dibujo") cada vez que cambia la app.
+Se baja desde la última ejecución > Artifacts > `Dibujo-Todo-en-Uno-Windows`.

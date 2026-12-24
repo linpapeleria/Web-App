@@ -1,0 +1,40 @@
+# Arma el instalador de Windows de Dibujo Todo en Uno cada vez que cambia la app.
+# Se baja desde la pestaña Actions > la última ejecución > Artifacts.
+name: Armar el instalador de Windows de Dibujo
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "dibujo/**"
+      - "apps-desktop/dibujo/**"
+      - ".github/workflows/windows-dibujo.yml"
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Preparar la app
+        shell: bash
+        run: |
+          rm -rf apps-desktop/dibujo/www
+          cp -r dibujo apps-desktop/dibujo/www
+          sed -i "s|<meta charset=\"utf-8\">|<meta charset=\"utf-8\"><script>window.APP_BUILD = \"PC 1.${{ github.run_number }}\";</script>|" apps-desktop/dibujo/www/index.html
+      - name: Armar el instalador
+        working-directory: apps-desktop/dibujo
+        shell: bash
+        run: |
+          npm pkg set version=1.${{ github.run_number }}.0
+          npm install --no-audit --no-fund
+          npx electron-builder --win nsis --publish never
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Dibujo-Todo-en-Uno-Windows
+          path: apps-desktop/dibujo/dist/*.exe

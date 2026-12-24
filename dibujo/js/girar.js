@@ -87,7 +87,7 @@ export function dibujarForma(cv, c, giroExtra = 0, altoExtra = 0) {
   const x = cv.getContext("2d"), W = cv.width, H = cv.height, dpr = W / cv.getBoundingClientRect().width || 1;
   x.setTransform(1, 0, 0, 1, 0, 0); x.fillStyle = "#fff"; x.fillRect(0, 0, W, H);
   const L = lineasForma(c, giroExtra, altoExtra);
-  const fz = Math.min(W, H) * 1.45;
+  const fz = Math.min(W, H) * 2.1;
   const pr = ([px, py, pz]) => [W / 2 + fz * px / (D - pz), H / 2 - fz * py / (D - pz)];
   x.lineCap = "round"; x.lineJoin = "round";
   for (const pase of ["oculto", "visible"]) for (const l of L) {
