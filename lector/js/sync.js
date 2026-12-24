@@ -20,9 +20,11 @@ export const status = { on: false, state: "off", text: "", email: "", last: 0 };
 
 class AuthError extends Error { constructor() { super("Hay que volver a entrar con Google"); this.auth = true; } }
 
-// Google no deja iniciar sesión dentro de las apps instaladas (.apk y .exe): solo en la web.
-export const webOnly = () => !!globalThis.Capacitor?.isNativePlatform?.() || !/^https?:$/.test(location.protocol);
-export const available = () => !!GOOGLE_CLIENT_ID && !webOnly();
+// Dentro de una app instalada Google no deja usar la ventana de la web. El .apk del Cuaderno trae su propio
+// inicio de sesión (plugin "Drive"); en las otras apps instaladas (.exe y demás .apk) no hay sincronización.
+const nativeApp = () => !!globalThis.Capacitor?.isNativePlatform?.();
+const nativeDrive = () => (nativeApp() && globalThis.Capacitor.Plugins?.Drive) || null;
+export const available = () => !!nativeDrive() || (!!GOOGLE_CLIENT_ID && !nativeApp() && /^https?:$/.test(location.protocol));
 export const connected = () => status.on;
 
 function setState(state, text = "") {
@@ -44,7 +46,24 @@ function loadGis() {
   return gisPromise;
 }
 
+function keepToken(value, seconds) {
+  token = value;
+  tokenExp = Date.now() + (seconds - 120) * 1000;
+  try { sessionStorage.setItem("cuaderno-drive-token", JSON.stringify({ token, tokenExp })); } catch {}
+}
+async function nativeToken(interactive) {
+  try { keepToken((await nativeDrive().token({ interactive })).token, 3000); }
+  catch (e) { if (e.code === "AUTH") throw new AuthError(); throw e; }
+}
+// en el .apk se puede renovar el permiso sin que la persona toque nada
+async function renewToken() {
+  if (haveToken()) return true;
+  if (!nativeDrive()) return false;
+  try { await nativeToken(false); return true; } catch { return false; }
+}
+
 function requestToken(prompt) {
+  if (nativeDrive()) return nativeToken(true);
   return new Promise((resolve, reject) => {
     const client = google.accounts.oauth2.initTokenClient({
       client_id: GOOGLE_CLIENT_ID,
@@ -55,9 +74,7 @@ function requestToken(prompt) {
           reject(new Error("Falta tildar el permiso de Google Drive. Sin ese permiso no puedo guardar tus cuadernos."));
           return;
         }
-        token = resp.access_token;
-        tokenExp = Date.now() + (Number(resp.expires_in || 3600) - 120) * 1000;
-        try { sessionStorage.setItem("cuaderno-drive-token", JSON.stringify({ token, tokenExp })); } catch {}
+        keepToken(resp.access_token, Number(resp.expires_in || 3600));
         resolve();
       },
       error_callback: err => reject(new Error(err?.type === "popup_closed" ? "Se cerró la ventana de Google antes de terminar." : "Google no dejó abrir la ventana para entrar.")),
@@ -73,7 +90,7 @@ function haveToken() {
   } catch {}
   token = null; return false;
 }
-function dropToken() { token = null; tokenExp = 0; try { sessionStorage.removeItem("cuaderno-drive-token"); } catch {} }
+function dropToken() { if (token) nativeDrive()?.olvidar({ token }).catch(() => {}); token = null; tokenExp = 0; try { sessionStorage.removeItem("cuaderno-drive-token"); } catch {} }
 
 export async function init(h) {
   hooks = h;
@@ -82,14 +99,15 @@ export async function init(h) {
   status.email = (await store.getPref("syncEmail", "")) || "";
   status.last = (await store.getPref("syncLast", 0)) || 0;
   if (!status.on) { setState("off"); return; }
-  loadGis().catch(() => {}); // así el toque en "Sincronizar" abre la ventana de Google al instante
-  setState(haveToken() ? "idle" : "auth");
-  if (haveToken()) syncAll();
+  if (!nativeDrive()) loadGis().catch(() => {}); // así el toque en "Sincronizar" abre la ventana de Google al instante
+  const ready = await renewToken();
+  setState(ready ? "idle" : "auth");
+  if (ready) syncAll();
 }
 
 /** Primera vez (o reconectar): debe llamarse desde un toque, porque abre la ventana de Google. */
 export async function connect() {
-  await loadGis();
+  if (!nativeDrive()) await loadGis();
   await requestToken(status.on ? "" : "consent");
   const about = await (await api("/about?fields=user(emailAddress,displayName)")).json();
   status.email = about.user?.emailAddress || "";
@@ -101,7 +119,10 @@ export async function connect() {
 }
 
 export async function disconnect() {
-  try { if (token && globalThis.google?.accounts?.oauth2) google.accounts.oauth2.revoke(token, () => {}); } catch {}
+  try {
+    if (token && nativeDrive()) await fetch("https://oauth2.googleapis.com/revoke?token=" + encodeURIComponent(token), { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" } });
+    else if (token && globalThis.google?.accounts?.oauth2) google.accounts.oauth2.revoke(token, () => {});
+  } catch {}
   dropToken();
   status.on = false; status.email = ""; status.last = 0;
   for (const k of ["syncOn", "syncEmail", "syncFolder", "syncLast", "syncTrash"]) await store.setPref(k, null);
@@ -336,7 +357,7 @@ async function resolveConflict(d, r, folder, content) {
 
 async function runSync(onlyId) {
   if (!status.on) return;
-  if (!haveToken()) { setState("auth"); return; }
+  if (!(await renewToken())) { setState("auth"); return; }
   if (!navigator.onLine) { setState("offline"); return; }
   setState("syncing", "Sincronizando…");
   try {
