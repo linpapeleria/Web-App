@@ -1,15 +1,20 @@
 // Cuaderno Todo en Uno para Windows: la misma app de la web, guardada adentro del programa.
 // Se sirve con la dirección app://cuaderno/ para que funcione igual que en el navegador y sin internet.
-const { app, BrowserWindow, protocol, net, shell, ipcMain, Menu } = require("electron");
+const { app, BrowserWindow, protocol, net, shell, ipcMain, Menu, safeStorage } = require("electron");
 const path = require("node:path");
 const fs = require("node:fs");
 const { pathToFileURL } = require("node:url");
+const crearDrive = require("./drive.js");
 
 protocol.registerSchemesAsPrivileged([
   { scheme: "app", privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true } },
 ]);
 
 const WWW = path.join(__dirname, "www");
+// El secreto del cliente de escritorio no está en el repositorio: lo agrega GitHub al armar el instalador.
+const DRIVE_ID = "337824880002-bld288fkfmq6rr8jaf9aa7nni9gumsh8.apps.googleusercontent.com";
+let driveSecret = "";
+try { driveSecret = require("./drive-secret.json").secret || ""; } catch {}
 let win = null, ready = false;
 const pending = [];   // PDF que llegaron antes de que la app estuviera lista
 
@@ -56,6 +61,11 @@ else {
     win.loadURL("app://cuaderno/lector/index.html");
     pdfArgs(process.argv).forEach(sendPdf);
   });
+  let drive = null;
+  const conDrive = () => drive ||= crearDrive({ clientId: DRIVE_ID, clientSecret: driveSecret, archivo: path.join(app.getPath("userData"), "drive.bin"), safeStorage, abrir: url => shell.openExternal(url) });
+  ipcMain.on("drive-disponible", e => { e.returnValue = conDrive().disponible(); });
+  ipcMain.handle("drive-token", (_e, o) => conDrive().token(o));
+  ipcMain.handle("drive-olvidar", () => conDrive().olvidar());
   ipcMain.on("listo", () => { ready = true; while (pending.length) win.webContents.send("abrir-pdf", pending.shift()); });
   app.on("window-all-closed", () => app.quit());
 }
