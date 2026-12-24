@@ -4603,6 +4603,7 @@ function zbInput(cv) {
   let st = null;
   container.addEventListener("pointerdown", e => {
     const tool = R.tool, p = R.toolPrefs[tool], hl = tool === "marker";
+    if (STRAIGHT_SYNTH) return; // los toques que arma el resaltado recto pasan derecho al resaltador
     if ((tool !== "pen" && tool !== "marker") || !p?.straight || !R.viewer || (e.pointerType === "mouse" && e.button !== 0)) return;
     if (st) { st.stop(); return; }
     const pg = e.target.closest?.(".page"); if (!pg) return;
@@ -4644,6 +4645,7 @@ function zbInput(cv) {
   }, true);
 }
 
+let STRAIGHT_SYNTH = false;
 async function straightHighlight(pg, b, a, z, ptype) {
   // el resaltador libre de PDF.js empieza cuando se apoya sobre la capa de texto (no sobre una letra)
   const layer = pg.querySelector(".textLayer"), n = +pg.dataset.pageNumber - 1;
@@ -4652,12 +4654,13 @@ async function straightHighlight(pg, b, a, z, ptype) {
   const before = count(), id = 7000 + Math.floor(Math.random() * 1000);
   const ev = (type, x, y) => new PointerEvent(type, { bubbles: true, cancelable: true, composed: true, clientX: b.left + x, clientY: b.top + y,
     pointerId: id, pointerType: ptype || "mouse", isPrimary: true, button: 0, buttons: type === "pointerup" ? 0 : 1, pressure: type === "pointerup" ? 0 : 0.5 });
+  STRAIGHT_SYNTH = true;
   try {
     layer.dispatchEvent(ev("pointerdown", a[0], a[1]));
     const steps = Math.max(6, Math.round(Math.hypot(z[0] - a[0], z[1] - a[1]) / 6));
     for (let i = 1; i <= steps; i++) { const t = i / steps; layer.dispatchEvent(ev("pointermove", a[0] + (z[0] - a[0]) * t, a[1] + (z[1] - a[1]) * t)); await sleep(4); }
     layer.dispatchEvent(ev("pointerup", z[0], z[1]));
-  } catch (err) { console.warn(err); return false; }
+  } catch (err) { console.warn(err); return false; } finally { STRAIGHT_SYNTH = false; }
   for (let i = 0; i < 20; i++) { if (count() > before) { R.ui.unselectAll?.(); return true; } await sleep(25); }
   return false;
 }
