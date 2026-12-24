@@ -1918,6 +1918,9 @@ $("#libMenuBtn").onclick = () => openSheet("Opciones", [
     menuItem("i-up", "Recuperar una copia", () => { closeSheet(); $("#backupInput").click(); }, { sub: "Suma los cuadernos de un archivo de copia" })),
   group("Sobre la app",
     el("p", { class: "muted", text: "Cuaderno Todo en Uno es gratis, hecho por Lin · Papelería Digital. Funciona sin internet y guarda todo en tu dispositivo (y en tu Google Drive, si lo conectas). Usa PDF.js (Mozilla) y pdf-lib, de código abierto." }),
+    el("p", { class: "muted" },
+      el("a", { href: "https://linpapeleria.github.io/Web-App/privacidad.html", target: "_blank", rel: "noopener" }, "Política de privacidad"), " · ",
+      el("a", { href: "https://linpapeleria.github.io/Web-App/condiciones.html", target: "_blank", rel: "noopener" }, "Condiciones del servicio")),
     window.APP_BUILD ? el("p", { class: "muted small-hint app-build", text: "Versión de la app: " + window.APP_BUILD }) : null),
 ]);
 /* ---------- Google Drive ---------- */
