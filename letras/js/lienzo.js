@@ -296,6 +296,14 @@ export class Lienzo {
     this.g.formas = this.g.formas.filter((f) => !fs.includes(f)).concat(nuevas);
     this.sel = this.herr === "puntos" && nuevas[0] ? [nuevas[0]] : (this.herr === "mover" ? nuevas : []); this.nodo = null; this.cambio();
   }
+  /** Copia lo elegido (o la letra entera, si no hay nada elegido). */
+  copiar() { const fs = this.sel.length ? this.sel : this.g.formas; return fs.length ? copiarFormas(fs) : null; }
+  /** Pega en el mismo lugar y deja lo pegado elegido para moverlo. */
+  pegar(fs) {
+    if (!fs?.length) return; this.guardarPaso();
+    const nuevas = copiarFormas(fs); this.g.formas = this.g.formas.concat(nuevas);
+    this.herr = "mover"; this.sel = nuevas; this.nodo = null; this.cambio();
+  }
   borrarTodo() { if (!this.g.formas.length) return; this.guardarPaso(); this.g.formas = []; this.sel = []; this.nodo = null; this.cambio(); }
   ponerFormas(fs, reemplazar = true) { this.guardarPaso(); this.g.formas = reemplazar ? fs : this.g.formas.concat(fs); this.sel = []; this.nodo = null; this.cambio(); }
 }

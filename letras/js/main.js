@@ -328,6 +328,8 @@ function abrirLetra(ch) {
   lienzo.cuadricula = op.grilla === "cuadricula"; lienzo.muestra = op.muestra;
   lienzo.abrir(F, ch, (c) => medidas(F, c));
   lienzo.fondo = null;
+  // en una letra vacía no hay nada para mover: vuelve al lápiz
+  if (!F.glifos[ch]?.formas?.length && (lienzo.herr === "mover" || lienzo.herr === "puntos")) lienzo.usar("lapiz");
   const g = GRUPOS.find((x) => x.letras.includes(ch));
   $("#cualLetra").innerHTML = `${esc(ch)}<small>${g ? g.nombre.toLowerCase() : ""}</small>`;
 }
@@ -337,6 +339,24 @@ function irA(paso) {
   history.replaceState({ id: "letra", fuente: F.id, ch }, ""); abrirLetra(ch);
 }
 $("#volverFuente").onclick = () => { guardarLuego(F); history.back(); };
+/* ---------- copiar y pegar entre letras ---------- */
+let copia = null;
+try { copia = JSON.parse(localStorage.getItem("letras-copia") || "null"); } catch {}
+function copiar() {
+  const fs = lienzo.copiar(); if (!fs) return avisar("No hay nada para copiar");
+  copia = { de: CH, formas: fs, parte: lienzo.sel.length > 0 && lienzo.sel.length < (F.glifos[CH]?.formas.length || 0) };
+  localStorage.setItem("letras-copia", JSON.stringify(copia));
+  avisar(copia.parte ? "Parte copiada" : `${CH} copiada`); lienzo.avisar();
+}
+function pegar() { if (!copia) return avisar("Primero copiá algo"); lienzo.pegar(copia.formas); avisar("Pegado"); }
+const textoPegar = () => copia ? (copia.parte ? `Pegar parte de ${copia.de}` : `Pegar ${copia.de}`) : "Pegar";
+async function traerDeOtra() {
+  const v = await pedirTexto("¿De qué letra?", CH.toLowerCase() !== CH ? CH.toLowerCase() : "n");
+  const c = v && [...v][0]; if (!c) return;
+  const fs = F.glifos[c]?.formas; if (!fs?.length) return avisar(`${c} todavía no está dibujada`);
+  lienzo.pegar(fs); avisar("Pegado");
+}
+
 $("#anterior").onclick = () => irA(-1);
 $("#siguiente").onclick = () => irA(1);
 $("#deshacer").onclick = () => lienzo.deshacer();
@@ -345,6 +365,9 @@ addEventListener("keydown", (e) => {
   if ($("#letra").classList.contains("oculto") || e.target.matches("input, textarea")) return;
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") { e.preventDefault(); e.shiftKey ? lienzo.rehacer() : lienzo.deshacer(); }
   else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "y") { e.preventDefault(); lienzo.rehacer(); }
+  else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "c") { e.preventDefault(); copiar(); }
+  else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "v") { e.preventDefault(); pegar(); }
+  else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "a") { e.preventDefault(); lienzo.seleccionarTodo(); }
   else if (e.key === "Delete" || e.key === "Backspace") { if (lienzo.nodo) lienzo.quitarPunto(); else lienzo.borrarSeleccion(); }
 });
 document.querySelectorAll(".herramientas button").forEach((b) => b.onclick = () => lienzo.usar(b.dataset.h));
@@ -393,8 +416,9 @@ function pintarOpciones(st) {
     }
   } else if (st.herr === "mover") {
     o.append(el("button", { class: "chico", onclick: () => lienzo.seleccionarTodo() }, "Todo"));
-    if (st.sel) { o.append(el("button", { class: "chico", onclick: () => lienzo.menosPuntos() }, "Menos puntos"), el("button", { class: "chico", onclick: () => lienzo.borrarSeleccion() }, "Borrar")); }
-    else o.append(el("span", { class: "pista" }, "Tocá una parte para moverla"));
+    if (st.sel) { o.append(el("button", { class: "chico", onclick: copiar }, "Copiar"), el("button", { class: "chico", onclick: () => lienzo.menosPuntos() }, "Menos puntos"), el("button", { class: "chico", onclick: () => lienzo.borrarSeleccion() }, "Borrar")); }
+    if (copia) o.append(el("button", { class: "chico", onclick: pegar }, textoPegar()));
+    if (!st.sel) o.append(el("span", { class: "pista" }, "Tocá una parte para moverla"));
   } else if (st.herr === "puntos") {
     if (st.nodo) {
       o.append(el("button", { class: "chico", onclick: () => lienzo.alternarPunta() }, st.nodo.punta ? "Hacer curva" : "Hacer punta"), el("button", { class: "chico", onclick: () => lienzo.quitarPunto() }, "Quitar punto"));
@@ -414,6 +438,9 @@ $("#masLetra").onclick = () => {
     lienzo.fondo ? ["Sacar la letra de fondo", () => (lienzo.fondo = null)] : null,
     ["Cuadrícula", () => { const op = opcionesDe(F); op.grilla = op.grilla === "cuadricula" ? "guias" : "cuadricula"; F.plantilla = op; guardarLuego(F); lienzo.cuadricula = op.grilla === "cuadricula"; lienzo.invalidar(); }, { sub: opcionesDe(F).grilla === "cuadricula" ? "Se ve" : "No se ve" }],
     ["Letra de muestra en gris", () => { const op = opcionesDe(F); op.muestra = op.muestra === "no" ? "imprenta" : op.muestra === "imprenta" ? "serif" : "no"; F.plantilla = op; guardarLuego(F); lienzo.muestra = op.muestra; lienzo.invalidar(); }, { sub: { imprenta: "Sans", serif: "Serif", no: "Sin muestra" }[opcionesDe(F).muestra] }],
+    g.formas.length ? ["Copiar esta letra", copiar, { sub: "Para pegarla en otra" }] : null,
+    copia ? [textoPegar(), pegar, { sub: "Queda en el mismo lugar" }] : null,
+    ["Traer de otra letra", traerDeOtra, { sub: "Por ejemplo, la u para armar la ü" }],
     ["Espacio a los lados", espacioLados, { sub: "Si queda muy pegada o muy separada" }],
     ["Traer un SVG", () => $("#archivoSVG").click(), { sub: "Reemplaza lo que hay en esta letra" }],
     tiene(F, CH) ? ["Bajar esta letra en SVG", () => guardarArchivo(new Blob([svgLetra(F, CH)], { type: "image/svg+xml" }), nombreArchivo(CH) + ".svg")] : null,
