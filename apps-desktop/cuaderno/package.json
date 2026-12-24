@@ -20,7 +20,7 @@
     "productName": "Cuaderno Todo en Uno",
     "copyright": "Lin Papelería Digital",
     "directories": { "output": "dist", "buildResources": "build" },
-    "files": ["main.js", "preload.js", "www/**/*"],
+    "files": ["main.js", "preload.js", "drive.js", "drive-secret.json", "www/**/*"],
     "win": {
       "target": [{ "target": "nsis", "arch": ["x64"] }],
       "icon": "build/icon.ico",

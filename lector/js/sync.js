@@ -21,9 +21,9 @@ export const status = { on: false, state: "off", text: "", email: "", last: 0 };
 class AuthError extends Error { constructor() { super("Hay que volver a entrar con Google"); this.auth = true; } }
 
 // Dentro de una app instalada Google no deja usar la ventana de la web. El .apk del Cuaderno trae su propio
-// inicio de sesión (plugin "Drive"); en las otras apps instaladas (.exe y demás .apk) no hay sincronización.
+// inicio de sesión (plugin "Drive") y el .exe también (cuadernoPC.drive); en las demás apps instaladas no hay sincronización.
 const nativeApp = () => !!globalThis.Capacitor?.isNativePlatform?.();
-const nativeDrive = () => (nativeApp() && globalThis.Capacitor.Plugins?.Drive) || null;
+const nativeDrive = () => globalThis.cuadernoPC?.drive || (nativeApp() && globalThis.Capacitor.Plugins?.Drive) || null;
 export const available = () => !!nativeDrive() || (!!GOOGLE_CLIENT_ID && !nativeApp() && /^https?:$/.test(location.protocol));
 export const connected = () => status.on;
 
@@ -52,8 +52,12 @@ function keepToken(value, seconds) {
   try { sessionStorage.setItem("cuaderno-drive-token", JSON.stringify({ token, tokenExp })); } catch {}
 }
 async function nativeToken(interactive) {
-  try { keepToken((await nativeDrive().token({ interactive })).token, 3000); }
+  let r;
+  try { r = await nativeDrive().token({ interactive }); }
   catch (e) { if (e.code === "AUTH") throw new AuthError(); throw e; }
+  if (r.code === "AUTH") throw new AuthError();
+  if (r.error) throw new Error(r.error);
+  keepToken(r.token, r.expiresIn || 3000);
 }
 // en el .apk se puede renovar el permiso sin que la persona toque nada
 async function renewToken() {
@@ -123,6 +127,7 @@ export async function disconnect() {
     if (token && nativeDrive()) await fetch("https://oauth2.googleapis.com/revoke?token=" + encodeURIComponent(token), { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" } });
     else if (token && globalThis.google?.accounts?.oauth2) google.accounts.oauth2.revoke(token, () => {});
   } catch {}
+  if (nativeDrive()) await nativeDrive().olvidar({ todo: true }).catch(() => {});
   dropToken();
   status.on = false; status.email = ""; status.last = 0;
   for (const k of ["syncOn", "syncEmail", "syncFolder", "syncLast", "syncTrash"]) await store.setPref(k, null);
