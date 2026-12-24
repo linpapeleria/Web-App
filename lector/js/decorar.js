@@ -316,7 +316,8 @@ export async function stickersSheet(ctx) {
         el("button", { class: "stk", "aria-label": "Mi sticker " + (names[i] || i + 1), title: names[i] || "", onclick: () => use(u) }, el("img", { src: u, alt: "" })),
         el("button", { class: "x", "aria-label": "Quitar este sticker", onclick: async () => { mine.splice(i, 1); names.splice(i, 1); await store.setPref("stickers", mine); await store.setPref("stickerNames", names); render(); } }, "✕"))),
       ...(q ? [] : [el("button", { class: "stk stk-add", "aria-label": "Agregar mis stickers", onclick: () => input.click() }, ctx.icon("i-plus"))]),
-      ...(q && !linShown.length && !mineShown.length ? [el("p", { class: "muted small-hint", text: "No hay stickers con ese nombre." })] : []));
+      ...(q && !linShown.length && !mineShown.length ? [el("p", { class: "muted small-hint", text: "No hay stickers con ese nombre." })] : []),
+      ...(ctx.searchImages ? [el("button", { class: "btn ghost small stk-web", onclick: () => ctx.searchImages(search.value.trim()) }, q ? `Buscar "${search.value.trim()}" en internet` : "Buscar stickers en internet")] : []));
   };
   search.oninput = render;
   input.onchange = async () => {

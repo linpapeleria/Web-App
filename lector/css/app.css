@@ -877,3 +877,11 @@ svg.shape-stage{display:block;width:100%;height:auto;aspect-ratio:1;touch-action
 .cam-err{margin:0;line-height:1.45}
 .shelf-agenda{max-width:520px;margin:26px auto 8px;text-align:center}
 .shelf-hand{text-align:center;margin:12px auto 4px}
+.is-search{display:flex;gap:8px}
+.is-search input{flex:1;min-width:0}
+.is-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(96px,1fr));gap:8px;margin:10px 0}
+.is-item{aspect-ratio:1;border-radius:12px;overflow:hidden;border:1px solid var(--line);background:repeating-conic-gradient(#eee 0 25%,#fff 0 50%) 50%/16px 16px;padding:0;cursor:pointer}
+.is-item img{width:100%;height:100%;object-fit:contain;display:block}
+.is-item:active{transform:scale(.96)}
+.is-msg{text-align:center}
+.stk-web{grid-column:1/-1;justify-self:center;margin-top:6px}

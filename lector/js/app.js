@@ -7,6 +7,7 @@ import { makeCurl, snapPage } from "./curl.js";
 import { FlipBook, flipbookHtml } from "./flipbook.js";
 import { scanSheet } from "./escanear.js";
 import { openLiquid } from "./liquido.js";
+import { imageSearchSheet } from "./buscar-imagenes.js";
 import { shapesSheet, textSheet, stickersSheet, tapeSheet, lineFile, FONTS, allStickers, shrinkToDataUrl, rasterIfSvg, myShapesSheet } from "./decorar.js";
 import { cutoutSticker } from "./recorte.js";
 import { FRAMES, frameCanvas, frameFile, readFrameMark, frameSlot } from "./marcos.js";
@@ -3622,7 +3623,7 @@ const TOOL_MODE = { type: ED.NONE, graffiti: ED.NONE, pen: ED.INK, marker: ED.HI
 document.querySelectorAll(".tool[data-tool]").forEach(b => b.onclick = async () => {
   const t = b.dataset.tool;
   if (MS.on) await stopMultiSelect();
-  if (t === "image") { $("#imageInput").click(); return; }
+  if (t === "image") { imageMenu(); return; }
   if (t === "sign") { signatureDialog(); return; }
   if (t === R.tool && (t === "pen" || t === "marker" || t === "text")) { $("#toolOpts").hidden = !$("#toolOpts").hidden; return; }
   if (t === R.tool && t === "type" && R.viewer) { const b = $("#toolOpts"); if (b.hidden) showToolOpts(true); else b.hidden = true; return; }
@@ -4813,12 +4814,39 @@ $("#redoBtn").onclick = () => histStep(false);
 // Imagen sobre la página
 $("#imageInput").onchange = async e => {
   const f0 = e.target.files[0]; e.target.value = "";
-  if (!f0) return;
+  if (f0) await placeImageFile(f0);
+};
+const PHOTO_UI = { openSheet, closeSheet, el, toast };
+async function placeImageFile(f0) {
   const f = await rasterIfSvg(f0, 2000); if (!f) { toast("No pude abrir esa imagen"); return; }
   const out = await editPhoto(f, PHOTO_UI);
   if (out) await addStamp(out);
-};
-const PHOTO_UI = { openSheet, closeSheet, el, toast };
+}
+/* imagen: de los archivos, buscada en internet o pegada (la que copiaste de otra página) */
+async function pasteImage() {
+  try {
+    for (const it of await navigator.clipboard.read()) {
+      const type = it.types.find(t => t.startsWith("image/"));
+      if (type) { const b = await it.getType(type); await placeImageFile(new File([b], "pegada." + (type.split("/")[1] || "png"), { type })); return; }
+    }
+    toast("No hay ninguna imagen copiada. Copia una imagen y vuelve a probar.", 4000);
+  } catch { toast("No pude leer lo copiado. En la compu también puedes tocar la hoja y apretar Ctrl + V.", 4500); }
+}
+function imageMenu() {
+  openSheet("Imagen", [
+    menuItem("i-image", "De mis archivos", () => $("#imageInput").click(), { sub: "Una foto o imagen de tu dispositivo" }),
+    menuItem("i-search", "Buscar en internet", () => imageSearchSheet({ el, openSheet, closeSheet, toast, busy, pick: placeImageFile }), { sub: "Tocas una y va a la hoja, sin descargarla" }),
+    navigator.clipboard?.read ? menuItem("i-image", "Pegar imagen copiada", () => pasteImage(), { sub: "La que copiaste de otra página o app" }) : null,
+  ]);
+}
+/* Ctrl + V con una imagen copiada la pone en la hoja abierta */
+document.addEventListener("paste", e => {
+  if (!R.viewer || $("#reader")?.hidden) return;
+  const t = e.target; if (t?.closest?.("input, textarea, [contenteditable=''], [contenteditable='true']")) return;
+  const f = [...(e.clipboardData?.files || [])].find(x => x.type.startsWith("image/"));
+  if (!f) return;
+  e.preventDefault(); placeImageFile(f);
+});
 
 /* ---------- campos para fotos en el PDF ----------
    Un botón de formulario cuyo nombre empieza con "foto" (o un campo de imagen de Acrobat)
@@ -4934,11 +4962,13 @@ function upFontChip(mk, pick) {
   return b;
 }
 const DECO_CTX = { openSheet, closeSheet, el, toast, colorWheel, store, downloadBlob, icon: n => icon(n), upFontChip,
-  addImage: (f, o) => f && addStamp(f, "Muévelo o agrándalo. Toca Tipear para terminar. Después: mantenlo apretado para moverlo.", o?.width) };
+  addImage: (f, o) => f && addStamp(f, "Muévelo o agrándalo. Toca Tipear para terminar. Después: mantenlo apretado para moverlo.", o?.width),
+  searchImages: q => imageSearchSheet({ el, openSheet, closeSheet, toast, busy, pick: f => DECO_CTX.addImage(f) }, q, "sinfondo") };
 function addMenu() {
   openSheet("Insertar", [
     menuItem("i-addpage", "Agregar hojas", () => addPagesSheet(), { sub: "Lisas, rayadas, plantillas, de otro PDF o una imagen" }),
     menuItem("i-sticker", "Sticker", () => stickersSheet(DECO_CTX), { sub: "Los de Lin y los tuyos, tal cual, sin editar" }),
+    menuItem("i-search", "Imagen de internet", () => imageSearchSheet({ el, openSheet, closeSheet, toast, busy, pick: placeImageFile }), { sub: "Buscas, tocas una y va a la hoja" }),
     menuItem("i-image", "Marcos", () => framesSheet(), { sub: "Para poner fotos adentro: polaroid, círculo, corazón y más" }),
     menuItem("i-scissors", "Recortar sticker", async () => cutoutSticker(DECO_CTX, await pickImageFile()), { sub: "De una foto: rodeas lo que quieres o quitas el fondo" }),
     menuItem("i-mic", "Audio", () => recordSheet(), { sub: "Graba una nota de voz en esta hoja" }),
