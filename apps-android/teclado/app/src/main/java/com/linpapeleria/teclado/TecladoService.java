@@ -87,7 +87,9 @@ public class TecladoService extends InputMethodService implements TecladoView.Oy
     private LinearLayout resultados;
     private Map<String, String> atajos;
     private int tipoBusqueda;
-    private static final int BUSCA_EMOJI = 1, BUSCA_GOOGLE = 2;
+    private static final int BUSCA_EMOJI = 1, BUSCA_GOOGLE = 2, BUSCA_IMAGEN = 3;
+    private ImagenesPanel imagenes;
+    private String ultimaConsultaImagen = "";
     private LinearLayout botones;
     private boolean barraForzada;
 
@@ -196,7 +198,7 @@ public class TecladoService extends InputMethodService implements TecladoView.Oy
         botones = new LinearLayout(this);
         botones.setGravity(Gravity.CENTER_VERTICAL);
         barra.addView(botones, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.MATCH_PARENT));
-        int ancho = (int) (40 * d);
+        int ancho = (int) (38 * d);
 
         TextView pegar = botonBarra("📋");
         pegar.setOnClickListener(v -> { tocar(v); mostrarPortapapeles(); });
@@ -206,6 +208,10 @@ public class TecladoService extends InputMethodService implements TecladoView.Oy
         google.setTypeface(Typeface.DEFAULT_BOLD);
         google.setOnClickListener(v -> { tocar(v); empezarBusqueda(BUSCA_GOOGLE); });
         botones.addView(google, new LinearLayout.LayoutParams(ancho, LinearLayout.LayoutParams.MATCH_PARENT));
+
+        TextView fotos = botonBarra("🖼");
+        fotos.setOnClickListener(v -> { tocar(v); empezarBusqueda(BUSCA_IMAGEN); });
+        botones.addView(fotos, new LinearLayout.LayoutParams(ancho, LinearLayout.LayoutParams.MATCH_PARENT));
 
         TextView traducir = botonBarra("文A");
         traducir.setTextSize(14);
@@ -437,7 +443,7 @@ public class TecladoService extends InputMethodService implements TecladoView.Oy
             }
             mayus = 0;
         }
-        if (emojis != null || portapapeles != null) ocultarEmojis();
+        if (emojis != null || portapapeles != null || imagenes != null) ocultarEmojis();
         if (buscando) terminarBusqueda(false);
         aplicarModo();
         actualizarFrase();
@@ -684,7 +690,7 @@ public class TecladoService extends InputMethodService implements TecladoView.Oy
 
     private void mostrarEmojis() {
         if (emojis != null) { ocultarEmojis(); return; }
-        if (portapapeles != null) ocultarEmojis();
+        if (portapapeles != null || imagenes != null) ocultarEmojis();
         int alto = teclado.getHeight() > 0 ? teclado.getHeight() : (int) (4 * tema.altoTeclaDp * d);
         emojis = new EmojiPanel(this, alto, tema, prefs.getString(Prefs.RECIENTES, ""), new EmojiPanel.Oyente() {
             @Override public void onEmoji(String e) { escribirEmoji(e); }
@@ -699,8 +705,10 @@ public class TecladoService extends InputMethodService implements TecladoView.Oy
     private void ocultarEmojis() {
         if (emojis != null) contenedor.removeView(emojis);
         if (portapapeles != null) contenedor.removeView(portapapeles);
+        if (imagenes != null) { imagenes.cerrar(); contenedor.removeView(imagenes); }
         emojis = null;
         portapapeles = null;
+        imagenes = null;
         if (teclado != null) teclado.setVisibility(View.VISIBLE);
     }
 
@@ -723,12 +731,12 @@ public class TecladoService extends InputMethodService implements TecladoView.Oy
     // ---------- Búsqueda de emojis ----------
 
     private void empezarBusqueda(int tipo) {
-        if (emojis != null || portapapeles != null) ocultarEmojis();
-        String inicial = "";
-        if (tipo == BUSCA_GOOGLE && !modoFrase()) {
+        if (emojis != null || portapapeles != null || imagenes != null) ocultarEmojis();
+        String inicial = tipo == BUSCA_IMAGEN ? ultimaConsultaImagen : "";
+        if (tipo != BUSCA_EMOJI && !modoFrase()) {
             InputConnection ic = getCurrentInputConnection();
             CharSequence sel = ic == null ? null : ic.getSelectedText(0);
-            if (sel != null) inicial = sel.toString().trim();
+            if (sel != null && sel.length() > 0) inicial = sel.toString().trim();
         }
         buscando = true;
         tipoBusqueda = tipo;
@@ -739,8 +747,8 @@ public class TecladoService extends InputMethodService implements TecladoView.Oy
         aplicarModo();
         teclado.setMayus(0);
         filaFrase.setVisibility(View.GONE);
-        boolean google = tipo == BUSCA_GOOGLE;
-        vistaConsulta.setHint(google ? "Buscar en Google" : "🔍 Buscar emoji");
+        boolean google = tipo != BUSCA_EMOJI;
+        vistaConsulta.setHint(tipo == BUSCA_GOOGLE ? "Buscar en Google" : tipo == BUSCA_IMAGEN ? "🖼 Buscar imágenes" : "🔍 Buscar emoji");
         vistaConsulta.setLayoutParams(google
                 ? new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f)
                 : new LinearLayout.LayoutParams((int) (130 * d), LinearLayout.LayoutParams.MATCH_PARENT));
@@ -772,8 +780,11 @@ public class TecladoService extends InputMethodService implements TecladoView.Oy
                 actualizarBusqueda();
                 return true;
             case Teclas.ENTER:
-                if (tipoBusqueda == BUSCA_GOOGLE) abrirGoogle(consulta.toString().trim());
+                String q = consulta.toString().trim();
+                int tipoAntes = tipoBusqueda;
                 terminarBusqueda(false);
+                if (tipoAntes == BUSCA_GOOGLE) abrirGoogle(q);
+                else if (tipoAntes == BUSCA_IMAGEN && !q.isEmpty()) mostrarImagenes(q);
                 return true;
             case Teclas.EMOJI: terminarBusqueda(false); mostrarEmojis(); return true;
             case Teclas.CAMBIAR: terminarBusqueda(false); return false;
@@ -882,7 +893,7 @@ public class TecladoService extends InputMethodService implements TecladoView.Oy
         vistaConsulta.setText(consulta);
         resultados.removeAllViews();
         String q = consulta.toString().trim();
-        if (tipoBusqueda == BUSCA_GOOGLE) return;
+        if (tipoBusqueda != BUSCA_EMOJI) return;
         List<String> lista = q.isEmpty() ? new ArrayList<>() : EmojiBuscador.de(this).buscar(q, 60);
         if (!q.isEmpty() && lista.isEmpty()) {
             TextView nada = new TextView(this);
@@ -1182,7 +1193,7 @@ public class TecladoService extends InputMethodService implements TecladoView.Oy
 
     private void actualizarSugerencias() {
         if (filaSugerencias == null) return;
-        if (!campoApto() || emojis != null || portapapeles != null) { mostrarChips(); return; }
+        if (!campoApto() || emojis != null || portapapeles != null || imagenes != null) { mostrarChips(); return; }
         String raw = leerPalabra();
         if (raw.isEmpty()) { barraForzada = false; mostrarChips(); return; }
         if (barraForzada) { mostrarChips(); return; }
@@ -1299,7 +1310,7 @@ public class TecladoService extends InputMethodService implements TecladoView.Oy
 
     private void mostrarPortapapeles() {
         if (portapapeles != null) { ocultarEmojis(); return; }
-        if (emojis != null) ocultarEmojis();
+        if (emojis != null || imagenes != null) ocultarEmojis();
         int alto = teclado.getHeight() > 0 ? teclado.getHeight() : (int) (4 * tema.altoTeclaDp * d);
         portapapeles = new PortapapelesPanel(this, alto, tema, prefs, new PortapapelesPanel.Oyente() {
             @Override public void onPegar(String texto) { pegarTexto(texto); }
@@ -1342,15 +1353,105 @@ public class TecladoService extends InputMethodService implements TecladoView.Oy
             Toast.makeText(this, "No se pudo usar esa captura", Toast.LENGTH_SHORT).show();
             return;
         }
+        mandarArchivo(archivo, tipo, "Mandar captura");
+    }
+
+    /** Manda una imagen a la app donde estás escribiendo; si no acepta imágenes, abre Compartir. */
+    private void mandarArchivo(File archivo, String tipo, String titulo) {
         Uri uri = ImagenProvider.uriDe(archivo);
         InputConnection ic = getCurrentInputConnection();
         EditorInfo info = getCurrentInputEditorInfo();
         boolean enviado = false;
         if (ic != null && info != null && aceptaTipo(info, tipo)) {
-            InputContentInfo contenido = new InputContentInfo(uri, new ClipDescription("Captura", new String[]{tipo}));
+            InputContentInfo contenido = new InputContentInfo(uri, new ClipDescription(titulo, new String[]{tipo}));
             enviado = ic.commitContent(contenido, InputConnection.INPUT_CONTENT_GRANT_READ_URI_PERMISSION, null);
         }
-        if (!enviado) compartir(uri, info, tipo, "Mandar captura");
+        if (!enviado) compartir(uri, info, tipo, titulo);
+    }
+
+    // ---------- Búsqueda de imágenes ----------
+
+    private void mostrarImagenes(String q) {
+        ultimaConsultaImagen = q;
+        if (emojis != null || portapapeles != null || imagenes != null) ocultarEmojis();
+        int alto = teclado.getHeight() > 0 ? teclado.getHeight() : (int) (4 * tema.altoTeclaDp * d);
+        android.os.Handler h = new android.os.Handler(android.os.Looper.getMainLooper());
+        imagenes = new ImagenesPanel(this, alto, tema, q, new ImagenesPanel.Oyente() {
+            @Override public void onElegir(BuscadorImagenes.Resultado r) {
+                ImagenesPanel panel = imagenes;
+                if (panel != null) panel.mostrarEstado("Bajando la imagen…");
+                new Thread(() -> {
+                    try {
+                        File f = BuscadorImagenes.guardar(ImagenProvider.carpeta(TecladoService.this), r);
+                        String ext = f.getName().substring(f.getName().lastIndexOf('.') + 1);
+                        h.post(() -> {
+                            if (panel != null) panel.mostrarEstado("Tocá para mandar · mantené para guardar");
+                            mandarArchivo(f, BuscadorImagenes.mime(ext), "Mandar imagen");
+                        });
+                    } catch (Exception e) {
+                        h.post(() -> { if (panel != null) panel.mostrarEstado("No se pudo bajar esa imagen"); });
+                    }
+                }).start();
+            }
+            @Override public void onGuardar(BuscadorImagenes.Resultado r) {
+                ImagenesPanel panel = imagenes;
+                if (panel != null) panel.mostrarEstado("Guardando…");
+                new Thread(() -> {
+                    String msg;
+                    try {
+                        File f = BuscadorImagenes.guardar(ImagenProvider.carpeta(TecladoService.this), r);
+                        msg = guardarEnFotos(f) ? "Guardada en tus fotos" : "Tu celu no deja guardar desde acá";
+                    } catch (Exception e) {
+                        msg = "No se pudo bajar esa imagen";
+                    }
+                    String m = msg;
+                    h.post(() -> { if (panel != null) panel.mostrarEstado(m); });
+                }).start();
+            }
+            @Override public void onOtraBusqueda() { ocultarEmojis(); empezarBusqueda(BUSCA_IMAGEN); }
+            @Override public void onGoogle() {
+                try {
+                    startActivity(new Intent(Intent.ACTION_VIEW,
+                            Uri.parse("https://www.google.com/search?tbm=isch&q=" + Uri.encode(ultimaConsultaImagen)))
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                } catch (Exception e) {
+                    Toast.makeText(TecladoService.this, "No encontré un navegador", Toast.LENGTH_SHORT).show();
+                }
+            }
+            @Override public void onVolver() { ocultarEmojis(); }
+        });
+        teclado.setVisibility(View.GONE);
+        contenedor.addView(imagenes, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, alto));
+        mostrarChips();
+    }
+
+    /** Copia la imagen a tus fotos, en la carpeta "Teclado Todo en Uno". */
+    private boolean guardarEnFotos(File f) {
+        if (Build.VERSION.SDK_INT < 29) return false;
+        String n = f.getName();
+        String ext = n.substring(n.lastIndexOf('.') + 1);
+        android.content.ContentValues v = new android.content.ContentValues();
+        v.put(android.provider.MediaStore.Images.Media.DISPLAY_NAME, n);
+        v.put(android.provider.MediaStore.Images.Media.MIME_TYPE, BuscadorImagenes.mime(ext));
+        v.put(android.provider.MediaStore.Images.Media.RELATIVE_PATH, "Pictures/Teclado Todo en Uno");
+        v.put(android.provider.MediaStore.Images.Media.IS_PENDING, 1);
+        android.content.ContentResolver cr = getContentResolver();
+        Uri uri = cr.insert(android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, v);
+        if (uri == null) return false;
+        try (java.io.InputStream in = new java.io.FileInputStream(f);
+             java.io.OutputStream out = cr.openOutputStream(uri)) {
+            if (out == null) throw new Exception("sin salida");
+            byte[] buf = new byte[16384];
+            int k;
+            while ((k = in.read(buf)) > 0) out.write(buf, 0, k);
+        } catch (Exception e) {
+            cr.delete(uri, null, null);
+            return false;
+        }
+        v.clear();
+        v.put(android.provider.MediaStore.Images.Media.IS_PENDING, 0);
+        cr.update(uri, v, null, null);
+        return true;
     }
 
     /** Achica el teclado hacia un costado para escribir con una mano. */

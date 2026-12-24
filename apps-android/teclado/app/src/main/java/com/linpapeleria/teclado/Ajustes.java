@@ -189,7 +189,7 @@ public class Ajustes extends Activity {
             i.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"text/plain", "application/octet-stream"});
             startActivityForResult(i, CARGAR_COPIA);
         });
-        TextView creditos = texto("Diccionario de español e inglés: FrequencyWords, de Hermit Dave (CC BY-SA 4.0). Nombres de emojis: Unicode CLDR.", 12);
+        TextView creditos = texto("Diccionario de español e inglés: FrequencyWords, de Hermit Dave (CC BY-SA 4.0). Nombres de emojis: Unicode CLDR. Imágenes: Openverse.", 12);
         creditos.setTextColor(0xFF8A8090);
 
         // Al tocar

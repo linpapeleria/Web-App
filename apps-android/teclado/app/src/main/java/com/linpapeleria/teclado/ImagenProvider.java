@@ -27,7 +27,7 @@ public class ImagenProvider extends ContentProvider {
 
     private File archivo(Uri uri) throws FileNotFoundException {
         String n = uri.getLastPathSegment();
-        if (n == null || n.contains("/") || n.contains("..") || !(n.endsWith(".png") || n.endsWith(".jpg"))) throw new FileNotFoundException();
+        if (n == null || n.contains("/") || n.contains("..") || !(n.endsWith(".png") || n.endsWith(".jpg") || n.endsWith(".gif") || n.endsWith(".webp"))) throw new FileNotFoundException();
         File f = new File(carpeta(getContext()), n);
         if (!f.exists()) throw new FileNotFoundException();
         return f;
@@ -37,7 +37,8 @@ public class ImagenProvider extends ContentProvider {
 
     @Override public String getType(Uri uri) {
         String n = uri.getLastPathSegment();
-        return n != null && n.endsWith(".jpg") ? "image/jpeg" : "image/png";
+        if (n == null) return "image/png";
+        return BuscadorImagenes.mime(n.substring(n.lastIndexOf('.') + 1));
     }
 
     @Override
