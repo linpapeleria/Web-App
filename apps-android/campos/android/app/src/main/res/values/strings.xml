@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Campos Todo en Uno</string>
+    <string name="title_activity_main">Campos Todo en Uno</string>
+    <string name="package_name">com.linpapeleria.campos</string>
+    <string name="custom_url_scheme">com.linpapeleria.campos</string>
+</resources>

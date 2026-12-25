@@ -1,0 +1,6 @@
+{
+  "appId": "com.linpapeleria.campos",
+  "appName": "Campos Todo en Uno",
+  "webDir": "www",
+  "android": { "backgroundColor": "#FAF6F2" }
+}
