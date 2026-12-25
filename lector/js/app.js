@@ -1377,8 +1377,8 @@ async function newNotebookSheet() {
   const togglePick = s => {
     const i = picks.findIndex(p => p.s === s);
     if (i >= 0) picks.splice(i, 1);
-    else if (s === "ninguna") picks = [{ s, n: picks.reduce((a, p) => a + p.n, 0) || 60 }]; // "con mis PDF" va sola
-    else { picks = picks.filter(p => p.s !== "ninguna"); picks.push({ s, n: picks.length ? 10 : 60 }); }
+    else if (s === "ninguna") picks = [{ s, n: picks.reduce((a, p) => a + p.n, 0) || 1 }]; // "con mis PDF" va sola
+    else { picks = picks.filter(p => p.s !== "ninguna"); picks.push({ s, n: 1 }); }
     drawPicks(); paintMine(); picker.paint(); syncPdfOpts();
   };
   const mine = el("div", { class: "papers" });
@@ -1768,7 +1768,7 @@ async function coverAndPagesSheet(libId = null) {
     }));
     pickField.hidden = !picks.length;
   };
-  const togglePick = s => { const i = picks.findIndex(p => p.s === s); if (i >= 0) picks.splice(i, 1); else picks.push({ s, n: 10 }); drawPicks(); paintMine(); };
+  const togglePick = s => { const i = picks.findIndex(p => p.s === s); if (i >= 0) picks.splice(i, 1); else picks.push({ s, n: 1 }); drawPicks(); paintMine(); };
   const papers = paperChips(() => picks[0]?.s || style, () => {}, { multi: {
     list: () => picks.map(p => p.s),
     toggle: s => togglePick(s),
