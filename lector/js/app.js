@@ -2817,21 +2817,27 @@ async function beginCloseCurl(dir, corner) {
     closeBack: dir > 0 ? closed : null, reopen: dir < 0, closedRect: closed, evenEnd,
     restore: () => { viewer.style.visibility = ""; } };
 }
-/* página por página: la última hoja se da vuelta y queda el cuaderno cerrado, de espaldas */
+/* página por página: se cierra como en Revista o libro. La última hoja gira sobre su borde
+   izquierdo (por dentro blanca, por fuera la contratapa), cae a la izquierda y el cuaderno
+   cerrado vuelve al centro mostrando la contratapa */
 async function beginCloseSingle(dir, corner) {
   const v = R.viewer, N = v.pagesCount, back = pageEl(N);
   if (!back) return null;
   const r = dir > 0 ? back.getBoundingClientRect() : R.closedBack.rect;
   if (!r?.width) return null;
   flipping = true;
-  const rect = { left: r.left, top: r.top, width: r.width, height: r.height, right: r.left + r.width, bottom: r.top + r.height };
+  const W = r.width;
+  const rect = { left: r.left, top: r.top, width: W, height: r.height, right: r.left + W, bottom: r.top + r.height };
   const host = $("#reader"), bounds = container.getBoundingClientRect();
-  const c = makeCurl({ front: snapFace(back, N), under: dir > 0 ? snapPage(back) : null, rect, corner, host, bounds, ...curlOpts(true) });
+  const c = makeCurl({ front: snapFace(back, N), backPage: snapPage(back), under: null, underLeft: null,
+    rect, corner, host, bounds, spread: true, ...curlOpts(true) });
   const viewer = $("#viewer");
-  if (dir < 0) { c.set(c.open); hideClosedBack(true); }
   viewer.style.visibility = "hidden";
-  const closed = { left: rect.left, top: rect.top, width: rect.width, height: rect.height };
+  if (dir < 0) { c.set(c.open); hideClosedBack(true); await slide(c.root, W, 0); }
+  const closed = { left: rect.left, top: rect.top, width: W, height: rect.height };
   return { c, dir, n: N, target: N, pages: [], closeBack: dir > 0 ? closed : null, reopen: dir < 0, closedRect: closed,
+    post: dir > 0 ? () => slide(c.root, 0, W) : null,
+    unslide: dir < 0 ? () => slide(c.root, 0, W) : null,
     restore: () => { viewer.style.visibility = ""; } };
 }
 async function beginSpreadCurl(dir, corner) {
