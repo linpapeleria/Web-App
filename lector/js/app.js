@@ -639,14 +639,14 @@ const PAPER_SIZES = [["a3", "A3", [841.89, 1190.55]], ["a4", "A4", [595.28, 841.
 const DECO_KINDS = COVER_STYLES.filter(d => d !== "Liso");
 let PAPER_MODE = "lapiz"; store.getPref("paperMode", "lapiz").then(v => { PAPER_MODE = v; });
 const ORG_KEYS = ["semanal", "mensual", "habitos", "pendientes", "rutina", "alastair", "eisenhower", "dia", "anual"];
-const STUDY_KEYS = ["cornell", "mapa", "esquema", "comparativa", "cajas", "linea", "feynman", "sketchnote", "busqueda", "ingles", "palabras", "pentagrama"];
+const STUDY_KEYS = ["horario", "cornell", "mapa", "esquema", "comparativa", "cajas", "linea", "feynman", "sketchnote", "busqueda", "ingles", "palabras", "pentagrama"];
 const ALBUM_KEYS = ["album1", "album2", "albumv", "album4", "polaroid", "formas"];
 const TEMPLATE_KEYS = [...ORG_KEYS, ...STUDY_KEYS, ...ALBUM_KEYS];
 const HAND_ONLY = new Set(["ingles", "pentagrama", "anual"]); // solo a lápiz: tipear en ellas no tiene sentido
 const PAPER_NAME = { lisa: "liso", rayada: "rayado", punteada: "punteado", cuadriculada: "cuadriculado",
   tipeable: "para tipear", "tipeable-punteada": "punteado para tipear", "tipeable-cuadriculada": "cuadriculado para tipear",
   semanal: "semanal", mensual: "mensual", habitos: "de hábitos", pendientes: "de pendientes", rutina: "de rutina", alastair: "Alastair", ninguna: "con mis PDF",
-  eisenhower: "Eisenhower", cornell: "Cornell", mapa: "de mapa mental", esquema: "de esquema", comparativa: "de tabla comparativa", cajas: "de cajas",
+  eisenhower: "Eisenhower", horario: "de horario de clases", cornell: "Cornell", mapa: "de mapa mental", esquema: "de esquema", comparativa: "de tabla comparativa", cajas: "de cajas",
   linea: "de línea de tiempo", tarjetas: "de tarjetas", feynman: "Feynman", sketchnote: "de sketchnote", busqueda: "de buscador", ingles: "de caligrafía", palabras: "de libro de palabras", pentagrama: "de pentagrama", dia: "de plan del día", anual: "de mi año", album1: "de álbum, una foto", album2: "de álbum, dos fotos", albumv: "de álbum, fotos verticales", album4: "de álbum, cuatro fotos", polaroid: "de polaroids", formas: "de álbum con corazón" };
 for (const k of [...TEMPLATE_KEYS, "tarjetas"]) PAPER_NAME[k + "-lapiz"] = PAPER_NAME[k];
 const PAPERS = ["lisa", "rayada", "punteada", "cuadriculada", "tipeable", "tipeable-punteada", "tipeable-cuadriculada",
@@ -654,7 +654,7 @@ const PAPERS = ["lisa", "rayada", "punteada", "cuadriculada", "tipeable", "tipea
 const PAPER_LABEL = { lisa: "Lisa", rayada: "Rayada", punteada: "Punteada", cuadriculada: "Cuadrícula",
   tipeable: "Rayas para tipear", "tipeable-punteada": "Puntos para tipear", "tipeable-cuadriculada": "Cuadros para tipear",
   semanal: "Semanal", mensual: "Mensual", habitos: "Hábitos", pendientes: "Pendientes", rutina: "Rutina", alastair: "Método Alastair", ninguna: "Ninguna",
-  eisenhower: "Eisenhower", cornell: "Cornell", mapa: "Mapa mental", esquema: "Esquema", comparativa: "Comparativa", cajas: "Cajas",
+  eisenhower: "Eisenhower", horario: "Horario de clases", cornell: "Cornell", mapa: "Mapa mental", esquema: "Esquema", comparativa: "Comparativa", cajas: "Cajas",
   linea: "Línea de tiempo", tarjetas: "Tarjetas", feynman: "Feynman", sketchnote: "Sketchnote", busqueda: "Buscador", ingles: "Caligrafía", palabras: "Libro de palabras", pentagrama: "Pentagrama", dia: "Plan del día", anual: "Mi año", album1: "Una foto", album2: "Dos fotos", albumv: "Fotos verticales", album4: "Cuatro fotos", polaroid: "Polaroids", formas: "Corazón y círculos" };
 for (const k of [...TEMPLATE_KEYS, "tarjetas"]) PAPER_LABEL[k + "-lapiz"] = PAPER_LABEL[k] + " · lápiz";
 // Diseños propios de Lin: imágenes en la carpeta portadas/ listadas en portadas/portadas.json
@@ -1606,6 +1606,7 @@ const svgThumb = body => `url("data:image/svg+xml,${encodeURIComponent(`<svg xml
 const L = (x1, y1, x2, y2) => `<path d='M${x1} ${y1}H${x2}'/>`.replace(`H${x2}`, y1 === y2 ? `H${x2}` : `L${x2} ${y2}`);
 const rowsSvg = (x, w, y0, y1, g = 5) => { let o = ""; for (let y = y0; y <= y1; y += g) o += `<path d='M${x} ${y}h${w}'/>`; return o; };
 const TPL_THUMBS = {
+  horario: `<rect x='6' y='12' width='48' height='7' fill='%23F1E9F5'/>${[0,1,2,3,4,5,6,7].map(r => `<rect x='6' y='${19 + r * 7}' width='9' height='7' fill='%23F1E9F5'/>`).join("")}${[15, 22.5, 30, 37.5, 45, 54].map(x => `<path d='M${x} 12v56'/>`).join("")}${[19, 26, 33, 40, 47, 54, 61, 68].map(y => `<path d='M6 ${y}h48'/>`).join("")}<path d='M6 12h48v56H6z'/>`,
   eisenhower: `<rect x='6' y='10' width='23' height='31' fill='%23F7E1E3'/><rect x='31' y='10' width='23' height='31' fill='%23EDF2EA'/><rect x='6' y='43' width='23' height='31' fill='%23FBEFDD'/><rect x='31' y='43' width='23' height='31' fill='%23ECEEF6'/>`,
   cornell: `<path d='M22 12v48' stroke='%239A72B5'/>${rowsSvg(6, 14, 16, 58)}${rowsSvg(25, 29, 16, 58)}<rect x='6' y='62' width='48' height='12' fill='%23F1E9F5'/>`,
   mapa: `<path d='M30 42L13 18M30 42L13 42M30 42L13 66M30 42L47 18M30 42L47 42M30 42L47 66' stroke='%23B79CCB'/><ellipse cx='30' cy='42' rx='10' ry='6' fill='%23F1E9F5' stroke='%239A72B5'/>${["8 14","8 38","8 62","42 14","42 38","42 62"].map(p => `<rect x='${p.split(" ")[0]}' y='${p.split(" ")[1]}' width='11' height='8' fill='white'/>`).join("")}`,
