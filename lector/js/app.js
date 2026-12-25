@@ -2467,6 +2467,9 @@ async function openDoc(id) {
     R.view = { ...R.view, ...(await store.getPref("view", {})), ...(openViewOf(meta.openView || meta.lastView) || {}) };
     R.toolPrefs = { ...R.toolPrefs, ...(await store.getPref("tools", {})) };
     R.lectura = await store.getPref("lectura", false);
+    // opción: Revista o libro abre en modo lectura
+    R.bookReads = await store.getPref("bookReads", false);
+    if (R.bookReads && R.view.scroll === 3 && R.view.spread === 2) R.lectura = true;
     $("#library").hidden = true; $("#reader").hidden = false;
     $("#docTitle").textContent = meta.name.replace(/\s+/g, " ");
     document.title = meta.name + " · Cuaderno Todo en Uno";
@@ -3464,8 +3467,10 @@ async function toggleCrop() {
 }
 async function setView(patch) {
   const page = R.viewer?.currentPageNumber;
+  const wasBook = R.view.scroll === 3 && R.view.spread === 2;
   Object.assign(R.view, patch); applyView();
   if ("spread" in patch) applyOrientation();
+  if (R.bookReads && !wasBook && R.view.scroll === 3 && R.view.spread === 2 && !R.lectura) { R.lectura = true; applyMode(false); }
   if (page) R.viewer.currentPageNumber = page;
   await store.setPref("view", R.view);
   const k = viewKeyOf(R.view);
@@ -6561,6 +6566,11 @@ function viewMenu() {
     menuItem("i-v-pagina", "Página por página", () => setView({ scroll: 3, spread: 0, scale: "page-fit" }), { on: v.scroll === 3 && v.spread === 0, sub: "Desliza a los costados para pasar de hoja" }),
     menuItem("i-v-revista", "Revista o libro", async () => { await setView({ scroll: 3, spread: 2, scale: "page-fit" }); checkBleed(); }, { on: v.scroll === 3 && v.spread === 2, sub: "A doble página, la hoja pasa como en una revista" }),
     menuItem("i-v-doble", "Doble página", () => setView({ scroll: 0, spread: 1, scale: "page-fit" }), { on: v.scroll === 0 && v.spread === 1 }),
+ menuItem("i-read", "Revista o libro en modo lectura", async () => {
+      R.bookReads = !R.bookReads; await store.setPref("bookReads", R.bookReads);
+      if (R.bookReads && v.scroll === 3 && v.spread === 2 && !R.lectura) { R.lectura = true; applyMode(false); }
+      toast(R.bookReads ? "Revista o libro se abre en modo lectura" : "Revista o libro se abre como lo dejaste");
+    }, { on: !!R.bookReads, sub: "Al abrir en Revista o libro se ve solo la hoja" }),
     menuItem("i-sound", R.sound ? "Sin sonido al pasar hoja" : "Sonido al pasar hoja", () => toggleSound(), { sub: "En Página por página y Revista o libro" }),
     menuItem("i-v-pagina", R.flat ? "Hojas que se doblan (3D)" : "Hojas planas, sin 3D", async () => {
       R.flat = !R.flat; await store.setPref("flatPages", R.flat);
