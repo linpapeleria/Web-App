@@ -444,6 +444,37 @@ const TEMPLATES = {
     }
   },
   /* Matriz de Eisenhower: urgente e importante */
+  /* Horario de clases: los días arriba, la hora a la izquierda y en cada casilla la materia y el aula */
+  async horario(page, doc, w, h, m) {
+    const F = await titled(page, doc, w, h, m, "Horario de clases", "Período");
+    const days = ["Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado"];
+    const top = h - 104, head = 24, timeW = 58, rows = 10;
+    const cw = (w - 2 * m - timeW) / days.length, rh = (top - head - m) / rows;
+    page.drawRectangle({ x: m, y: top - head, width: w - 2 * m, height: head, color: SOFT });
+    label(page, F, "Hora", m + 8, top - head + 8, 9);
+    days.forEach((d, i) => {
+      const x = m + timeW + i * cw, tw = F.bold.widthOfTextAtSize(d, 9);
+      label(page, F, d, x + cw / 2 - tw / 2, top - head + 8, 9);
+    });
+    for (let r = 0; r < rows; r++) {
+      const y = top - head - (r + 1) * rh;
+      // hora: desde y hasta, en dos renglones
+      box(page, m, y, timeW, rh, true);
+      page.drawLine({ start: { x: m + 6, y: y + rh / 2 }, end: { x: m + timeW - 6, y: y + rh / 2 }, thickness: 0.3, color: LINE, dashArray: [2, 2] });
+      lineField(doc, page, m + 4, y + rh / 2 + 3, timeW - 8, 9, "hora_desde");
+      lineField(doc, page, m + 4, y + 4, timeW - 8, 9, "hora_hasta");
+      for (let c = 0; c < days.length; c++) {
+        const x = m + timeW + c * cw;
+        box(page, x, y, cw, rh);
+        // arriba la materia; abajo, más chico, el aula
+        const ah = Math.min(15, rh * 0.36);
+        page.drawLine({ start: { x: x + 4, y: y + ah }, end: { x: x + cw - 4, y: y + ah }, thickness: 0.3, color: LINE, dashArray: [2, 2] });
+        page.drawText("Aula", { x: x + 4, y: y + 4, size: 6, font: F.reg, color: PLUM_C, opacity: 0.6 });
+        field(doc, page, x + 2, y + ah + 1, cw - 4, rh - ah - 3, { multi: true, size: 9, name: "materia" });
+        field(doc, page, x + 22, y + 1, cw - 25, ah - 2, { size: 7.5, name: "aula" });
+      }
+    }
+  },
   async eisenhower(page, doc, w, h, m) {
     const F = await titled(page, doc, w, h, m, "Matriz de Eisenhower");
     const top = h - 112, side = 22, gap = 10, cw = (w - 2 * m - side - gap) / 2, ch = (top - m - gap) / 2;
