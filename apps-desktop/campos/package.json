@@ -1,0 +1,41 @@
+{
+  "name": "campos-todo-en-uno",
+  "productName": "Campos Todo en Uno",
+  "version": "1.0.0",
+  "description": "Campos Todo en Uno, de Lin Papelería Digital",
+  "author": "Lin Papelería Digital",
+  "license": "UNLICENSED",
+  "private": true,
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "instalador": "electron-builder --win nsis --publish never"
+  },
+  "devDependencies": {
+    "electron": "^45.8.2",
+    "electron-builder": "^26.0.12"
+  },
+  "build": {
+    "appId": "com.linpapeleria.campos",
+    "productName": "Campos Todo en Uno",
+    "copyright": "Lin Papelería Digital",
+    "directories": { "output": "dist", "buildResources": "build" },
+    "files": ["main.js", "www/**/*"],
+    "win": {
+      "target": [{ "target": "nsis", "arch": ["x64"] }],
+      "icon": "build/icon.ico",
+      "artifactName": "Campos-Todo-en-Uno-Instalador.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Campos Todo en Uno",
+      "installerIcon": "build/icon.ico",
+      "uninstallerIcon": "build/icon.ico",
+      "language": "3082"
+    }
+  }
+}

@@ -29,3 +29,9 @@ La misma app de la web (`letras/`), adentro de un programa de Windows con Electr
 La misma app de la web (`dibujo/`), en `apps-desktop/dibujo`. GitHub arma el instalador solo
 (Actions > "Armar el instalador de Windows de Dibujo") cada vez que cambia la app.
 Se baja desde la última ejecución > Artifacts > `Dibujo-Todo-en-Uno-Windows`.
+
+# Campos Todo en Uno para Windows
+
+La misma app de la web (`campos/`), en `apps-desktop/campos`. GitHub arma el instalador solo
+(Actions > "Armar el instalador de Windows de Campos") cada vez que cambia la app.
+Se baja desde la última ejecución > Artifacts > `Campos-Todo-en-Uno-Windows`.
