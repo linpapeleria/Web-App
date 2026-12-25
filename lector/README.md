@@ -1,6 +1,6 @@
 # Cuaderno Todo en Uno · Lin Papelería Digital
 
-Lector y editor de PDF gratuito, pensado como cuaderno digital para la Agenda Todo en Uno.
+Lector y editor de PDF, pensado como cuaderno digital para la Agenda Todo en Uno.
 Es una PWA: funciona sin internet y guarda todo en el dispositivo (IndexedDB).
 
 - Motor de PDF: [PDF.js](https://mozilla.github.io/pdf.js/) 6.5 (Apache-2.0), en `vendor/pdfjs/`.
