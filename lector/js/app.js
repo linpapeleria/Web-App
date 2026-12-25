@@ -2331,7 +2331,7 @@ const PAPER_BGS = [["", "Blanco"], ["#FBF4E6", "Crema"], ["#FFF8DC", "Amarillo"]
 const PEN_COLORS = ["#2F2A36", "#6B4D84", "#9A72B5", "#D9768F", "#C0504D", "#E39A57", "#6E9E6A", "#4F8DBF"];
 const MARK_COLORS = ["#FFF176", "#E3D0F0", "#F8C8D4", "#CDEBC5", "#C6E2F5", "#F7D9B5"];
 
-const CHECKS_FIX = 2;
+const CHECKS_FIX = 3;
 /* ---------- candado con PIN (solo dentro de la app: el archivo no queda cifrado) ---------- */
 const unlocked = new Set();
 async function pinHash(pin, salt) {
@@ -2478,7 +2478,10 @@ async function openDoc(id) {
       try {
         const res = await pageOp("repairAgendaChecks", bytes);
         bytes = res.bytes;
-        if (res.count) { await store.putFile(id, bytes); meta.updated = Date.now(); }
+        // las casillas de las plantillas, sin el cuadrado blanco encima del color
+        const r2 = await pageOp("clearTemplateChecks", bytes);
+        bytes = r2.bytes;
+        if (res.count || r2.count) { await store.putFile(id, bytes); meta.updated = Date.now(); }
       } catch (e) { console.warn(e); bytes = new Uint8Array(await blob.arrayBuffer()); }
       meta.checksFixed = CHECKS_FIX; await store.putDoc(meta);
     }
