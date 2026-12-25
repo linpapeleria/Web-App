@@ -707,6 +707,7 @@ async function coverPicker({ initial = null, initialOwn = null, title, reopen, a
     if (target === "box") { st.box = hex; paint(); return; }
     if (target === "star") { st.starColor = hex; paint(); return; }
     if (target === "title") { st.titleColor = hex; paint(); return; }
+    if (target === "margin") { st.marginColor = hex; paint(); return; }
     // con imagen o diseño, "Fondo" es el recuadro del nombre: cambia su color sin sacar la imagen
     if (target === "bg") Object.assign(st, (st.kind === "own" || st.kind === "lin") ? { color: { name, bg: hex, ink: inkFor(hex) } } : { kind: "color", color: { name, bg: hex, ink: inkFor(hex) } });
     else { const d = decoOf(target); if (d) d.color = hex; }
@@ -718,7 +719,7 @@ async function coverPicker({ initial = null, initialOwn = null, title, reopen, a
     swatch("c:#ffffff", { "aria-label": "Color blanco", style: "background:#FFFFFF", onclick: () => { customPanel.hidden = true; applyColor("#FFFFFF", "Blanco"); } }),
     swatch("c:wheel", { class: "cv sw-wheel", "aria-label": "Otro color: rueda y código", onclick: () => {
       customPanel.hidden = !customPanel.hidden;
-      const cur = target === "bg" ? st.color.bg : target === "star" ? (st.starColor || st.color.ink) : target === "title" ? (st.titleColor || st.color.ink) : target === "box" ? (st.box || "#FAF6F2") : (decoOf(target)?.color || "#FAF6F2");
+      const cur = target === "margin" ? (st.marginColor || "#FFFFFF") : target === "bg" ? st.color.bg : target === "star" ? (st.starColor || st.color.ink) : target === "title" ? (st.titleColor || st.color.ink) : target === "box" ? (st.box || "#FAF6F2") : (decoOf(target)?.color || "#FAF6F2");
       if (!customWheel) {
         customWheel = colorWheel(el, { value: cur, presets: COVER_COLORS.map(c => [c.name, c.bg]),
           onChange: hex => { colors.querySelector('[data-k="c:wheel"]')?.style.setProperty("--picked", hex); applyColor(hex, "Tu color"); } });
@@ -916,7 +917,14 @@ async function coverPicker({ initial = null, initialOwn = null, title, reopen, a
   // tipografía del nombre
   const fMk = f => el("button", { class: "chip", "data-k": f.name, text: f.name, style: `font:${f.css.replace("{s}", "15")}`, onclick: () => { st.font = f.name; paint(); } });
   const fontChips = el("div", { class: "chips" }, ...FONTS.map(fMk), upFontChip(fMk, f => { st.font = f.name; paint(); }));
-  const fontRow = el("div", { class: "cover-sub" }, "Letra del nombre", fontChips);
+  // tamaño del nombre
+  const tSize = el("input", { type: "range", min: "0.5", max: "1.8", step: "0.05", "aria-label": "Tamaño del título" });
+  tSize.oninput = () => { st.titleScale = +tSize.value; paint(); };
+  const fontRow = el("div", { class: "cover-sub" }, "Letra del nombre", fontChips, el("label", { class: "size-row" }, "Tamaño", tSize));
+  // margen: un marco alrededor de la tapa (de 0 a 12 % del lado corto)
+  const mSize = el("input", { type: "range", min: "0", max: "0.12", step: "0.005", "aria-label": "Margen" });
+  mSize.oninput = () => { const v = +mSize.value; if (v) st.margin = v; else { delete st.margin; if (target === "margin") target = "bg"; } paint(); };
+  const marginRow = el("label", { class: "size-row cover-margin" }, "Margen", mSize);
 
   let painting = 0;
   /* al arrastrar o girar un sticker no se vuelve a dibujar toda la portada en cada movimiento:
@@ -964,10 +972,11 @@ async function coverPicker({ initial = null, initialOwn = null, title, reopen, a
     const hasStar = st.back || !onImg || st.title !== false;
     if (target === "star" && (!hasStar || starOff())) target = "bg";
     if (target === "title" && (!hasStar || st.back)) target = "bg";
-    if (target !== "bg" && target !== "box" && target !== "star" && target !== "title" && !decoOf(target) && !stickerOf(target)) target = "bg";
+    if (target === "margin" && !st.margin) target = "bg";
+    if (target !== "bg" && target !== "box" && target !== "star" && target !== "title" && target !== "margin" && !decoOf(target) && !stickerOf(target)) target = "bg";
     titleRow.hidden = !onImg || !!st.back; titleChk.checked = st.title !== false;
     const tlist = [["bg", onImg && !st.back ? "Recuadro del nombre" : "Fondo"], ...(onImg || st.back ? [] : [["box", "Recuadro del nombre"]]),
-      ...(hasStar ? [...(st.back ? [] : [["title", "Título"]]), ["star", starOff() ? "+ Estrella" : "Estrella"]] : []), ...st.decos.map(d => [d.k, d.k]),
+      ...(hasStar ? [...(st.back ? [] : [["title", "Título"]]), ["star", starOff() ? "+ Estrella" : "Estrella"]] : []), ...(st.margin ? [["margin", "Margen"]] : []), ...st.decos.map(d => [d.k, d.k]),
       ...st.stickers.map((s, i) => ["s:" + i, s.text ? "Texto " + (st.stickers.slice(0, i + 1).filter(x => x.text).length) : "Sticker " + (st.stickers.slice(0, i + 1).filter(x => !x.text).length)])];
     const withX = k => (k === "box" && st.box) || (k === "star" && !starOff()) || !!stickerOf(k);
     targets.replaceChildren(...tlist.map(([k, t]) => el("button", { class: "chip", "data-k": k, "aria-pressed": String(k === target),
@@ -992,7 +1001,10 @@ async function coverPicker({ initial = null, initialOwn = null, title, reopen, a
       fadeRow.hidden = !shown;
       if (shown && document.activeElement !== fadeInput) fadeInput.value = String(t === "box" ? (st.boxFade || 0) : t === "star" ? (st.starFade || 0) : (decoOf(t)?.fade || 0)); }
     fontRow.hidden = st.kind === "none" || (onImg && st.title === false) || !!st.back;
-    const sel = target === "bg" ? (st.color?.bg || "") : target === "star" ? (st.starColor || "") : target === "title" ? (st.titleColor || "") : target === "box" ? (st.box || "") : (decoOf(target)?.color || "");
+    if (document.activeElement !== tSize) tSize.value = String(st.titleScale || 1);
+    if (document.activeElement !== mSize) mSize.value = String(st.margin || 0);
+    marginRow.hidden = st.kind === "none";
+    const sel = target === "margin" ? (st.marginColor || "#FFFFFF") : target === "bg" ? (st.color?.bg || "") : target === "star" ? (st.starColor || "") : target === "title" ? (st.titleColor || "") : target === "box" ? (st.box || "") : (decoOf(target)?.color || "");
     for (const b of colors.children) b.setAttribute("aria-pressed", String(b.dataset.k === "c:" + sel.toLowerCase() || (b.dataset.k === "c:wheel" && !!sel && !colors.querySelector(`[data-k="c:${sel.toLowerCase()}"]`))));
     for (const b of decos.children) { const on = !!decoOf(b.dataset.k.slice(2)); b.setAttribute("aria-pressed", String(on)); b.classList.toggle("is-target", on && "d:" + target === b.dataset.k); }
     const none = st.kind === "none";
@@ -1185,6 +1197,8 @@ async function coverPicker({ initial = null, initialOwn = null, title, reopen, a
     }
     function drawSel() {
       const g = sel.getContext("2d"), W = sel.width, H = sel.height; g.clearRect(0, 0, W, H);
+      const mm = coverMargin(st, W, H);
+      if (mm) { g.save(); g.setLineDash([5, 5]); g.lineWidth = 1; g.strokeStyle = "rgba(107,77,132,.55)"; g.strokeRect(mm + 0.5, mm + 0.5, W - 2 * mm - 1, H - 2 * mm - 1); g.restore(); }
       const s = stickerOf(target); if (!s) return;
       const w = s.w * W, h = w * (aspects.get(s.src) || 1), dpr = W / parseFloat(stage.style.width);
       g.save(); g.translate(s.x * W, s.y * H); g.rotate((s.rot || 0) * Math.PI / 180);
@@ -1298,7 +1312,7 @@ async function coverPicker({ initial = null, initialOwn = null, title, reopen, a
   preview.addEventListener("keydown", e => { if (e.key === "Enter" && (st.kind === "own" || st.kind === "lin")) editCoverImage(); });
   const node = el("div", { class: "field" }, st.back ? "Contratapa" : "Portada",
     el("div", { class: "cover-row" }, el("div", { class: "cover-left" }, preview, histRow, editBtn, dropImgBtn),
-      el("div", { class: "cover-opts" }, others, el("div", { class: "cover-sub" }, "Color de", targets), colors, fadeRow, decos,
+      el("div", { class: "cover-opts" }, others, el("div", { class: "cover-sub" }, "Color de", targets), colors, fadeRow, marginRow, decos,
         el("div", { class: "cover-sub" }, "Stickers", stickerPick), toolsRow(), stickerCtl, textRow())),
     titleRow, fontRow, customPanel, hint, ownInput, upInput, cutIn, svgIn);
   paint();
@@ -1335,6 +1349,7 @@ async function loadCoverImage(id) {
 const coverMeta = c => ({ kind: c.kind, ...(c.kind === "color" ? { color: c.color } : c.kind === "lin" ? { i: c.i, color: c.color } : { color: c.color }), decos: decoList(c).map(d => ({ ...d })), title: c.title !== false,
   ...(c.font ? { font: c.font } : {}), ...(c.kind === "color" && c.box ? { box: c.box } : {}), ...(c.boxFade ? { boxFade: c.boxFade } : {}),
   ...(c.starColor ? { starColor: c.starColor } : {}), ...(c.starFade ? { starFade: c.starFade } : {}), ...(c.noStar ? { noStar: true } : {}), ...(c.starOn ? { starOn: true } : {}), ...(c.titleColor ? { titleColor: c.titleColor } : {}), ...(c.baked ? { baked: true } : {}), ...(c.kind === "own" && c.photo ? { photo: c.photo } : {}),
+  ...(c.titleScale && c.titleScale !== 1 ? { titleScale: c.titleScale } : {}), ...(c.margin ? { margin: c.margin, ...(c.marginColor ? { marginColor: c.marginColor } : {}) } : {}),
   ...(c.stickers?.length ? { stickers: c.stickers.map(s => ({ ...s })) } : {}) });
 /** Adornos de una portada, también de las guardadas antes (un solo adorno en "deco"). */
 function decoList(c) {
@@ -1865,19 +1880,29 @@ async function coverAndPagesSheet(libId = null) {
 
 /** Portada completa: fondo (color, diseño de Lin o imagen propia), adornos y, en las de color, el nombre. */
 async function drawCover(g, W, H, cover, own, text) {
-  if (cover.kind === "own" && own) await drawOwn(g, W, H, { file: own.file, isPdf: false });
+  // margen: un marco del color elegido alrededor; la imagen, el color y los adornos quedan adentro
+  const m = coverMargin(cover, W, H);
+  if (m) { g.fillStyle = cover.marginColor || "#FFFFFF"; g.fillRect(0, 0, W, H); g.save(); g.translate(m, m); }
+  const iw = W - 2 * m, ih = H - 2 * m;
+  if (cover.kind === "own" && own) await drawOwn(g, iw, ih, { file: own.file, isPdf: false });
   else if (cover.kind === "lin") {
     const blob = await (await fetch(cover.design.url)).blob();
-    await drawOwn(g, W, H, { file: blob, isPdf: /pdf/i.test(blob.type) || /\.pdf$/i.test(cover.design.url) });
-  } else { g.fillStyle = cover.color.bg; g.fillRect(0, 0, W, H); }
+    await drawOwn(g, iw, ih, { file: blob, isPdf: /pdf/i.test(blob.type) || /\.pdf$/i.test(cover.design.url) });
+  } else { g.fillStyle = cover.color.bg; g.fillRect(0, 0, iw, ih); }
+  if (m) g.restore();
   await drawCoverTop(g, W, H, cover, text);
 }
+// el margen se mide sobre el lado corto, así queda parejo en tapas verticales y apaisadas
+const coverMargin = (cover, W, H) => cover?.margin ? Math.round(Math.min(W, H) * cover.margin) : 0;
 /** Lo que va encima del fondo de la portada: adornos, recuadro, nombre y estrella. */
 async function drawCoverTop(g, W, H, cover, text) {
   const onColor = cover.kind === "color", list = decoList(cover);
-  for (const d of list) drawDeco(g, W, H, d.k, d.color || (onColor ? cover.color.ink : "#FFFFFF"), d.color ? 0.9 : onColor ? 0.16 : 0.85, d.fade);
+  { const m = coverMargin(cover, W, H);
+    g.save(); if (m) { g.beginPath(); g.rect(m, m, W - 2 * m, H - 2 * m); g.clip(); }
+    for (const d of list) drawDeco(g, W, H, d.k, d.color || (onColor ? cover.color.ink : "#FFFFFF"), d.color ? 0.9 : onColor ? 0.16 : 0.85, d.fade);
+    g.restore(); }
   const font = cover.font;
-  const sk = { starColor: cover.starColor, starFade: cover.starFade, noStar: cover.noStar, titleColor: cover.titleColor };
+  const sk = { starColor: cover.starColor, starFade: cover.starFade, noStar: cover.noStar, titleColor: cover.titleColor, titleScale: cover.titleScale || 1 };
   if (cover.back) { // contratapa: sin nombre; la estrella solo si se eligió
     if (cover.starOn) {
       g.save(); g.globalAlpha = 1 - (cover.starFade || 0);
@@ -1975,9 +2000,10 @@ async function drawCoverTitle(g, W, H, color, deco, text, fontName) {
   const f = FONTS.find(x => x.name === fontName) || FONTS[0], css = sz => f.css.replace("{s}", sz);
   await document.fonts.load(css(96)).catch(() => {});
   g.fillStyle = color.titleColor || color.ink; g.textAlign = "center"; g.textBaseline = "middle";
-  let size = 112 * u; g.font = css(size);
+  const ts = color.titleScale || 1;
+  let size = 112 * u * ts; g.font = css(size);
   let lines = wrapText(g, text, W - 260 * u);
-  while ((lines.length > 4 || Math.max(...lines.map(l => g.measureText(l).width)) > W - 200 * u) && size > 60 * u) { size -= 8 * u; g.font = css(size); lines = wrapText(g, text, W - 260 * u); }
+  while ((lines.length > 4 || Math.max(...lines.map(l => g.measureText(l).width)) > W - 200 * u) && size > 60 * u * Math.min(1, ts)) { size -= 8 * u; g.font = css(size); lines = wrapText(g, text, W - 260 * u); }
   const lh = size * 1.18, y0 = H * 0.42 - (lines.length - 1) * lh / 2;
   if (deco !== "Liso") { // fondo suave detrás del nombre para que se lea
     const tw = Math.max(...lines.map(l => g.measureText(l).width)) + 90 * u, th = lines.length * lh + 50 * u;
