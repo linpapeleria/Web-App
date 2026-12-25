@@ -242,11 +242,22 @@ function leatherClasp(d) {
   else set(docAccentOf(d));
   return c;
 }
+/* en la estantería cada cuaderno tiene su forma (vertical o apaisado) y un tamaño según su hoja:
+   un A4 ocupa todo el lugar y uno A5 se ve más chico; quedan parados sobre la misma línea */
+function nbShape(d) {
+  const pt = d.pagePt; if (!pt?.[0] || !pt?.[1]) return {};
+  const [w, h] = pt, wide = w > h * 1.05, long = Math.max(w, h);
+  const k = Math.min(1, Math.max(0.72, long / 842));
+  // apaisado: el ancho manda; vertical: el alto (como libros parados)
+  const width = wide ? 100 * k : 100 * k * Math.min(1, (w / h) / 0.72);
+  return { wide, style: `--nb-ar:${(w / h).toFixed(3)};--nb-w:${width.toFixed(1)}%` };
+}
 function nbCard(d) {
-  return el("div", { class: "nb" + (d.lock ? " locked" : "") },
+  const shp = nbShape(d);
+  return el("div", { class: "nb" + (d.lock ? " locked" : "") + (shp.wide ? " wide" : "") + (shp.style ? " sized" : ""), style: shp.style || null },
     el("div", { class: "nb-face" },
     el("button", { class: "nb-cover", "aria-label": "Abrir " + d.name + (d.lock ? " (con candado)" : ""), onclick: () => openDoc(d.id) },
-      d.thumb ? el("img", { src: d.thumb, alt: "", onload: e => { const i = e.target; if (i.naturalWidth > i.naturalHeight * 1.05) i.closest(".nb")?.classList.add("wide"); } }) : null),
+      d.thumb ? el("img", { src: d.thumb, alt: "", onload: e => { const i = e.target; if (!d.pagePt && i.naturalWidth > i.naturalHeight * 1.05) i.closest(".nb")?.classList.add("wide"); } }) : null),
     // candadito en el borde, como los diarios de verdad: una tira que cruza la tapa y el candado en la punta
     d.lock && !unlocked.has(d.id) ? leatherClasp(d) : null,
     el("button", { class: "nb-menu", "aria-label": "Opciones de " + d.name, onclick: () => docMenu(d) }, icon("i-dots"))),
@@ -2451,6 +2462,11 @@ async function openDoc(id) {
     if (hung) setTimeout(() => toast("La última vez se trabó al abrirse, así que lo abrí en vista continua", 5000), 800);
     if (meta.accent === "auto" && !meta.autoAccent) { await refreshAutoAccent(meta); applyDocAccent(meta); saveMetaSoon(); }
     if (!meta.secciones) { meta.secciones = await outlineTitles(R.pdf); saveMetaSoon(); }
+    // tamaño real de la hoja, para mostrar el cuaderno en la estantería con su tamaño y su forma
+    try {
+      const v = (await R.pdf.getPage(1)).getViewport({ scale: 1 }), pt = [Math.round(v.width), Math.round(v.height)];
+      if (meta.pagePt?.[0] !== pt[0] || meta.pagePt?.[1] !== pt[1]) { meta.pagePt = pt; saveMetaSoon(); }
+    } catch {}
     if (R.pendingSeccion) await jumpToSection(R.pendingSeccion);
     // recién importado: se pregunta una vez con qué vista se abre siempre
     pcHint();

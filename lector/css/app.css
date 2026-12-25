@@ -910,3 +910,7 @@ svg.shape-stage{display:block;width:100%;height:auto;aspect-ratio:1;touch-action
 .cz-stage.drawing{cursor:crosshair;touch-action:none}
 .cz-draw{width:min(520px,100%);display:flex;flex-direction:column;gap:6px}
 body:has(.cz-overlay) .co-overlay{z-index:400}
+/* cada cuaderno con su forma y su tamaño, parados sobre la misma línea */
+.nb .nb-face{margin-top:auto}
+.nb.sized .nb-face{width:var(--nb-w)}
+.nb.sized .nb-cover,.nb.sized .nb-clasp{aspect-ratio:var(--nb-ar)}
