@@ -157,6 +157,41 @@ function copyState(from, to) {
   });
 }
 /* copia de una hoja del visor, con lo que tiene dibujado y escrito */
+/* contratapa por dentro, como una tapa de verdad: del color de la contratapa, con el borde donde
+   la tela se dobla hacia adentro y la bisagra junto al lomo (a la izquierda) */
+export function drawInnerCover(g, w, h, col) {
+  const u = Math.min(w, h);
+  g.fillStyle = col || "#fff"; g.fillRect(0, 0, w, h);
+  if (!col) return;
+  // sombra del lomo
+  let gr = g.createLinearGradient(0, 0, w * 0.035, 0);
+  gr.addColorStop(0, "rgba(0,0,0,.22)"); gr.addColorStop(1, "rgba(0,0,0,0)");
+  g.fillStyle = gr; g.fillRect(0, 0, w * 0.035, h);
+  // bisagra: una canaleta que baja junto al lomo
+  const hx = w * 0.055, hw = w * 0.03;
+  gr = g.createLinearGradient(hx - hw / 2, 0, hx + hw / 2, 0);
+  gr.addColorStop(0, "rgba(0,0,0,0)"); gr.addColorStop(0.42, "rgba(0,0,0,.16)"); gr.addColorStop(0.55, "rgba(255,255,255,.10)"); gr.addColorStop(1, "rgba(0,0,0,0)");
+  g.fillStyle = gr; g.fillRect(hx - hw / 2, 0, hw, h);
+  // borde de la tela doblada hacia adentro
+  const t = u * 0.05, lw = Math.max(1, u * 0.004);
+  g.lineWidth = lw;
+  g.strokeStyle = "rgba(0,0,0,.18)"; g.strokeRect(t, t, w - 2 * t, h - 2 * t);
+  g.strokeStyle = "rgba(255,255,255,.12)"; g.strokeRect(t + lw, t + lw, w - 2 * t - 2 * lw, h - 2 * t - 2 * lw);
+  // la parte de adentro, apenas más clara
+  g.fillStyle = "rgba(255,255,255,.035)"; g.fillRect(t + lw, t + lw, w - 2 * t - 2 * lw, h - 2 * t - 2 * lw);
+}
+// color promedio de una hoja (para pintar la contratapa por dentro)
+export function avgColor(src) {
+  try {
+    const c = document.createElement("canvas"); c.width = c.height = 8;
+    const g = c.getContext("2d", { willReadFrequently: true }); g.drawImage(src, 0, 0, 8, 8);
+    const d = g.getImageData(0, 0, 8, 8).data; let r = 0, gg = 0, b = 0;
+    for (let i = 0; i < d.length; i += 4) { r += d[i]; gg += d[i + 1]; b += d[i + 2]; }
+    const n = d.length / 4, hx = v => Math.round(v / n).toString(16).padStart(2, "0");
+    return "#" + hx(r) + hx(gg) + hx(b);
+  } catch { return null; }
+}
+
 export function snapPage(pageDiv) {
   const snap = pageDiv.cloneNode(true);
   snap._src = pageDiv;
@@ -185,7 +220,7 @@ function rasterize(el, W, H, k) {
   c.width = Math.max(1, Math.round(W * k)); c.height = Math.max(1, Math.round(H * k));
   const ctx = c.getContext("2d");
   ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, c.width, c.height);
-  if (el._white) return { canvas: c, ready: Promise.resolve() }; // la contratapa por dentro: lisa y blanca
+  if (el._white) { drawInnerCover(ctx, c.width, c.height, el._innerCol); return { canvas: c, ready: Promise.resolve() }; } // la contratapa por dentro
   const real = el._src && el._src.isConnected && el._src.getBoundingClientRect().width > 0 ? el._src : el;
   const pr = real.getBoundingClientRect();
   if (!pr.width) return { canvas: c, ready: Promise.resolve() };
@@ -318,9 +353,8 @@ function makeCylinder({ root, box, fr, flap, castBox, front, backPage, W, H, rec
           if (dk > 0.005) { ctx.fillStyle = `rgba(30,22,16,${dk.toFixed(3)})`; ctx.fillRect(ox + dx, dy, dw, hh); }
         } else {
           ctx.drawImage(bs, Math.max(0, W - s2) * kb, 0, (s2 - sv) * kb, bs.height, ox + dx, dy, dw, hh);
-          const dk = 0.3 * Math.sin(am), hi = 0.12 * Math.max(0, Math.sin((am - Math.PI / 2) * 2));
+          const dk = 0.3 * Math.sin(am);
           if (dk > 0.005) { ctx.fillStyle = `rgba(30,22,16,${dk.toFixed(3)})`; ctx.fillRect(ox + dx, dy, dw, hh); }
-          if (hi > 0.005) { ctx.fillStyle = `rgba(255,255,255,${hi.toFixed(3)})`; ctx.fillRect(ox + dx, dy, dw, hh); }
         }
       }
       prev = nx;
@@ -370,9 +404,7 @@ function makeCylinder({ root, box, fr, flap, castBox, front, backPage, W, H, rec
         const u1 = W - (xf + st.a2), kb = bs.width / W;
         ctx.drawImage(bs, Math.max(0, u1) * kb, 0, (st.a2 - st.a) * kb, bs.height, ox + dx, dy, dw, hh);
         const dk = st.t <= Math.PI ? 0.32 * Math.sin(st.t) : 0;
-        const hi = st.t <= Math.PI ? 0.18 * Math.max(0, Math.sin((st.t - Math.PI / 2) * 2)) : 0;
         if (dk > 0.005) { ctx.fillStyle = `rgba(30,22,16,${dk.toFixed(3)})`; ctx.fillRect(ox + dx, dy, dw, hh); }
-        if (hi > 0.005) { ctx.fillStyle = `rgba(255,255,255,${hi.toFixed(3)})`; ctx.fillRect(ox + dx, dy, dw, hh); }
       }
     };
     for (const st of strips) if (!st.backSide) paint(st);

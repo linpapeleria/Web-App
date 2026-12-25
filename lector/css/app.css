@@ -336,7 +336,8 @@ svg:not(.pdfViewer *){width:22px;height:22px;fill:none;stroke:currentColor;strok
 /* ---------- hoja que pasa como en un libro ---------- */
 .curl{position:fixed;z-index:24;pointer-events:none;overflow:hidden}
 .closed-back{position:fixed;z-index:23;pointer-events:none;overflow:hidden;box-shadow:0 10px 30px rgba(40,30,50,.28)}
-.closed-back>.page{box-shadow:none!important}
+.closed-back>.page,.closed-back .page{box-shadow:none!important}
+.closed-back .closed-pv{position:absolute!important;inset:0;padding:0!important;margin:0;min-height:0!important;display:block!important}
 .curl-box{position:absolute;left:0;width:100%}
 .curl-under,.curl-front,.curl-castbox{position:absolute;inset:0}
 /* cada capa de la hoja que se dobla queda en su lugar: lo escrito en la hoja de abajo no se cuela por encima de la de adelante */
