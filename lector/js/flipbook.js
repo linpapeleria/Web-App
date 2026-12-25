@@ -15,7 +15,29 @@ export function FlipBook(canvas, pages, opts) {
   const inner = !!opts.innerBack && !opts.single && pages.length >= 3;
   if (inner && pages.length % 2 === 0) pages.splice(pages.length - 1, 0, blank(pages[0]));
   const n = pages.length;
-  const WHITE = inner ? blank(pages[n - 1]) : null;
+  // por dentro: del color de la contratapa, con el borde doblado y la bisagra (como una tapa de verdad)
+  const innerOf = src => {
+    const c = blank(src), g = c.getContext("2d"), w = c.width, h = c.height, u = Math.min(w, h);
+    let col = null;
+    try { const t = typeof document !== "undefined" ? document.createElement("canvas") : new OffscreenCanvas(8, 8); t.width = t.height = 8;
+      const tg = t.getContext("2d"); tg.drawImage(src, 0, 0, 8, 8); const d = tg.getImageData(0, 0, 8, 8).data; let r = 0, gg = 0, bb = 0;
+      for (let i = 0; i < d.length; i += 4) { r += d[i]; gg += d[i + 1]; bb += d[i + 2]; } const k = d.length / 4;
+      col = `rgb(${Math.round(r / k)},${Math.round(gg / k)},${Math.round(bb / k)})`; } catch (e) {}
+    if (!col) return c;
+    g.fillStyle = col; g.fillRect(0, 0, w, h);
+    let gr = g.createLinearGradient(0, 0, w * 0.035, 0); gr.addColorStop(0, "rgba(0,0,0,.22)"); gr.addColorStop(1, "rgba(0,0,0,0)");
+    g.fillStyle = gr; g.fillRect(0, 0, w * 0.035, h);
+    const hx = w * 0.055, hw = w * 0.03;
+    gr = g.createLinearGradient(hx - hw / 2, 0, hx + hw / 2, 0);
+    gr.addColorStop(0, "rgba(0,0,0,0)"); gr.addColorStop(0.42, "rgba(0,0,0,.16)"); gr.addColorStop(0.55, "rgba(255,255,255,.10)"); gr.addColorStop(1, "rgba(0,0,0,0)");
+    g.fillStyle = gr; g.fillRect(hx - hw / 2, 0, hw, h);
+    const t = u * 0.05, lw = Math.max(1, u * 0.004); g.lineWidth = lw;
+    g.strokeStyle = "rgba(0,0,0,.18)"; g.strokeRect(t, t, w - 2 * t, h - 2 * t);
+    g.strokeStyle = "rgba(255,255,255,.12)"; g.strokeRect(t + lw, t + lw, w - 2 * t - 2 * lw, h - 2 * t - 2 * lw);
+    g.fillStyle = "rgba(255,255,255,.035)"; g.fillRect(t + lw, t + lw, w - 2 * t - 2 * lw, h - 2 * t - 2 * lw);
+    return c;
+  };
+  const WHITE = inner ? innerOf(pages[n - 1]) : null;
   // vistas: la portada sola a la derecha, después de a dos, y la última sola si sobra
   // (página por página: una hoja por vista)
   const spreads = opts.single ? pages.map((_, i) => [null, i]) : [[null, 0]];
@@ -121,9 +143,7 @@ export function FlipBook(canvas, pages, opts) {
           ctx.drawImage(bi, Math.max(0, W - (xf + st.q2)) * kb, 0, (st.q2 - st.q) * kb, bh, spine + dx, dy, dw, hh);
         } else { ctx.fillStyle = "#fbfaf7"; ctx.fillRect(spine + dx, dy, dw, hh); }
         const dk = st.t <= Math.PI ? 0.32 * Math.sin(st.t) : 0;
-        const hi = st.t <= Math.PI ? 0.18 * Math.max(0, Math.sin((st.t - Math.PI / 2) * 2)) : 0;
         if (dk > 0.005) { ctx.fillStyle = `rgba(30,22,16,${dk.toFixed(3)})`; ctx.fillRect(spine + dx, dy, dw, hh); }
-        if (hi > 0.005) { ctx.fillStyle = `rgba(255,255,255,${hi.toFixed(3)})`; ctx.fillRect(spine + dx, dy, dw, hh); }
         ctx.restore();
       }
     };
@@ -175,9 +195,8 @@ export function FlipBook(canvas, pages, opts) {
             const bw = bi.naturalWidth || bi.width, bh = bi.naturalHeight || bi.height, kb = bw / W;
             ctx.drawImage(bi, Math.max(0, W - s2) * kb, 0, (s2 - sv) * kb, bh, spine + dx, dy, dw, hh);
           } else { ctx.fillStyle = "#fbfaf7"; ctx.fillRect(spine + dx, dy, dw, hh); }
-          const dk = 0.3 * Math.sin(am), hi = 0.12 * Math.max(0, Math.sin((am - Math.PI / 2) * 2));
+          const dk = 0.3 * Math.sin(am);
           if (dk > 0.005) { ctx.fillStyle = `rgba(30,22,16,${dk.toFixed(3)})`; ctx.fillRect(spine + dx, dy, dw, hh); }
-          if (hi > 0.005) { ctx.fillStyle = `rgba(255,255,255,${hi.toFixed(3)})`; ctx.fillRect(spine + dx, dy, dw, hh); }
         }
       }
       prev = nx;

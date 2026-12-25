@@ -3,7 +3,7 @@
 import * as pdfjsLib from "../vendor/pdfjs/pdf.min.mjs";
 import { createBackup, restoreBackup } from "./backup.js";
 import { editPhoto, shapePath } from "./photo.js";
-import { makeCurl, snapPage } from "./curl.js";
+import { makeCurl, snapPage, drawInnerCover, avgColor } from "./curl.js";
 import { FlipBook, flipbookHtml } from "./flipbook.js";
 import { scanSheet } from "./escanear.js";
 import { openLiquid } from "./liquido.js";
@@ -2551,7 +2551,7 @@ async function loadPdf(bytes, page = 1) {
     markDirty();
   });
   bus.on("annotationlayerrendered", ({ source }) => { addPhotoSlots(source).catch(e => console.warn(e)); fixFieldLines(source); });
-  bus.on("pagerendered", ({ source }) => { if (RULER.on) drawRuler(source.div); drawFrontCrops(source).catch(e => console.warn(e)); addPhotoSlots(source).catch(e => console.warn(e)); renderAudioChips(source.div, source.id); renderCards(source.div, source.id); renderVideos(source.div, source.id); });
+  bus.on("pagerendered", ({ source }) => { try { noteInnerColor(source); } catch {} if (RULER.on) drawRuler(source.div); drawFrontCrops(source).catch(e => console.warn(e)); addPhotoSlots(source).catch(e => console.warn(e)); renderAudioChips(source.div, source.id); renderCards(source.div, source.id); renderVideos(source.div, source.id); });
   bus.on("pagesinit", () => {
     applyView();
     viewer.currentPageNumber = Math.min(R.jumpPage || page, viewer.pagesCount);
@@ -2782,7 +2782,10 @@ const canCloseBack = () => {
 function showClosedBack(rect, evenEnd = false) {
   hideClosedBack(true);
   const N = R.viewer.pagesCount, src = pageEl(N); if (!src) return;
-  const box = el("div", { class: "closed-back", style: `left:${rect.left}px;top:${rect.top}px;width:${rect.width}px;height:${rect.height}px` }, snapPage(src));
+  const pv = el("div", { class: "pdfViewer closed-pv" });
+  for (const k of ["campos-ocultos", "noche", "calido", "letra-propia"]) if ($("#viewer").classList.contains(k)) pv.classList.add(k);
+  pv.append(snapPage(src));
+  const box = el("div", { class: "closed-back", style: `left:${rect.left}px;top:${rect.top}px;width:${rect.width}px;height:${rect.height}px` }, pv);
   $("#reader").append(box);
   $("#viewer").style.visibility = "hidden";
   R.closedBack = { box, rect, single: !bookMode(), evenEnd };
@@ -2811,6 +2814,7 @@ async function beginCloseCurl(dir, corner) {
   if (!W) return null;
   flipping = true;
   const right = { left: spine, top, width: W, height: H, right: spine + W, bottom: top + H };
+  if (dir < 0) $("#viewer").style.visibility = ""; // al reabrir: con el visor oculto, la copia salía en blanco
   const c = makeCurl({ front: snapFace(back, N), backPage: snapPage(back), under: null, underLeft: evenEnd ? snapFace(left, N) : snapPage(left),
     rect: right, corner, host: $("#reader"), bounds: container.getBoundingClientRect(), spread: true, ...curlOpts(true) });
   const viewer = $("#viewer");
@@ -2836,6 +2840,7 @@ async function beginCloseSingle(dir, corner) {
   const W = r.width;
   const rect = { left: r.left, top: r.top, width: W, height: r.height, right: r.left + W, bottom: r.top + r.height };
   const host = $("#reader"), bounds = container.getBoundingClientRect();
+  if (dir < 0) $("#viewer").style.visibility = ""; // al reabrir: con el visor oculto, la copia salía en blanco
   const c = makeCurl({ front: snapFace(back, N), backPage: snapPage(back), under: null, underLeft: null,
     rect, corner, host, bounds, spread: true, ...curlOpts(true) });
   const viewer = $("#viewer");
@@ -2895,11 +2900,24 @@ const pageEl = n => container.querySelector(`.page[data-page-number="${n}"]`);
    escribir; su diseño se ve recién con el cuaderno cerrado. En la vista de corrido (que no se cierra)
    se ve el diseño, pero tampoco se edita. */
 const innerBackOn = () => !!R.meta?.backMade && (R.viewer?.pagesCount || 0) >= 3;
+// la cara de adentro, dibujada una vez por color y forma de hoja
+const innerUrlCache = {};
+function innerFaceUrl() {
+  const col = R.meta?.innerCol || null, pg = R.meta?.pagePt || [595, 842];
+  const key = col + ":" + Math.round(pg[0]) + "x" + Math.round(pg[1]);
+  if (!innerUrlCache[key]) {
+    const c = document.createElement("canvas"), k = 700 / Math.max(pg[0], pg[1]);
+    c.width = Math.round(pg[0] * k); c.height = Math.round(pg[1] * k);
+    drawInnerCover(c.getContext("2d"), c.width, c.height, col);
+    innerUrlCache[key] = c.toDataURL("image/png");
+  }
+  return innerUrlCache[key];
+}
 function markInnerBack() {
   let css = "";
   if (innerBackOn()) {
     const N = R.viewer.pagesCount, white = R.view?.scroll === 3;
-    css = `#viewer .page[data-page-number="${N}"]::after{content:"";display:block;position:absolute;inset:0;z-index:90;background:${white ? "#fff" : "transparent"};cursor:default}`;
+    css = `#viewer .page[data-page-number="${N}"]::after{content:"";display:block;position:absolute;inset:0;z-index:90;background:${white ? `#fff url(${innerFaceUrl()}) center/100% 100% no-repeat` : "transparent"};cursor:default}`;
   }
   let st = document.getElementById("innerBackCss");
   if (!st) { st = el("style", { id: "innerBackCss" }); document.head.append(st); }
@@ -2908,9 +2926,16 @@ function markInnerBack() {
 // copia de la contratapa vista por dentro: blanca
 function innerSnap(div) {
   const s = snapPage(div);
-  s._white = true;
-  s.append(el("div", { style: "position:absolute;inset:0;background:#fff;z-index:90" }));
+  s._white = true; s._innerCol = R.meta?.innerCol || null;
+  s.append(el("div", { style: `position:absolute;inset:0;background:#fff url(${innerFaceUrl()}) center/100% 100% no-repeat;z-index:90` }));
   return s;
+}
+// el color de adentro sale del diseño de la contratapa, cuando su hoja se dibuja
+function noteInnerColor(pv) {
+  if (!innerBackOn() || pv.id !== R.viewer.pagesCount) return;
+  const cv = pv.div.querySelector("canvas"); if (!cv) return;
+  const col = avgColor(cv);
+  if (col && col !== R.meta.innerCol) { R.meta.innerCol = col; store.putDoc(R.meta); markInnerBack(); }
 }
 // por dentro la contratapa no se dibuja ni se escribe: ninguna herramienta la toma
 document.addEventListener("pointerdown", e => {
