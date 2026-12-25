@@ -1,7 +1,7 @@
 {
   "name": "Cuaderno Todo en Uno · Lin Papelería Digital",
   "short_name": "Cuaderno",
-  "description": "Lector y editor de PDF gratuito: tu agenda como cuaderno digital.",
+  "description": "Lector y editor de PDF: tu agenda como cuaderno digital.",
   "lang": "es",
   "start_url": "./",
   "scope": "./",
