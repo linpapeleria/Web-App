@@ -678,6 +678,12 @@ async function coverPicker({ initial = null, initialOwn = null, title, reopen, a
   const ownInput = el("input", { type: "file", accept: "image/png,image/jpeg,image/webp,image/svg+xml,.svg,application/pdf,.pdf", hidden: true });
   const preview = el("div", { class: "cover-preview", role: "button", tabindex: "0", "aria-label": "Vista previa de la portada" });
   const editBtn = el("button", { class: "btn ghost small", hidden: true, onclick: () => editCoverImage() }, icon("i-image"), "Editar imagen");
+  // sacar la imagen o el diseño: vuelve al color liso (con Deshacer la recuperas)
+  const dropImgBtn = el("button", { class: "btn ghost small danger", hidden: true, onclick: () => {
+    if (st.kind !== "own" && st.kind !== "lin") return;
+    Object.assign(st, { kind: "color" }); delete st.design; delete st.i; delete st.baked; delete st.photo; own = null;
+    toast("Imagen quitada · con Deshacer la recuperas", 2600); paint();
+  } }, icon("i-close"), "Quitar imagen");
   const swatch = (k, attrs, ...kids) => el("button", { class: "cv", "data-k": k, ...attrs }, ...kids);
   const targets = el("div", { class: "chips" });
   const titleChk = el("input", { type: "checkbox" });
@@ -842,8 +848,33 @@ async function coverPicker({ initial = null, initialOwn = null, title, reopen, a
   stSize.onchange = stRot.onchange = () => paint();
   for (const z of [stSize, stRot]) z.addEventListener("pointerdown", () => { const pv = preview.querySelector("canvas"); if (pv) prepBase(pv.width, pv.height); });
   const stDel = el("button", { class: "btn ghost small danger", onclick: () => { const s = stickerOf(target); if (!s) return; st.stickers.splice(+target.slice(2), 1); target = "bg"; paint(); } }, "Borrar");
+  // fondo blanco del sticker: se quita (y se vuelve a poner) cuando quieras
+  const stWhite = el("button", { class: "btn ghost small", onclick: async () => {
+    const s = stickerOf(target); if (!s || s.text) return;
+    if (s.orig) { s.src = s.orig; delete s.orig; paint(); return; }
+    const out = await stripWhite(s.src);
+    if (!out) { toast("Este sticker no tiene fondo blanco para quitar"); return; }
+    s.orig = s.src; s.src = out; paint();
+  } }, "Quitar fondo blanco");
+  // recortar un sticker de una foto, subir un SVG y dibujar sobre la tapa
+  const cutIn = el("input", { type: "file", accept: "image/*", hidden: true });
+  const svgIn = el("input", { type: "file", accept: "image/svg+xml,.svg", hidden: true });
+  cutIn.onchange = async () => {
+    const f = cutIn.files?.[0]; cutIn.value = ""; if (!f) return;
+    await cutoutSticker({ ...DECO_CTX, addImage: async file => { const url = await shrinkToDataUrl(file, 900); if (url) { await loadTray(); addSticker(url); } } }, f);
+  };
+  svgIn.onchange = async () => {
+    const f = svgIn.files?.[0]; svgIn.value = ""; if (!f) return;
+    const url = await shrinkToDataUrl(f, 1200);
+    if (url) addSticker(url); else toast("No pude abrir ese SVG");
+  };
+  const drawMode = { on: false, color: "#2F2A36", size: 6 };
+  const toolsRow = () => el("div", { class: "row cover-tools" },
+    el("button", { class: "btn ghost small", onclick: () => cutIn.click() }, icon("i-scissors"), "Recortar"),
+    el("button", { class: "btn ghost small", onclick: () => svgIn.click() }, icon("i-image"), "SVG"),
+    el("button", { class: "btn ghost small", onclick: () => { drawMode.on = true; if (zoom) zoom.setDraw(true); else openZoom(); } }, icon("i-pen"), "Dibujar"));
   const stickerCtl = el("div", { class: "cover-sub", hidden: true },
-    el("label", { class: "size-row" }, "Tamaño", stSize), el("label", { class: "size-row" }, "Girar", stRot), stDel,
+    el("label", { class: "size-row" }, "Tamaño", stSize), el("label", { class: "size-row" }, "Girar", stRot), stWhite, stDel,
     el("p", { class: "muted small-hint", text: "Toca la portada para verla en grande y acomodar los stickers." }));
   // deshacer y rehacer: se guarda cómo estaba la portada antes de cada cambio
   const hist = { undo: [], redo: [], last: null, t: 0, busy: false };
@@ -943,7 +974,8 @@ async function coverPicker({ initial = null, initialOwn = null, title, reopen, a
       if (s) { stSize.value = s.w; stRot.value = s.rot || 0; }
       if (s?.text && hist.selText !== s) { hist.selText = s; tStyle.font = s.font || null; tStyle.color = s.color || null; markText(); }
       if (!s?.text) hist.selText = null;
-      stDel.textContent = s?.text ? "Borrar este texto" : "Borrar este sticker"; }
+      stDel.textContent = s?.text ? "Borrar este texto" : "Borrar este sticker";
+      stWhite.hidden = !s || !!s.text; if (s) stWhite.textContent = s.orig ? "Volver a poner el fondo blanco" : "Quitar fondo blanco"; }
     { const t = st.kind === "none" ? null : fadeTarget();
       const shown = t === "box" ? (onImg ? st.title !== false : (!!st.box || st.decos.length > 0)) : !!t;
       fadeRow.hidden = !shown;
@@ -954,7 +986,7 @@ async function coverPicker({ initial = null, initialOwn = null, title, reopen, a
     for (const b of decos.children) { const on = !!decoOf(b.dataset.k.slice(2)); b.setAttribute("aria-pressed", String(on)); b.classList.toggle("is-target", on && "d:" + target === b.dataset.k); }
     const none = st.kind === "none";
     decos.classList.toggle("dim", none); targets.classList.toggle("dim", none);
-    editBtn.hidden = !(st.kind === "own" || st.kind === "lin");
+    editBtn.hidden = dropImgBtn.hidden = !(st.kind === "own" || st.kind === "lin");
     hint.textContent = none ? "Tu cuaderno empieza directo en la primera hoja."
       : st.kind === "own" && own?.baked ? "Esta portada ya trae el nombre y los adornos. Para cambiarlos, sube la imagen original."
       : st.kind === "color" ? "Puedes poner varios adornos; con la ✕ quitas uno. En \"Color de\" eliges qué pintas: el fondo, el título, su recuadro, la estrella o un adorno."
@@ -1070,21 +1102,50 @@ async function coverPicker({ initial = null, initialOwn = null, title, reopen, a
     zRot.oninput = () => { const s = stickerOf(target); if (s) { s.rot = +zRot.value; fastPaint(); } };
     zSize.onchange = zRot.onchange = () => paint();
     for (const z of [zSize, zRot]) z.addEventListener("pointerdown", () => { prepBase(cv.width, cv.height); const pv = preview.querySelector("canvas"); if (pv) prepBase(pv.width, pv.height); });
-    const ctl = el("div", { class: "cz-ctl", hidden: true }, el("label", { class: "size-row" }, "Tamaño", zSize), el("label", { class: "size-row" }, "Girar", zRot));
+    const zWhite = el("button", { class: "btn ghost small", onclick: () => stWhite.click() }, "Quitar fondo blanco");
+    const zDel = el("button", { class: "btn ghost small danger", onclick: () => stDel.click() }, "Borrar");
+    const ctl = el("div", { class: "cz-ctl", hidden: true }, el("label", { class: "size-row" }, "Tamaño", zSize), el("label", { class: "size-row" }, "Girar", zRot),
+      el("div", { class: "row" }, zWhite, zDel));
+    // dibujar sobre la tapa: cada trazo queda como un sticker más (se mueve, se agranda, se borra, se deshace)
+    const ink = document.createElement("canvas"); ink.className = "cz-ink";
+    const drawColors = [...COVER_COLORS.map(c => c.bg), "#FFFFFF", "#2F2A36"];
+    const dSize = el("input", { type: "range", min: "1", max: "40", step: "1", value: String(drawMode.size), "aria-label": "Grosor del trazo" });
+    dSize.oninput = () => { drawMode.size = +dSize.value; };
+    let dWheel = null;
+    const dWheelPanel = el("div", { class: "cw-inline", hidden: true });
+    const dSw = el("div", { class: "ct-sw" }, ...drawColors.map(c => el("button", { class: "cv", "data-c": c, "aria-label": "Color " + c, style: `background:${c}`,
+      onclick: () => { dWheelPanel.hidden = true; drawMode.color = c; markDraw(); } })),
+      el("button", { class: "cv sw-wheel", "data-c": "wheel", "aria-label": "Otro color: rueda y código", onclick: () => {
+        dWheelPanel.hidden = !dWheelPanel.hidden;
+        if (!dWheel) { dWheel = colorWheel(el, { value: drawMode.color, presets: COVER_COLORS.map(c => [c.name, c.bg]), onChange: hex => { drawMode.color = hex; markDraw(); } }); dWheelPanel.append(dWheel.node); }
+        else dWheel.set?.(drawMode.color);
+      } }),
+      el("button", { class: "cv sw-drop", "data-c": "drop", "aria-label": "Cuentagotas: tomar un color de la tapa", onclick: () => { zDrop = true; toast("Toca la tapa donde está el color que quieres", 2600); } }, icon("i-drop")));
+    let zDrop = false;
+    const markDraw = () => { const known = drawColors.includes(drawMode.color); for (const b of dSw.children) b.setAttribute("aria-pressed", String(b.dataset.c === "wheel" ? !known : b.dataset.c === drawMode.color)); };
+    const drawBar = el("div", { class: "cz-draw", hidden: true }, el("div", { class: "cover-sub" }, "Color del trazo"), dSw, dWheelPanel,
+      el("label", { class: "size-row" }, "Grosor", dSize),
+      el("button", { class: "btn small", onclick: () => setDraw(false) }, "Terminar de dibujar"));
+    const setDraw = on => {
+      drawMode.on = on; drawBar.hidden = !on; stage.classList.toggle("drawing", on);
+      if (on && stickerOf(target)) target = "bg";
+      markDraw(); paint();
+    };
     const zUndo = el("button", { class: "icon-btn cp-undo", "aria-label": "Deshacer", onclick: () => step(true) }, icon("i-undo"));
     const zRedo = el("button", { class: "icon-btn cp-undo", "aria-label": "Rehacer", onclick: () => step(false) }, icon("i-redo"));
     const hintZ = el("p", { class: "muted small-hint cz-hint" });
     const ov = el("div", { class: "cz-overlay", role: "dialog", "aria-label": st.back ? "Contratapa en grande" : "Portada en grande" },
       el("div", { class: "cz-top" }, el("div", { class: "cp-hist" }, zUndo, zRedo), el("b", { text: st.back ? "Contratapa" : "Portada" }),
         el("button", { class: "btn small", onclick: () => closeZoom() }, "Listo")),
-      stage, hintZ, ctl, el("div", { class: "cover-sub" }, "Stickers", tray), textRow());
+      stage, hintZ, drawBar, ctl, el("div", { class: "cover-sub" }, "Stickers", tray), toolsRow(), textRow());
+    stage.append(ink);
     document.body.append(ov);
     // tamaño: lo más grande que entra dejando lugar abajo para los controles
     const fit = () => {
       const maxW = Math.min(innerWidth - 28, 520), maxH = innerHeight * 0.58;
       const w = Math.min(maxW, maxH * asp()), h = w / asp(), dpr = Math.min(2, devicePixelRatio || 1);
       Object.assign(stage.style, { width: w + "px", height: h + "px" });
-      for (const c of [cv, sel]) { c.width = Math.round(w * dpr); c.height = Math.round(h * dpr); }
+      for (const c of [cv, sel, ink]) { c.width = Math.round(w * dpr); c.height = Math.round(h * dpr); }
     };
     fit();
     const aspects = new Map();
@@ -1098,10 +1159,11 @@ async function coverPicker({ initial = null, initialOwn = null, title, reopen, a
       const g = cv.getContext("2d"); g.clearRect(0, 0, W, H); g.drawImage(off, 0, 0);
       drawSel();
       const s = stickerOf(target);
-      ctl.hidden = !s;
+      ctl.hidden = !s || drawMode.on;
+      zWhite.hidden = !s || !!s.text; if (s) zWhite.textContent = stWhite.textContent;
       if (s) { if (document.activeElement !== zSize) zSize.value = s.w; if (document.activeElement !== zRot) zRot.value = s.rot || 0; }
       zUndo.disabled = !hist.undo.length; zRedo.disabled = !hist.redo.length;
-      hintZ.textContent = st.stickers.length ? "Toca un sticker para elegirlo. Arrástralo con un dedo; con dos dedos lo agrandas, achicas y giras." : "Toca un sticker de abajo para ponerlo en la portada.";
+      hintZ.textContent = drawMode.on ? "Dibuja con el dedo o el lápiz. Cada trazo queda como un sticker: después lo puedes mover o borrar." : st.stickers.length ? "Toca un sticker para elegirlo. Arrástralo con un dedo; con dos dedos lo agrandas, achicas y giras." : "Toca un sticker de abajo para ponerlo en la portada.";
     }
     function fast() {
       if (!drawFast(cv)) return false;
@@ -1138,7 +1200,43 @@ async function coverPicker({ initial = null, initialOwn = null, title, reopen, a
       if (b) gest = { two: true, d: Math.hypot(b.x - a.x, b.y - a.y), ang: Math.atan2(b.y - a.y, b.x - a.x), w: s.w, rot: s.rot || 0 };
       else { const r = stage.getBoundingClientRect(); gest = { two: false, ox: s.x - (a.x - r.left) / r.width, oy: s.y - (a.y - r.top) / r.height }; }
     };
+    let stroke = null;
+    const inkAt = e => { const r = stage.getBoundingClientRect(); return [(e.clientX - r.left) / r.width * ink.width, (e.clientY - r.top) / r.height * ink.height]; };
+    const inkDraw = () => {
+      const g = ink.getContext("2d"); g.clearRect(0, 0, ink.width, ink.height);
+      if (!stroke || !stroke.pts.length) return;
+      g.save(); g.strokeStyle = stroke.color; g.fillStyle = stroke.color; g.lineWidth = stroke.lw; g.lineCap = g.lineJoin = "round";
+      g.beginPath(); const [p0, ...rest] = stroke.pts; g.moveTo(...p0);
+      if (!rest.length) { g.arc(p0[0], p0[1], stroke.lw / 2, 0, Math.PI * 2); g.fill(); }
+      else { for (let i = 0; i < rest.length - 1; i++) { const m = [(rest[i][0] + rest[i + 1][0]) / 2, (rest[i][1] + rest[i + 1][1]) / 2]; g.quadraticCurveTo(rest[i][0], rest[i][1], m[0], m[1]); } g.lineTo(...rest[rest.length - 1]); g.stroke(); }
+      g.restore();
+    };
+    const inkFinish = async () => {
+      const sk = stroke; stroke = null; if (!sk || !sk.pts.length) { inkDraw(); return; }
+      const W = ink.width, H = ink.height, pad = sk.lw;
+      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+      for (const [x, y] of sk.pts) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }
+      x0 -= pad; y0 -= pad; x1 += pad; y1 += pad;
+      // se guarda al doble de la vista, para que se vea nítido al imprimir
+      const k = 2, out = document.createElement("canvas"); out.width = Math.max(1, Math.ceil((x1 - x0) * k)); out.height = Math.max(1, Math.ceil((y1 - y0) * k));
+      const og = out.getContext("2d"); og.scale(k, k); og.translate(-x0, -y0); og.drawImage(ink, 0, 0);
+      st.stickers.push({ src: out.toDataURL("image/png"), x: (x0 + x1) / 2 / W, y: (y0 + y1) / 2 / H, w: (x1 - x0) / W, rot: 0, drawn: true });
+      await paint();
+      ink.getContext("2d").clearRect(0, 0, W, H);
+    };
     stage.addEventListener("pointerdown", e => {
+      if (zDrop) {
+        e.preventDefault(); zDrop = false;
+        const hex = dropAt(e, stage); if (hex) { drawMode.color = hex; markDraw(); toast("Color tomado: " + hex, 1800); }
+        return;
+      }
+      if (drawMode.on) {
+        e.preventDefault(); try { stage.setPointerCapture(e.pointerId); } catch {}
+        if (stroke) return; // un solo dedo dibuja
+        const dpr = ink.width / stage.getBoundingClientRect().width;
+        stroke = { id: e.pointerId, color: drawMode.color, lw: drawMode.size * dpr, pts: [inkAt(e)] }; inkDraw();
+        return;
+      }
       e.preventDefault(); try { stage.setPointerCapture(e.pointerId); } catch {}
       prepBase(cv.width, cv.height); { const pv = preview.querySelector("canvas"); if (pv) prepBase(pv.width, pv.height); }
       pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
@@ -1150,6 +1248,10 @@ async function coverPicker({ initial = null, initialOwn = null, title, reopen, a
       startGest();
     });
     stage.addEventListener("pointermove", e => {
+      if (stroke && e.pointerId === stroke.id) {
+        for (const ev of e.getCoalescedEvents?.() || [e]) stroke.pts.push(inkAt(ev));
+        inkDraw(); return;
+      }
       if (!pts.has(e.pointerId)) return;
       pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
       const s = stickerOf(target); if (!s || !gest) return;
@@ -1166,24 +1268,28 @@ async function coverPicker({ initial = null, initialOwn = null, title, reopen, a
       }
       fastPaint();
     });
-    const up = e => { pts.delete(e.pointerId); startGest(); if (!pts.size) { clearSnap(stage); paint(); } };
+    const up = e => {
+      if (stroke && e.pointerId === stroke.id) { inkFinish(); return; }
+      if (drawMode.on) return;
+      pts.delete(e.pointerId); startGest(); if (!pts.size) { clearSnap(stage); paint(); }
+    };
     stage.addEventListener("pointerup", up); stage.addEventListener("pointercancel", up);
     const onResize = () => { fit(); redraw(); };
     addEventListener("resize", onResize);
-    zoom = { ov, tray, redraw, onResize, fast };
+    zoom = { ov, tray, redraw, onResize, fast, setDraw };
     fillTray(tray);
-    redraw();
+    if (drawMode.on) setDraw(true); else redraw();
   }
   function closeZoom() {
     if (!zoom) return;
-    removeEventListener("resize", zoom.onResize); zoom.ov.remove(); zoom = null; paint();
+    removeEventListener("resize", zoom.onResize); zoom.ov.remove(); zoom = null; drawMode.on = false; paint();
   }
   preview.addEventListener("keydown", e => { if (e.key === "Enter" && (st.kind === "own" || st.kind === "lin")) editCoverImage(); });
   const node = el("div", { class: "field" }, st.back ? "Contratapa" : "Portada",
-    el("div", { class: "cover-row" }, el("div", { class: "cover-left" }, preview, histRow, editBtn),
+    el("div", { class: "cover-row" }, el("div", { class: "cover-left" }, preview, histRow, editBtn, dropImgBtn),
       el("div", { class: "cover-opts" }, others, el("div", { class: "cover-sub" }, "Color de", targets), colors, fadeRow, decos,
-        el("div", { class: "cover-sub" }, "Stickers", stickerPick), stickerCtl, textRow())),
-    titleRow, fontRow, customPanel, hint, ownInput, upInput);
+        el("div", { class: "cover-sub" }, "Stickers", stickerPick), toolsRow(), stickerCtl, textRow())),
+    titleRow, fontRow, customPanel, hint, ownInput, upInput, cutIn, svgIn);
   paint();
   return { node, paint, state: () => {
     const cover = { ...st };
@@ -1779,6 +1885,47 @@ async function drawCoverTop(g, W, H, cover, text) {
 }
 /* stickers de la portada: { src, x, y (centro, de 0 a 1), w (ancho, de 0 a 1), rot (grados) } */
 const stickerImgs = new Map();
+/* quita el fondo o el borde blanco de un sticker: lo blanco que toca el borde de la imagen o lo
+   transparente se vuelve transparente, con el canto suavizado. Devuelve null si no había blanco. */
+async function stripWhite(src) {
+  let img; try { img = await stickerImg(src); } catch { return null; }
+  const W = img.naturalWidth || img.width, H = img.naturalHeight || img.height;
+  if (!W || !H) return null;
+  const c = document.createElement("canvas"); c.width = W; c.height = H;
+  const g = c.getContext("2d", { willReadFrequently: true }); g.drawImage(img, 0, 0);
+  const id = g.getImageData(0, 0, W, H), d = id.data, N = W * H;
+  const white = i => d[i * 4 + 3] > 10 && Math.min(d[i * 4], d[i * 4 + 1], d[i * 4 + 2]) > 226;
+  const clear = i => d[i * 4 + 3] <= 10;
+  const seen = new Uint8Array(N), q = new Int32Array(N); let h = 0, t = 0;
+  const push = i => { if (!seen[i] && white(i)) { seen[i] = 1; q[t++] = i; } };
+  for (let x = 0; x < W; x++) { push(x); push((H - 1) * W + x); }
+  for (let y = 0; y < H; y++) { push(y * W); push(y * W + W - 1); }
+  // también lo blanco pegado a lo transparente (el borde de los stickers ya recortados)
+  for (let i = 0; i < N; i++) if (clear(i)) { const x = i % W; if (x > 0) push(i - 1); if (x < W - 1) push(i + 1); if (i >= W) push(i - W); if (i < N - W) push(i + W); }
+  if (!t) return null;
+  while (h < t) {
+    const i = q[h++], x = i % W;
+    if (x > 0) push(i - 1); if (x < W - 1) push(i + 1); if (i >= W) push(i - W); if (i < N - W) push(i + W);
+  }
+  if (t < N * 0.005) return null;
+  for (let k = 0; k < t; k++) d[q[k] * 4 + 3] = 0;
+  // canto suave: lo casi blanco que quedó al lado de lo quitado se aclara un poco
+  for (let i = 0; i < N; i++) {
+    if (seen[i] || clear(i)) continue;
+    const x = i % W, nb = (x > 0 && seen[i - 1]) || (x < W - 1 && seen[i + 1]) || (i >= W && seen[i - W]) || (i < N - W && seen[i + W]);
+    if (!nb) continue;
+    const m = Math.min(d[i * 4], d[i * 4 + 1], d[i * 4 + 2]);
+    if (m > 180) d[i * 4 + 3] = Math.round(d[i * 4 + 3] * Math.max(0.25, (255 - m) / 75));
+  }
+  g.putImageData(id, 0, 0);
+  // se recorta a lo que quedó
+  let x0 = W, y0 = H, x1 = -1, y1 = -1;
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (d[(y * W + x) * 4 + 3] > 8) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+  if (x1 < 0) return null;
+  const o = document.createElement("canvas"); o.width = x1 - x0 + 1; o.height = y1 - y0 + 1;
+  o.getContext("2d").drawImage(c, x0, y0, o.width, o.height, 0, 0, o.width, o.height);
+  return o.toDataURL("image/png");
+}
 function stickerImg(src) {
   if (!stickerImgs.has(src)) stickerImgs.set(src, new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = src; }));
   return stickerImgs.get(src);
@@ -1832,9 +1979,15 @@ async function drawCoverTitle(g, W, H, color, deco, text, fontName) {
   star(g, W / 2, y0 + lines.length * lh + 70 * u, 46 * u);
   g.restore();
 }
+/* destello de cuatro puntas: más alto que ancho y con los lados curvos hacia adentro, para que no se vea aplastado */
 function star(g, cx, cy, r) {
+  const v = r * 1.12, hz = r * 0.72, k = r * 0.09;
   g.beginPath();
-  for (let i = 0; i < 8; i++) { const a = -Math.PI / 2 + i * Math.PI / 4, rr = i % 2 ? r * 0.18 : r; g.lineTo(cx + Math.cos(a) * rr, cy + Math.sin(a) * rr); }
+  g.moveTo(cx, cy - v);
+  g.quadraticCurveTo(cx + k, cy - k, cx + hz, cy);
+  g.quadraticCurveTo(cx + k, cy + k, cx, cy + v);
+  g.quadraticCurveTo(cx - k, cy + k, cx - hz, cy);
+  g.quadraticCurveTo(cx - k, cy - k, cx, cy - v);
   g.closePath(); g.fill();
 }
 function roundRect(g, x, y, w, h, r) {
