@@ -905,3 +905,12 @@ svg.shape-stage{display:block;width:100%;height:auto;aspect-ratio:1;touch-action
 .zb-bar{display:flex;gap:2px;justify-content:center;flex-wrap:wrap;padding:2px 4px;background:var(--card,#faf6f2);border-top:1px solid rgba(154,114,181,.25)}
 .zb-b{font-size:18px;width:38px;height:34px}
 .page .zb-frame{position:absolute;border:2px solid var(--acc,#9A72B5);border-radius:6px;background:rgba(154,114,181,.06);pointer-events:none;z-index:40}
+.cover-tools{gap:6px;flex-wrap:wrap;margin-top:6px}
+.cz-stage .cz-ink{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.cz-stage.drawing{cursor:crosshair;touch-action:none}
+.cz-draw{width:min(520px,100%);display:flex;flex-direction:column;gap:6px}
+body:has(.cz-overlay) .co-overlay{z-index:400}
+/* cada cuaderno con su forma y su tamaño, parados sobre la misma línea */
+.nb .nb-face{margin-top:auto}
+.nb.sized .nb-face{width:var(--nb-w)}
+.nb.sized .nb-cover,.nb.sized .nb-clasp{aspect-ratio:var(--nb-ar)}

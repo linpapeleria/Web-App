@@ -120,9 +120,44 @@ function check(doc, page, x, y, s) {
   page.drawRectangle({ x, y, width: s, height: s, borderWidth: 1, borderColor: PLUM_C });
   if (HAND) return null;
   const c = doc.getForm().createCheckBox(`tilde_${tag()}`);
-  // pdf-lib dibuja igual un borde finito aunque el grosor sea 0: va en blanco para que no se vea
-  c.addToPage(page, { x: x + 2.5, y: y + 2.5, width: s - 5, height: s - 5, borderWidth: 0, borderColor: rgb(1, 1, 1), backgroundColor: rgb(1, 1, 1), textColor: PLUM_C });
+  c.addToPage(page, { x: x + 2.5, y: y + 2.5, width: s - 5, height: s - 5, borderWidth: 0, textColor: PLUM_C });
+  // dibujo propio y transparente: así la casilla toma el color del recuadro donde está (sin cuadrado blanco)
+  for (const wd of c.acroField.getWidgets()) clearCheckWidget(doc.context, wd.dict, s - 5, s - 5);
   return c;
+}
+/* la casilla sin fondo ni borde: apagada no dibuja nada; tildada, una tilde violeta */
+function clearCheckWidget(ctx, dict, w, h) {
+  const ap = dict.lookup(PDFName.of("AP")), n = ap instanceof PDFDict ? ap.lookup(PDFName.of("N")) : null;
+  const onKey = (n instanceof PDFDict ? n.keys().map(k => k.decodeText()).find(k => k !== "Off") : null) || "Yes";
+  const f = v => (Math.round(v * 100) / 100).toString();
+  const on = ctx.stream(`%cuaderno\nq 0.42 0.30 0.52 RG ${f(Math.max(1, w * 0.14))} w 1 J 1 j ${f(w * 0.18)} ${f(h * 0.52)} m ${f(w * 0.42)} ${f(h * 0.26)} l ${f(w * 0.84)} ${f(h * 0.78)} l S Q`, { Type: "XObject", Subtype: "Form", BBox: [0, 0, w, h] });
+  const off = ctx.stream("%cuaderno\nq\nQ", { Type: "XObject", Subtype: "Form", BBox: [0, 0, w, h] });
+  const nd = ctx.obj({}); nd.set(PDFName.of(onKey), ctx.register(on)); nd.set(PDFName.of("Off"), ctx.register(off));
+  dict.set(PDFName.of("AP"), ctx.obj({ N: nd }));
+  const mk = dict.lookup(PDFName.of("MK"));
+  if (mk instanceof PDFDict) { mk.delete(PDFName.of("BG")); mk.delete(PDFName.of("BC")); }
+  dict.delete(PDFName.of("BS"));
+}
+/* arregla las casillas de las plantillas hechas antes (tenían un cuadrado blanco encima del color) */
+export async function clearTemplateChecks(bytes) {
+  const doc = await load(bytes), ctx = doc.context;
+  let count = 0;
+  for (const page of doc.getPages()) {
+    for (const ref of annotRefs(page.node)) {
+      const a = ctx.lookup(ref);
+      if (!(a instanceof PDFDict)) continue;
+      const parent = a.lookup(PDFName.of("Parent")), tObj = a.lookup(PDFName.of("T")) || (parent instanceof PDFDict ? parent.lookup(PDFName.of("T")) : null);
+      const t = tObj?.decodeText ? tObj.decodeText() : "";
+      if (!/^tilde_/.test(t)) continue;
+      const ap = a.lookup(PDFName.of("AP")), n = ap instanceof PDFDict ? ap.lookup(PDFName.of("N")) : null;
+      if (n instanceof PDFDict && n.keys().map(k => streamText(n.lookup(k))).join(" ").includes("%cuaderno")) continue;
+      const r = a.lookup(PDFName.of("Rect")).asArray().map(x => x.asNumber());
+      clearCheckWidget(ctx, a, Math.abs(r[2] - r[0]), Math.abs(r[3] - r[1]));
+      count++;
+    }
+  }
+  if (!count) return { bytes, count: 0 };
+  return { bytes: await save(doc), count };
 }
 /* Lugar para una foto (plantillas de álbum): un marco punteado con una camarita, que se ve impreso,
    y encima un botón invisible llamado "foto_<forma>" que la app convierte en lugar para fotos:
@@ -181,14 +216,22 @@ function ruledBox(doc, page, x, w, top, bottom, name, gap = 18) {
 /* encabezado de plantilla con un renglón a la derecha (fecha o tema) */
 async function titled(page, doc, w, h, m, title, right = "Fecha", rw = 136) {
   const F = await labelFont(doc);
-  await heading(page, doc, title, m, h - 70);
+  // en hojas chicas el renglón se achica y el título baja de tamaño para no pisar la etiqueta
+  rw = Math.min(rw, (w - 2 * m) * 0.3);
   const lw = F.reg.widthOfTextAtSize(right, 11);
+  const avail = w - 2 * m - rw - lw - 8 - 16;
+  let size = 22; while (size > 12 && F.bold.widthOfTextAtSize(title, size) > avail) size -= 1;
+  await heading(page, doc, title, m, h - 70, size);
   page.drawText(right, { x: w - m - rw - lw - 8, y: h - 66, size: 11, font: F.reg, color: PLUM_C });
   page.drawLine({ start: { x: w - m - rw, y: h - 68 }, end: { x: w - m, y: h - 68 }, thickness: 0.6, color: LINE });
   lineField(doc, page, w - m - rw + 2, h - 68, rw - 2, 11, "dato");
   return F;
 }
-function label(page, F, text, x, y, size = 10) { page.drawText(text, { x, y, size, font: F.bold, color: PLUM_C }); }
+function label(page, F, text, x, y, size = 10, maxW = 0) {
+  // con un ancho máximo, la etiqueta se achica para entrar (sin pisar lo de al lado)
+  if (maxW) while (size > 6.5 && F.bold.widthOfTextAtSize(text, size) > maxW) size -= 0.5;
+  page.drawText(text, { x, y, size, font: F.bold, color: PLUM_C });
+}
 /* recuadro con banda de título; devuelve el alto útil debajo de la banda */
 function band(page, F, text, x, y, w, h, bh = 22) {
   box(page, x, y, w, h);
@@ -241,7 +284,7 @@ const TEMPLATES = {
     const F = await labelFont(doc);
     await heading(page, doc, "Hábitos de la semana", m, h - 70);
     const days = ["L", "M", "M", "J", "V", "S", "D"];
-    const top = h - 100, rows = 16, rh = (top - m - 60) / (rows + 1), col = 30, nameW = w - 2 * m - days.length * col;
+    const top = h - 100, rows = Math.max(6, Math.min(16, Math.floor((top - m - 60) / 22) - 1)), rh = (top - m - 60) / (rows + 1), col = 30, nameW = w - 2 * m - days.length * col;
     page.drawRectangle({ x: m, y: top - rh, width: w - 2 * m, height: rh, color: SOFT });
     page.drawText("Hábito", { x: m + 8, y: top - rh + rh / 2 - 4, size: 11, font: F.bold, color: PLUM_C });
     days.forEach((d, i) => page.drawText(d, { x: m + nameW + i * col + col / 2 - 3.5, y: top - rh + rh / 2 - 4, size: 11, font: F.bold, color: PLUM_C }));
@@ -257,14 +300,11 @@ const TEMPLATES = {
     linedField(doc, page, m, w - 2 * m, m + 20, m + 2, 18, "resumen");
   },
   async rutina(page, doc, w, h, m) {
-    const F = await labelFont(doc);
-    await heading(page, doc, "Mi rutina", m, h - 70);
-    page.drawText("Fecha", { x: w - m - 170, y: h - 66, size: 11, font: F.reg, color: PLUM_C });
-    page.drawLine({ start: { x: w - m - 136, y: h - 68 }, end: { x: w - m, y: h - 68 }, thickness: 0.6, color: LINE });
-    lineField(doc, page, w - m - 134, h - 68, 134, 11, "dia");
+    const F = await titled(page, doc, w, h, m, "Mi rutina", "Fecha", 136);
     // renglones más bajos si la hoja es apaisada, así las tres partes y las notas entran
-    const parts = ["Mañana", "Tarde", "Noche"], rows = 6, head = 24, gap = 14;
-    const rh = Math.min(24, (h - 96 - m - 70 - 3 * (head + gap)) / (3 * rows));
+    const parts = ["Mañana", "Tarde", "Noche"], head = 24, gap = 14, avail = h - 96 - m - 70 - 3 * (head + gap);
+    const rows = Math.max(2, Math.min(6, Math.floor(avail / (3 * 18))));
+    const rh = Math.min(24, avail / (3 * rows));
     let y = h - 96;
     for (const name of parts) {
       page.drawRectangle({ x: m, y: y - head, width: w - 2 * m, height: head, color: SOFT });
@@ -287,13 +327,9 @@ const TEMPLATES = {
   /* Método Alastair: a la izquierda una columna por día, a la derecha la tarea.
      Se marca el día en que se planea hacer cada tarea y se tilda al terminarla. */
   async alastair(page, doc, w, h, m) {
-    const F = await labelFont(doc);
-    await heading(page, doc, "Método Alastair", m, h - 70);
-    page.drawText("Semana del", { x: w - m - 196, y: h - 66, size: 11, font: F.reg, color: PLUM_C });
-    page.drawLine({ start: { x: w - m - 136, y: h - 68 }, end: { x: w - m, y: h - 68 }, thickness: 0.6, color: LINE });
-    lineField(doc, page, w - m - 134, h - 68, 134, 11, "semana");
+    const F = await titled(page, doc, w, h, m, "Método Alastair", "Semana del", 136);
     const days = ["L", "M", "M", "J", "V", "S", "D"], col = 22, top = h - 96, legendH = 46;
-    const rows = 24, rh = (top - m - legendH - 24) / rows, taskX = m + days.length * col + 8;
+    const rows = Math.max(8, Math.min(24, Math.floor((top - m - legendH - 24) / 18))), rh = (top - m - legendH - 24) / rows, taskX = m + days.length * col + 8;
     page.drawRectangle({ x: m, y: top - 24, width: w - 2 * m, height: 24, color: SOFT });
     days.forEach((d, i) => page.drawText(d, { x: m + i * col + col / 2 - F.bold.widthOfTextAtSize(d, 10) / 2, y: top - 16, size: 10, font: F.bold, color: PLUM_C }));
     page.drawText("Tarea", { x: taskX + 4, y: top - 16, size: 10, font: F.bold, color: PLUM_C });
@@ -315,8 +351,9 @@ const TEMPLATES = {
     const F = await titled(page, doc, w, h, m, "Apuntes Cornell", "Tema", 160);
     const top = h - 92, sumH = 132, colW = (w - 2 * m) * 0.3, gap = 10;
     const bodyB = m + sumH + gap, rightX = m + colW + gap, rightW = w - m - rightX;
-    label(page, F, "Preguntas y palabras clave", m, top - 14);
-    label(page, F, "Apuntes", rightX, top - 14);
+    // en hojas chicas la etiqueta larga no entra: va una más corta, sin achicar tanto la letra
+    label(page, F, F.bold.widthOfTextAtSize("Preguntas y palabras clave", 8.5) <= colW - 2 ? "Preguntas y palabras clave" : "Preguntas y claves", m, top - 14, 10, colW - 2);
+    label(page, F, "Apuntes", rightX, top - 14, 10, rightW);
     page.drawLine({ start: { x: m + colW + gap / 2, y: bodyB }, end: { x: m + colW + gap / 2, y: top - 2 }, thickness: 1, color: PLUM_C, opacity: 0.35 });
     ruledBox(doc, page, m, colW, top - 38, bodyB, "claves");
     ruledBox(doc, page, rightX, rightW, top - 38, bodyB, "apuntes");
@@ -329,7 +366,7 @@ const TEMPLATES = {
     const cx = w / 2, cy = (h - 92 + m) / 2, rx = 96, ry = 44;
     // arriba y abajo, cuadros anchos; en el medio, más angostos y pegados a los bordes,
     // así no se meten debajo del óvalo del tema
-    const bw = (w - 2 * m - 20) / 2 - 40, bwMid = (w - 2 * m - 2 * rx) / 2 - 16, bh = 120, pos = [];
+    const bw = (w - 2 * m - 20) / 2 - 40, bwMid = (w - 2 * m - 2 * rx) / 2 - 16, bh = Math.min(120, (h - 110 - m - 24) / 3), pos = [];
     for (const side of [-1, 1]) for (const k of [0, 1, 2]) {
       const bwk = k === 1 ? bwMid : bw;
       const x = side < 0 ? m : w - m - bwk, y = (h - 110) - k * ((h - 110 - m - bh) / 2) - bh;
@@ -444,6 +481,37 @@ const TEMPLATES = {
     }
   },
   /* Matriz de Eisenhower: urgente e importante */
+  /* Horario de clases: los días arriba, la hora a la izquierda y en cada casilla la materia y el aula */
+  async horario(page, doc, w, h, m) {
+    const F = await titled(page, doc, w, h, m, "Horario de clases", "Período");
+    const days = ["Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado"];
+    const top = h - 104, head = 24, timeW = 58, rows = 10;
+    const cw = (w - 2 * m - timeW) / days.length, rh = (top - head - m) / rows;
+    page.drawRectangle({ x: m, y: top - head, width: w - 2 * m, height: head, color: SOFT });
+    label(page, F, "Hora", m + 8, top - head + 8, 9);
+    days.forEach((d, i) => {
+      const x = m + timeW + i * cw, tw = F.bold.widthOfTextAtSize(d, 9);
+      label(page, F, d, x + cw / 2 - tw / 2, top - head + 8, 9);
+    });
+    for (let r = 0; r < rows; r++) {
+      const y = top - head - (r + 1) * rh;
+      // hora: desde y hasta, en dos renglones
+      box(page, m, y, timeW, rh, true);
+      page.drawLine({ start: { x: m + 6, y: y + rh / 2 }, end: { x: m + timeW - 6, y: y + rh / 2 }, thickness: 0.3, color: LINE, dashArray: [2, 2] });
+      lineField(doc, page, m + 4, y + rh / 2 + 3, timeW - 8, 9, "hora_desde");
+      lineField(doc, page, m + 4, y + 4, timeW - 8, 9, "hora_hasta");
+      for (let c = 0; c < days.length; c++) {
+        const x = m + timeW + c * cw;
+        box(page, x, y, cw, rh);
+        // arriba la materia; abajo, más chico, el aula
+        const ah = Math.min(15, rh * 0.36);
+        page.drawLine({ start: { x: x + 4, y: y + ah }, end: { x: x + cw - 4, y: y + ah }, thickness: 0.3, color: LINE, dashArray: [2, 2] });
+        page.drawText("Aula", { x: x + 4, y: y + 4, size: 6, font: F.reg, color: PLUM_C, opacity: 0.6 });
+        field(doc, page, x + 2, y + ah + 1, cw - 4, rh - ah - 3, { multi: true, size: 9, name: "materia" });
+        field(doc, page, x + 22, y + 1, cw - 25, ah - 2, { size: 7.5, name: "aula" });
+      }
+    }
+  },
   async eisenhower(page, doc, w, h, m) {
     const F = await titled(page, doc, w, h, m, "Matriz de Eisenhower");
     const top = h - 112, side = 22, gap = 10, cw = (w - 2 * m - side - gap) / 2, ch = (top - m - gap) / 2;

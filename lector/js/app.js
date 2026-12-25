@@ -242,11 +242,22 @@ function leatherClasp(d) {
   else set(docAccentOf(d));
   return c;
 }
+/* en la estantería cada cuaderno tiene su forma (vertical o apaisado) y un tamaño según su hoja:
+   un A4 ocupa todo el lugar y uno A5 se ve más chico; quedan parados sobre la misma línea */
+function nbShape(d) {
+  const pt = d.pagePt; if (!pt?.[0] || !pt?.[1]) return {};
+  const [w, h] = pt, wide = w > h * 1.05, long = Math.max(w, h);
+  const k = Math.min(1, Math.max(0.72, long / 842));
+  // apaisado: el ancho manda; vertical: el alto (como libros parados)
+  const width = wide ? 100 * k : 100 * k * Math.min(1, (w / h) / 0.72);
+  return { wide, style: `--nb-ar:${(w / h).toFixed(3)};--nb-w:${width.toFixed(1)}%` };
+}
 function nbCard(d) {
-  return el("div", { class: "nb" + (d.lock ? " locked" : "") },
+  const shp = nbShape(d);
+  return el("div", { class: "nb" + (d.lock ? " locked" : "") + (shp.wide ? " wide" : "") + (shp.style ? " sized" : ""), style: shp.style || null },
     el("div", { class: "nb-face" },
     el("button", { class: "nb-cover", "aria-label": "Abrir " + d.name + (d.lock ? " (con candado)" : ""), onclick: () => openDoc(d.id) },
-      d.thumb ? el("img", { src: d.thumb, alt: "", onload: e => { const i = e.target; if (i.naturalWidth > i.naturalHeight * 1.05) i.closest(".nb")?.classList.add("wide"); } }) : null),
+      d.thumb ? el("img", { src: d.thumb, alt: "", onload: e => { const i = e.target; if (!d.pagePt && i.naturalWidth > i.naturalHeight * 1.05) i.closest(".nb")?.classList.add("wide"); } }) : null),
     // candadito en el borde, como los diarios de verdad: una tira que cruza la tapa y el candado en la punta
     d.lock && !unlocked.has(d.id) ? leatherClasp(d) : null,
     el("button", { class: "nb-menu", "aria-label": "Opciones de " + d.name, onclick: () => docMenu(d) }, icon("i-dots"))),
@@ -628,14 +639,14 @@ const PAPER_SIZES = [["a3", "A3", [841.89, 1190.55]], ["a4", "A4", [595.28, 841.
 const DECO_KINDS = COVER_STYLES.filter(d => d !== "Liso");
 let PAPER_MODE = "lapiz"; store.getPref("paperMode", "lapiz").then(v => { PAPER_MODE = v; });
 const ORG_KEYS = ["semanal", "mensual", "habitos", "pendientes", "rutina", "alastair", "eisenhower", "dia", "anual"];
-const STUDY_KEYS = ["cornell", "mapa", "esquema", "comparativa", "cajas", "linea", "feynman", "sketchnote", "busqueda", "ingles", "palabras", "pentagrama"];
+const STUDY_KEYS = ["horario", "cornell", "mapa", "esquema", "comparativa", "cajas", "linea", "feynman", "sketchnote", "busqueda", "ingles", "palabras", "pentagrama"];
 const ALBUM_KEYS = ["album1", "album2", "albumv", "album4", "polaroid", "formas"];
 const TEMPLATE_KEYS = [...ORG_KEYS, ...STUDY_KEYS, ...ALBUM_KEYS];
 const HAND_ONLY = new Set(["ingles", "pentagrama", "anual"]); // solo a lápiz: tipear en ellas no tiene sentido
 const PAPER_NAME = { lisa: "liso", rayada: "rayado", punteada: "punteado", cuadriculada: "cuadriculado",
   tipeable: "para tipear", "tipeable-punteada": "punteado para tipear", "tipeable-cuadriculada": "cuadriculado para tipear",
   semanal: "semanal", mensual: "mensual", habitos: "de hábitos", pendientes: "de pendientes", rutina: "de rutina", alastair: "Alastair", ninguna: "con mis PDF",
-  eisenhower: "Eisenhower", cornell: "Cornell", mapa: "de mapa mental", esquema: "de esquema", comparativa: "de tabla comparativa", cajas: "de cajas",
+  eisenhower: "Eisenhower", horario: "de horario de clases", cornell: "Cornell", mapa: "de mapa mental", esquema: "de esquema", comparativa: "de tabla comparativa", cajas: "de cajas",
   linea: "de línea de tiempo", tarjetas: "de tarjetas", feynman: "Feynman", sketchnote: "de sketchnote", busqueda: "de buscador", ingles: "de caligrafía", palabras: "de libro de palabras", pentagrama: "de pentagrama", dia: "de plan del día", anual: "de mi año", album1: "de álbum, una foto", album2: "de álbum, dos fotos", albumv: "de álbum, fotos verticales", album4: "de álbum, cuatro fotos", polaroid: "de polaroids", formas: "de álbum con corazón" };
 for (const k of [...TEMPLATE_KEYS, "tarjetas"]) PAPER_NAME[k + "-lapiz"] = PAPER_NAME[k];
 const PAPERS = ["lisa", "rayada", "punteada", "cuadriculada", "tipeable", "tipeable-punteada", "tipeable-cuadriculada",
@@ -643,7 +654,7 @@ const PAPERS = ["lisa", "rayada", "punteada", "cuadriculada", "tipeable", "tipea
 const PAPER_LABEL = { lisa: "Lisa", rayada: "Rayada", punteada: "Punteada", cuadriculada: "Cuadrícula",
   tipeable: "Rayas para tipear", "tipeable-punteada": "Puntos para tipear", "tipeable-cuadriculada": "Cuadros para tipear",
   semanal: "Semanal", mensual: "Mensual", habitos: "Hábitos", pendientes: "Pendientes", rutina: "Rutina", alastair: "Método Alastair", ninguna: "Ninguna",
-  eisenhower: "Eisenhower", cornell: "Cornell", mapa: "Mapa mental", esquema: "Esquema", comparativa: "Comparativa", cajas: "Cajas",
+  eisenhower: "Eisenhower", horario: "Horario de clases", cornell: "Cornell", mapa: "Mapa mental", esquema: "Esquema", comparativa: "Comparativa", cajas: "Cajas",
   linea: "Línea de tiempo", tarjetas: "Tarjetas", feynman: "Feynman", sketchnote: "Sketchnote", busqueda: "Buscador", ingles: "Caligrafía", palabras: "Libro de palabras", pentagrama: "Pentagrama", dia: "Plan del día", anual: "Mi año", album1: "Una foto", album2: "Dos fotos", albumv: "Fotos verticales", album4: "Cuatro fotos", polaroid: "Polaroids", formas: "Corazón y círculos" };
 for (const k of [...TEMPLATE_KEYS, "tarjetas"]) PAPER_LABEL[k + "-lapiz"] = PAPER_LABEL[k] + " · lápiz";
 // Diseños propios de Lin: imágenes en la carpeta portadas/ listadas en portadas/portadas.json
@@ -678,6 +689,12 @@ async function coverPicker({ initial = null, initialOwn = null, title, reopen, a
   const ownInput = el("input", { type: "file", accept: "image/png,image/jpeg,image/webp,image/svg+xml,.svg,application/pdf,.pdf", hidden: true });
   const preview = el("div", { class: "cover-preview", role: "button", tabindex: "0", "aria-label": "Vista previa de la portada" });
   const editBtn = el("button", { class: "btn ghost small", hidden: true, onclick: () => editCoverImage() }, icon("i-image"), "Editar imagen");
+  // sacar la imagen o el diseño: vuelve al color liso (con Deshacer la recuperas)
+  const dropImgBtn = el("button", { class: "btn ghost small danger", hidden: true, onclick: () => {
+    if (st.kind !== "own" && st.kind !== "lin") return;
+    Object.assign(st, { kind: "color" }); delete st.design; delete st.i; delete st.baked; delete st.photo; own = null;
+    toast("Imagen quitada · con Deshacer la recuperas", 2600); paint();
+  } }, icon("i-close"), "Quitar imagen");
   const swatch = (k, attrs, ...kids) => el("button", { class: "cv", "data-k": k, ...attrs }, ...kids);
   const targets = el("div", { class: "chips" });
   const titleChk = el("input", { type: "checkbox" });
@@ -690,6 +707,7 @@ async function coverPicker({ initial = null, initialOwn = null, title, reopen, a
     if (target === "box") { st.box = hex; paint(); return; }
     if (target === "star") { st.starColor = hex; paint(); return; }
     if (target === "title") { st.titleColor = hex; paint(); return; }
+    if (target === "margin") { st.marginColor = hex; paint(); return; }
     // con imagen o diseño, "Fondo" es el recuadro del nombre: cambia su color sin sacar la imagen
     if (target === "bg") Object.assign(st, (st.kind === "own" || st.kind === "lin") ? { color: { name, bg: hex, ink: inkFor(hex) } } : { kind: "color", color: { name, bg: hex, ink: inkFor(hex) } });
     else { const d = decoOf(target); if (d) d.color = hex; }
@@ -701,7 +719,7 @@ async function coverPicker({ initial = null, initialOwn = null, title, reopen, a
     swatch("c:#ffffff", { "aria-label": "Color blanco", style: "background:#FFFFFF", onclick: () => { customPanel.hidden = true; applyColor("#FFFFFF", "Blanco"); } }),
     swatch("c:wheel", { class: "cv sw-wheel", "aria-label": "Otro color: rueda y código", onclick: () => {
       customPanel.hidden = !customPanel.hidden;
-      const cur = target === "bg" ? st.color.bg : target === "star" ? (st.starColor || st.color.ink) : target === "title" ? (st.titleColor || st.color.ink) : target === "box" ? (st.box || "#FAF6F2") : (decoOf(target)?.color || "#FAF6F2");
+      const cur = target === "margin" ? (st.marginColor || "#FFFFFF") : target === "bg" ? st.color.bg : target === "star" ? (st.starColor || st.color.ink) : target === "title" ? (st.titleColor || st.color.ink) : target === "box" ? (st.box || "#FAF6F2") : (decoOf(target)?.color || "#FAF6F2");
       if (!customWheel) {
         customWheel = colorWheel(el, { value: cur, presets: COVER_COLORS.map(c => [c.name, c.bg]),
           onChange: hex => { colors.querySelector('[data-k="c:wheel"]')?.style.setProperty("--picked", hex); applyColor(hex, "Tu color"); } });
@@ -776,25 +794,28 @@ async function coverPicker({ initial = null, initialOwn = null, title, reopen, a
   const tStyle = { font: null, color: null }; // letra y color del próximo texto (o del texto elegido)
   let textWheel = null;
   const textWheelPanel = el("div", { class: "cw-inline", hidden: true });
-  const tPick = f => { tStyle.font = f.name; markText(); restyleText(); };
+  // con "Título" elegido, la letra y el color van al título en el momento (antes esperaban a tocar un texto)
+  const tPick = f => { if (target === "title") { st.font = f.name; tStyle.font = null; markText(); paint(); return; } tStyle.font = f.name; markText(); restyleText(); };
+  const tColor = c => { if (target === "title") { st.titleColor = c || undefined; markText(); paint(); return; } tStyle.color = c; markText(); restyleText(); };
   const tMk = f => el("button", { class: "chip", "data-k": f.name, text: f.name, style: `font:${f.css.replace("{s}", "15")}`, onclick: () => tPick(f) });
   const tFonts = el("div", { class: "chips" }, ...FONTS.map(tMk), upFontChip(tMk, tPick));
   const tColors = el("div", { class: "ct-sw" }, ...[null, "#FFFFFF", "#2F2A36", "#6B4D84", "#E06C5A", "#E3C157"].map(c => el("button", {
     class: "cv", "data-c": c || "", "aria-label": c ? "Color " + c : "Como el título", style: c ? `background:${c}` : "background:linear-gradient(135deg,#fff 50%,#2F2A36 50%)",
-    onclick: () => { textWheelPanel.hidden = true; tStyle.color = c; markText(); restyleText(); } })),
+    onclick: () => { textWheelPanel.hidden = true; tColor(c); } })),
     el("button", { class: "cv sw-wheel", "data-c": "wheel", "aria-label": "Otro color: rueda y código", onclick: () => {
       textWheelPanel.hidden = !textWheelPanel.hidden;
       if (!textWheel) {
         textWheel = colorWheel(el, { value: tStyle.color || textInk(), presets: COVER_COLORS.map(c => [c.name, c.bg]),
-          onChange: hex => { tStyle.color = hex; markText(); restyleText(); } });
+          onChange: hex => tColor(hex) });
         textWheelPanel.append(textWheel.node);
       } else textWheel.set?.(tStyle.color || textInk());
     } }),
-    el("button", { class: "cv sw-drop", "data-c": "drop", "aria-label": "Cuentagotas: tomar un color de la portada", onclick: () => startDrop(hex => { tStyle.color = hex; markText(); restyleText(); }) }, icon("i-drop")));
+    el("button", { class: "cv sw-drop", "data-c": "drop", "aria-label": "Cuentagotas: tomar un color de la portada", onclick: () => startDrop(hex => tColor(hex)) }, icon("i-drop")));
   const markText = () => {
-    for (const b of tFonts.children) b.setAttribute("aria-pressed", String(b.dataset.k === (tStyle.font || st.font || FONTS[0].name)));
-    const known = [...tColors.children].some(b => b.dataset.c === (tStyle.color || ""));
-    for (const b of tColors.children) b.setAttribute("aria-pressed", String(b.dataset.c === "wheel" ? !known : b.dataset.c === (tStyle.color || "")));
+    const onTitle = target === "title", tc = onTitle ? (st.titleColor || "") : (tStyle.color || "");
+    for (const b of tFonts.children) b.setAttribute("aria-pressed", String(b.dataset.k === ((onTitle ? null : tStyle.font) || st.font || FONTS[0].name)));
+    const known = [...tColors.children].some(b => b.dataset.c === tc);
+    for (const b of tColors.children) b.setAttribute("aria-pressed", String(b.dataset.c === "wheel" ? !known : b.dataset.c === tc));
   };
   // con un texto elegido, cambiar la letra o el color lo vuelve a dibujar en el mismo lugar
   let restyling = 0;
@@ -842,8 +863,33 @@ async function coverPicker({ initial = null, initialOwn = null, title, reopen, a
   stSize.onchange = stRot.onchange = () => paint();
   for (const z of [stSize, stRot]) z.addEventListener("pointerdown", () => { const pv = preview.querySelector("canvas"); if (pv) prepBase(pv.width, pv.height); });
   const stDel = el("button", { class: "btn ghost small danger", onclick: () => { const s = stickerOf(target); if (!s) return; st.stickers.splice(+target.slice(2), 1); target = "bg"; paint(); } }, "Borrar");
+  // fondo blanco del sticker: se quita (y se vuelve a poner) cuando quieras
+  const stWhite = el("button", { class: "btn ghost small", onclick: async () => {
+    const s = stickerOf(target); if (!s || s.text) return;
+    if (s.orig) { s.src = s.orig; delete s.orig; paint(); return; }
+    const out = await stripWhite(s.src);
+    if (!out) { toast("Este sticker no tiene fondo blanco para quitar"); return; }
+    s.orig = s.src; s.src = out; paint();
+  } }, "Quitar fondo blanco");
+  // recortar un sticker de una foto, subir un SVG y dibujar sobre la tapa
+  const cutIn = el("input", { type: "file", accept: "image/*", hidden: true });
+  const svgIn = el("input", { type: "file", accept: "image/svg+xml,.svg", hidden: true });
+  cutIn.onchange = async () => {
+    const f = cutIn.files?.[0]; cutIn.value = ""; if (!f) return;
+    await cutoutSticker({ ...DECO_CTX, addImage: async file => { const url = await shrinkToDataUrl(file, 900); if (url) { await loadTray(); addSticker(url); } } }, f);
+  };
+  svgIn.onchange = async () => {
+    const f = svgIn.files?.[0]; svgIn.value = ""; if (!f) return;
+    const url = await shrinkToDataUrl(f, 1200);
+    if (url) addSticker(url); else toast("No pude abrir ese SVG");
+  };
+  const drawMode = { on: false, color: "#2F2A36", size: 6 };
+  const toolsRow = () => el("div", { class: "row cover-tools" },
+    el("button", { class: "btn ghost small", onclick: () => cutIn.click() }, icon("i-scissors"), "Recortar"),
+    el("button", { class: "btn ghost small", onclick: () => svgIn.click() }, icon("i-image"), "SVG"),
+    el("button", { class: "btn ghost small", onclick: () => { drawMode.on = true; if (zoom) zoom.setDraw(true); else openZoom(); } }, icon("i-pen"), "Dibujar"));
   const stickerCtl = el("div", { class: "cover-sub", hidden: true },
-    el("label", { class: "size-row" }, "Tamaño", stSize), el("label", { class: "size-row" }, "Girar", stRot), stDel,
+    el("label", { class: "size-row" }, "Tamaño", stSize), el("label", { class: "size-row" }, "Girar", stRot), stWhite, stDel,
     el("p", { class: "muted small-hint", text: "Toca la portada para verla en grande y acomodar los stickers." }));
   // deshacer y rehacer: se guarda cómo estaba la portada antes de cada cambio
   const hist = { undo: [], redo: [], last: null, t: 0, busy: false };
@@ -874,7 +920,14 @@ async function coverPicker({ initial = null, initialOwn = null, title, reopen, a
   // tipografía del nombre
   const fMk = f => el("button", { class: "chip", "data-k": f.name, text: f.name, style: `font:${f.css.replace("{s}", "15")}`, onclick: () => { st.font = f.name; paint(); } });
   const fontChips = el("div", { class: "chips" }, ...FONTS.map(fMk), upFontChip(fMk, f => { st.font = f.name; paint(); }));
-  const fontRow = el("div", { class: "cover-sub" }, "Letra del nombre", fontChips);
+  // tamaño del nombre
+  const tSize = el("input", { type: "range", min: "0.5", max: "1.8", step: "0.05", "aria-label": "Tamaño del título" });
+  tSize.oninput = () => { st.titleScale = +tSize.value; paint(); };
+  const fontRow = el("div", { class: "cover-sub" }, "Letra del nombre", fontChips, el("label", { class: "size-row" }, "Tamaño", tSize));
+  // margen: un marco alrededor de la tapa (de 0 a 12 % del lado corto)
+  const mSize = el("input", { type: "range", min: "0", max: "0.12", step: "0.005", "aria-label": "Margen" });
+  mSize.oninput = () => { const v = +mSize.value; if (v) st.margin = v; else { delete st.margin; if (target === "margin") target = "bg"; } paint(); };
+  const marginRow = el("label", { class: "size-row cover-margin" }, "Margen", mSize);
 
   let painting = 0;
   /* al arrastrar o girar un sticker no se vuelve a dibujar toda la portada en cada movimiento:
@@ -922,10 +975,11 @@ async function coverPicker({ initial = null, initialOwn = null, title, reopen, a
     const hasStar = st.back || !onImg || st.title !== false;
     if (target === "star" && (!hasStar || starOff())) target = "bg";
     if (target === "title" && (!hasStar || st.back)) target = "bg";
-    if (target !== "bg" && target !== "box" && target !== "star" && target !== "title" && !decoOf(target) && !stickerOf(target)) target = "bg";
+    if (target === "margin" && !st.margin) target = "bg";
+    if (target !== "bg" && target !== "box" && target !== "star" && target !== "title" && target !== "margin" && !decoOf(target) && !stickerOf(target)) target = "bg";
     titleRow.hidden = !onImg || !!st.back; titleChk.checked = st.title !== false;
     const tlist = [["bg", onImg && !st.back ? "Recuadro del nombre" : "Fondo"], ...(onImg || st.back ? [] : [["box", "Recuadro del nombre"]]),
-      ...(hasStar ? [...(st.back ? [] : [["title", "Título"]]), ["star", starOff() ? "+ Estrella" : "Estrella"]] : []), ...st.decos.map(d => [d.k, d.k]),
+      ...(hasStar ? [...(st.back ? [] : [["title", "Título"]]), ["star", starOff() ? "+ Estrella" : "Estrella"]] : []), ...(st.margin ? [["margin", "Margen"]] : []), ...st.decos.map(d => [d.k, d.k]),
       ...st.stickers.map((s, i) => ["s:" + i, s.text ? "Texto " + (st.stickers.slice(0, i + 1).filter(x => x.text).length) : "Sticker " + (st.stickers.slice(0, i + 1).filter(x => !x.text).length)])];
     const withX = k => (k === "box" && st.box) || (k === "star" && !starOff()) || !!stickerOf(k);
     targets.replaceChildren(...tlist.map(([k, t]) => el("button", { class: "chip", "data-k": k, "aria-pressed": String(k === target),
@@ -943,18 +997,23 @@ async function coverPicker({ initial = null, initialOwn = null, title, reopen, a
       if (s) { stSize.value = s.w; stRot.value = s.rot || 0; }
       if (s?.text && hist.selText !== s) { hist.selText = s; tStyle.font = s.font || null; tStyle.color = s.color || null; markText(); }
       if (!s?.text) hist.selText = null;
-      stDel.textContent = s?.text ? "Borrar este texto" : "Borrar este sticker"; }
+      markText();
+      stDel.textContent = s?.text ? "Borrar este texto" : "Borrar este sticker";
+      stWhite.hidden = !s || !!s.text; if (s) stWhite.textContent = s.orig ? "Volver a poner el fondo blanco" : "Quitar fondo blanco"; }
     { const t = st.kind === "none" ? null : fadeTarget();
       const shown = t === "box" ? (onImg ? st.title !== false : (!!st.box || st.decos.length > 0)) : !!t;
       fadeRow.hidden = !shown;
       if (shown && document.activeElement !== fadeInput) fadeInput.value = String(t === "box" ? (st.boxFade || 0) : t === "star" ? (st.starFade || 0) : (decoOf(t)?.fade || 0)); }
     fontRow.hidden = st.kind === "none" || (onImg && st.title === false) || !!st.back;
-    const sel = target === "bg" ? (st.color?.bg || "") : target === "star" ? (st.starColor || "") : target === "title" ? (st.titleColor || "") : target === "box" ? (st.box || "") : (decoOf(target)?.color || "");
+    if (document.activeElement !== tSize) tSize.value = String(st.titleScale || 1);
+    if (document.activeElement !== mSize) mSize.value = String(st.margin || 0);
+    marginRow.hidden = st.kind === "none";
+    const sel = target === "margin" ? (st.marginColor || "#FFFFFF") : target === "bg" ? (st.color?.bg || "") : target === "star" ? (st.starColor || "") : target === "title" ? (st.titleColor || "") : target === "box" ? (st.box || "") : (decoOf(target)?.color || "");
     for (const b of colors.children) b.setAttribute("aria-pressed", String(b.dataset.k === "c:" + sel.toLowerCase() || (b.dataset.k === "c:wheel" && !!sel && !colors.querySelector(`[data-k="c:${sel.toLowerCase()}"]`))));
     for (const b of decos.children) { const on = !!decoOf(b.dataset.k.slice(2)); b.setAttribute("aria-pressed", String(on)); b.classList.toggle("is-target", on && "d:" + target === b.dataset.k); }
     const none = st.kind === "none";
     decos.classList.toggle("dim", none); targets.classList.toggle("dim", none);
-    editBtn.hidden = !(st.kind === "own" || st.kind === "lin");
+    editBtn.hidden = dropImgBtn.hidden = !(st.kind === "own" || st.kind === "lin");
     hint.textContent = none ? "Tu cuaderno empieza directo en la primera hoja."
       : st.kind === "own" && own?.baked ? "Esta portada ya trae el nombre y los adornos. Para cambiarlos, sube la imagen original."
       : st.kind === "color" ? "Puedes poner varios adornos; con la ✕ quitas uno. En \"Color de\" eliges qué pintas: el fondo, el título, su recuadro, la estrella o un adorno."
@@ -1070,21 +1129,50 @@ async function coverPicker({ initial = null, initialOwn = null, title, reopen, a
     zRot.oninput = () => { const s = stickerOf(target); if (s) { s.rot = +zRot.value; fastPaint(); } };
     zSize.onchange = zRot.onchange = () => paint();
     for (const z of [zSize, zRot]) z.addEventListener("pointerdown", () => { prepBase(cv.width, cv.height); const pv = preview.querySelector("canvas"); if (pv) prepBase(pv.width, pv.height); });
-    const ctl = el("div", { class: "cz-ctl", hidden: true }, el("label", { class: "size-row" }, "Tamaño", zSize), el("label", { class: "size-row" }, "Girar", zRot));
+    const zWhite = el("button", { class: "btn ghost small", onclick: () => stWhite.click() }, "Quitar fondo blanco");
+    const zDel = el("button", { class: "btn ghost small danger", onclick: () => stDel.click() }, "Borrar");
+    const ctl = el("div", { class: "cz-ctl", hidden: true }, el("label", { class: "size-row" }, "Tamaño", zSize), el("label", { class: "size-row" }, "Girar", zRot),
+      el("div", { class: "row" }, zWhite, zDel));
+    // dibujar sobre la tapa: cada trazo queda como un sticker más (se mueve, se agranda, se borra, se deshace)
+    const ink = document.createElement("canvas"); ink.className = "cz-ink";
+    const drawColors = [...COVER_COLORS.map(c => c.bg), "#FFFFFF", "#2F2A36"];
+    const dSize = el("input", { type: "range", min: "1", max: "40", step: "1", value: String(drawMode.size), "aria-label": "Grosor del trazo" });
+    dSize.oninput = () => { drawMode.size = +dSize.value; };
+    let dWheel = null;
+    const dWheelPanel = el("div", { class: "cw-inline", hidden: true });
+    const dSw = el("div", { class: "ct-sw" }, ...drawColors.map(c => el("button", { class: "cv", "data-c": c, "aria-label": "Color " + c, style: `background:${c}`,
+      onclick: () => { dWheelPanel.hidden = true; drawMode.color = c; markDraw(); } })),
+      el("button", { class: "cv sw-wheel", "data-c": "wheel", "aria-label": "Otro color: rueda y código", onclick: () => {
+        dWheelPanel.hidden = !dWheelPanel.hidden;
+        if (!dWheel) { dWheel = colorWheel(el, { value: drawMode.color, presets: COVER_COLORS.map(c => [c.name, c.bg]), onChange: hex => { drawMode.color = hex; markDraw(); } }); dWheelPanel.append(dWheel.node); }
+        else dWheel.set?.(drawMode.color);
+      } }),
+      el("button", { class: "cv sw-drop", "data-c": "drop", "aria-label": "Cuentagotas: tomar un color de la tapa", onclick: () => { zDrop = true; toast("Toca la tapa donde está el color que quieres", 2600); } }, icon("i-drop")));
+    let zDrop = false;
+    const markDraw = () => { const known = drawColors.includes(drawMode.color); for (const b of dSw.children) b.setAttribute("aria-pressed", String(b.dataset.c === "wheel" ? !known : b.dataset.c === drawMode.color)); };
+    const drawBar = el("div", { class: "cz-draw", hidden: true }, el("div", { class: "cover-sub" }, "Color del trazo"), dSw, dWheelPanel,
+      el("label", { class: "size-row" }, "Grosor", dSize),
+      el("button", { class: "btn small", onclick: () => setDraw(false) }, "Terminar de dibujar"));
+    const setDraw = on => {
+      drawMode.on = on; drawBar.hidden = !on; stage.classList.toggle("drawing", on);
+      if (on && stickerOf(target)) target = "bg";
+      markDraw(); paint();
+    };
     const zUndo = el("button", { class: "icon-btn cp-undo", "aria-label": "Deshacer", onclick: () => step(true) }, icon("i-undo"));
     const zRedo = el("button", { class: "icon-btn cp-undo", "aria-label": "Rehacer", onclick: () => step(false) }, icon("i-redo"));
     const hintZ = el("p", { class: "muted small-hint cz-hint" });
     const ov = el("div", { class: "cz-overlay", role: "dialog", "aria-label": st.back ? "Contratapa en grande" : "Portada en grande" },
       el("div", { class: "cz-top" }, el("div", { class: "cp-hist" }, zUndo, zRedo), el("b", { text: st.back ? "Contratapa" : "Portada" }),
         el("button", { class: "btn small", onclick: () => closeZoom() }, "Listo")),
-      stage, hintZ, ctl, el("div", { class: "cover-sub" }, "Stickers", tray), textRow());
+      stage, hintZ, drawBar, ctl, el("div", { class: "cover-sub" }, "Stickers", tray), toolsRow(), textRow());
+    stage.append(ink);
     document.body.append(ov);
     // tamaño: lo más grande que entra dejando lugar abajo para los controles
     const fit = () => {
       const maxW = Math.min(innerWidth - 28, 520), maxH = innerHeight * 0.58;
       const w = Math.min(maxW, maxH * asp()), h = w / asp(), dpr = Math.min(2, devicePixelRatio || 1);
       Object.assign(stage.style, { width: w + "px", height: h + "px" });
-      for (const c of [cv, sel]) { c.width = Math.round(w * dpr); c.height = Math.round(h * dpr); }
+      for (const c of [cv, sel, ink]) { c.width = Math.round(w * dpr); c.height = Math.round(h * dpr); }
     };
     fit();
     const aspects = new Map();
@@ -1098,10 +1186,11 @@ async function coverPicker({ initial = null, initialOwn = null, title, reopen, a
       const g = cv.getContext("2d"); g.clearRect(0, 0, W, H); g.drawImage(off, 0, 0);
       drawSel();
       const s = stickerOf(target);
-      ctl.hidden = !s;
+      ctl.hidden = !s || drawMode.on;
+      zWhite.hidden = !s || !!s.text; if (s) zWhite.textContent = stWhite.textContent;
       if (s) { if (document.activeElement !== zSize) zSize.value = s.w; if (document.activeElement !== zRot) zRot.value = s.rot || 0; }
       zUndo.disabled = !hist.undo.length; zRedo.disabled = !hist.redo.length;
-      hintZ.textContent = st.stickers.length ? "Toca un sticker para elegirlo. Arrástralo con un dedo; con dos dedos lo agrandas, achicas y giras." : "Toca un sticker de abajo para ponerlo en la portada.";
+      hintZ.textContent = drawMode.on ? "Dibuja con el dedo o el lápiz. Cada trazo queda como un sticker: después lo puedes mover o borrar." : st.stickers.length ? "Toca un sticker para elegirlo. Arrástralo con un dedo; con dos dedos lo agrandas, achicas y giras." : "Toca un sticker de abajo para ponerlo en la portada.";
     }
     function fast() {
       if (!drawFast(cv)) return false;
@@ -1112,6 +1201,8 @@ async function coverPicker({ initial = null, initialOwn = null, title, reopen, a
     }
     function drawSel() {
       const g = sel.getContext("2d"), W = sel.width, H = sel.height; g.clearRect(0, 0, W, H);
+      const mm = coverMargin(st, W, H);
+      if (mm) { g.save(); g.setLineDash([5, 5]); g.lineWidth = 1; g.strokeStyle = "rgba(107,77,132,.55)"; g.strokeRect(mm + 0.5, mm + 0.5, W - 2 * mm - 1, H - 2 * mm - 1); g.restore(); }
       const s = stickerOf(target); if (!s) return;
       const w = s.w * W, h = w * (aspects.get(s.src) || 1), dpr = W / parseFloat(stage.style.width);
       g.save(); g.translate(s.x * W, s.y * H); g.rotate((s.rot || 0) * Math.PI / 180);
@@ -1138,7 +1229,43 @@ async function coverPicker({ initial = null, initialOwn = null, title, reopen, a
       if (b) gest = { two: true, d: Math.hypot(b.x - a.x, b.y - a.y), ang: Math.atan2(b.y - a.y, b.x - a.x), w: s.w, rot: s.rot || 0 };
       else { const r = stage.getBoundingClientRect(); gest = { two: false, ox: s.x - (a.x - r.left) / r.width, oy: s.y - (a.y - r.top) / r.height }; }
     };
+    let stroke = null;
+    const inkAt = e => { const r = stage.getBoundingClientRect(); return [(e.clientX - r.left) / r.width * ink.width, (e.clientY - r.top) / r.height * ink.height]; };
+    const inkDraw = () => {
+      const g = ink.getContext("2d"); g.clearRect(0, 0, ink.width, ink.height);
+      if (!stroke || !stroke.pts.length) return;
+      g.save(); g.strokeStyle = stroke.color; g.fillStyle = stroke.color; g.lineWidth = stroke.lw; g.lineCap = g.lineJoin = "round";
+      g.beginPath(); const [p0, ...rest] = stroke.pts; g.moveTo(...p0);
+      if (!rest.length) { g.arc(p0[0], p0[1], stroke.lw / 2, 0, Math.PI * 2); g.fill(); }
+      else { for (let i = 0; i < rest.length - 1; i++) { const m = [(rest[i][0] + rest[i + 1][0]) / 2, (rest[i][1] + rest[i + 1][1]) / 2]; g.quadraticCurveTo(rest[i][0], rest[i][1], m[0], m[1]); } g.lineTo(...rest[rest.length - 1]); g.stroke(); }
+      g.restore();
+    };
+    const inkFinish = async () => {
+      const sk = stroke; stroke = null; if (!sk || !sk.pts.length) { inkDraw(); return; }
+      const W = ink.width, H = ink.height, pad = sk.lw;
+      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+      for (const [x, y] of sk.pts) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }
+      x0 -= pad; y0 -= pad; x1 += pad; y1 += pad;
+      // se guarda al doble de la vista, para que se vea nítido al imprimir
+      const k = 2, out = document.createElement("canvas"); out.width = Math.max(1, Math.ceil((x1 - x0) * k)); out.height = Math.max(1, Math.ceil((y1 - y0) * k));
+      const og = out.getContext("2d"); og.scale(k, k); og.translate(-x0, -y0); og.drawImage(ink, 0, 0);
+      st.stickers.push({ src: out.toDataURL("image/png"), x: (x0 + x1) / 2 / W, y: (y0 + y1) / 2 / H, w: (x1 - x0) / W, rot: 0, drawn: true });
+      await paint();
+      ink.getContext("2d").clearRect(0, 0, W, H);
+    };
     stage.addEventListener("pointerdown", e => {
+      if (zDrop) {
+        e.preventDefault(); zDrop = false;
+        const hex = dropAt(e, stage); if (hex) { drawMode.color = hex; markDraw(); toast("Color tomado: " + hex, 1800); }
+        return;
+      }
+      if (drawMode.on) {
+        e.preventDefault(); try { stage.setPointerCapture(e.pointerId); } catch {}
+        if (stroke) return; // un solo dedo dibuja
+        const dpr = ink.width / stage.getBoundingClientRect().width;
+        stroke = { id: e.pointerId, color: drawMode.color, lw: drawMode.size * dpr, pts: [inkAt(e)] }; inkDraw();
+        return;
+      }
       e.preventDefault(); try { stage.setPointerCapture(e.pointerId); } catch {}
       prepBase(cv.width, cv.height); { const pv = preview.querySelector("canvas"); if (pv) prepBase(pv.width, pv.height); }
       pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
@@ -1150,6 +1277,10 @@ async function coverPicker({ initial = null, initialOwn = null, title, reopen, a
       startGest();
     });
     stage.addEventListener("pointermove", e => {
+      if (stroke && e.pointerId === stroke.id) {
+        for (const ev of e.getCoalescedEvents?.() || [e]) stroke.pts.push(inkAt(ev));
+        inkDraw(); return;
+      }
       if (!pts.has(e.pointerId)) return;
       pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
       const s = stickerOf(target); if (!s || !gest) return;
@@ -1166,24 +1297,28 @@ async function coverPicker({ initial = null, initialOwn = null, title, reopen, a
       }
       fastPaint();
     });
-    const up = e => { pts.delete(e.pointerId); startGest(); if (!pts.size) { clearSnap(stage); paint(); } };
+    const up = e => {
+      if (stroke && e.pointerId === stroke.id) { inkFinish(); return; }
+      if (drawMode.on) return;
+      pts.delete(e.pointerId); startGest(); if (!pts.size) { clearSnap(stage); paint(); }
+    };
     stage.addEventListener("pointerup", up); stage.addEventListener("pointercancel", up);
     const onResize = () => { fit(); redraw(); };
     addEventListener("resize", onResize);
-    zoom = { ov, tray, redraw, onResize, fast };
+    zoom = { ov, tray, redraw, onResize, fast, setDraw };
     fillTray(tray);
-    redraw();
+    if (drawMode.on) setDraw(true); else redraw();
   }
   function closeZoom() {
     if (!zoom) return;
-    removeEventListener("resize", zoom.onResize); zoom.ov.remove(); zoom = null; paint();
+    removeEventListener("resize", zoom.onResize); zoom.ov.remove(); zoom = null; drawMode.on = false; paint();
   }
   preview.addEventListener("keydown", e => { if (e.key === "Enter" && (st.kind === "own" || st.kind === "lin")) editCoverImage(); });
   const node = el("div", { class: "field" }, st.back ? "Contratapa" : "Portada",
-    el("div", { class: "cover-row" }, el("div", { class: "cover-left" }, preview, histRow, editBtn),
-      el("div", { class: "cover-opts" }, others, el("div", { class: "cover-sub" }, "Color de", targets), colors, fadeRow, decos,
-        el("div", { class: "cover-sub" }, "Stickers", stickerPick), stickerCtl, textRow())),
-    titleRow, fontRow, customPanel, hint, ownInput, upInput);
+    el("div", { class: "cover-row" }, el("div", { class: "cover-left" }, preview, histRow, editBtn, dropImgBtn),
+      el("div", { class: "cover-opts" }, others, el("div", { class: "cover-sub" }, "Color de", targets), colors, customPanel, fadeRow, marginRow, decos,
+        el("div", { class: "cover-sub" }, "Stickers", stickerPick), toolsRow(), stickerCtl, textRow())),
+    titleRow, fontRow, hint, ownInput, upInput, cutIn, svgIn);
   paint();
   return { node, paint, state: () => {
     const cover = { ...st };
@@ -1218,6 +1353,7 @@ async function loadCoverImage(id) {
 const coverMeta = c => ({ kind: c.kind, ...(c.kind === "color" ? { color: c.color } : c.kind === "lin" ? { i: c.i, color: c.color } : { color: c.color }), decos: decoList(c).map(d => ({ ...d })), title: c.title !== false,
   ...(c.font ? { font: c.font } : {}), ...(c.kind === "color" && c.box ? { box: c.box } : {}), ...(c.boxFade ? { boxFade: c.boxFade } : {}),
   ...(c.starColor ? { starColor: c.starColor } : {}), ...(c.starFade ? { starFade: c.starFade } : {}), ...(c.noStar ? { noStar: true } : {}), ...(c.starOn ? { starOn: true } : {}), ...(c.titleColor ? { titleColor: c.titleColor } : {}), ...(c.baked ? { baked: true } : {}), ...(c.kind === "own" && c.photo ? { photo: c.photo } : {}),
+  ...(c.titleScale && c.titleScale !== 1 ? { titleScale: c.titleScale } : {}), ...(c.margin ? { margin: c.margin, ...(c.marginColor ? { marginColor: c.marginColor } : {}) } : {}),
   ...(c.stickers?.length ? { stickers: c.stickers.map(s => ({ ...s })) } : {}) });
 /** Adornos de una portada, también de las guardadas antes (un solo adorno en "deco"). */
 function decoList(c) {
@@ -1245,8 +1381,8 @@ async function newNotebookSheet() {
   const togglePick = s => {
     const i = picks.findIndex(p => p.s === s);
     if (i >= 0) picks.splice(i, 1);
-    else if (s === "ninguna") picks = [{ s, n: picks.reduce((a, p) => a + p.n, 0) || 60 }]; // "con mis PDF" va sola
-    else { picks = picks.filter(p => p.s !== "ninguna"); picks.push({ s, n: picks.length ? 10 : 60 }); }
+    else if (s === "ninguna") picks = [{ s, n: picks.reduce((a, p) => a + p.n, 0) || 1 }]; // "con mis PDF" va sola
+    else { picks = picks.filter(p => p.s !== "ninguna"); picks.push({ s, n: 1 }); }
     drawPicks(); paintMine(); picker.paint(); syncPdfOpts();
   };
   const mine = el("div", { class: "papers" });
@@ -1474,6 +1610,7 @@ const svgThumb = body => `url("data:image/svg+xml,${encodeURIComponent(`<svg xml
 const L = (x1, y1, x2, y2) => `<path d='M${x1} ${y1}H${x2}'/>`.replace(`H${x2}`, y1 === y2 ? `H${x2}` : `L${x2} ${y2}`);
 const rowsSvg = (x, w, y0, y1, g = 5) => { let o = ""; for (let y = y0; y <= y1; y += g) o += `<path d='M${x} ${y}h${w}'/>`; return o; };
 const TPL_THUMBS = {
+  horario: `<rect x='6' y='12' width='48' height='7' fill='%23F1E9F5'/>${[0,1,2,3,4,5,6,7].map(r => `<rect x='6' y='${19 + r * 7}' width='9' height='7' fill='%23F1E9F5'/>`).join("")}${[15, 22.5, 30, 37.5, 45, 54].map(x => `<path d='M${x} 12v56'/>`).join("")}${[19, 26, 33, 40, 47, 54, 61, 68].map(y => `<path d='M6 ${y}h48'/>`).join("")}<path d='M6 12h48v56H6z'/>`,
   eisenhower: `<rect x='6' y='10' width='23' height='31' fill='%23F7E1E3'/><rect x='31' y='10' width='23' height='31' fill='%23EDF2EA'/><rect x='6' y='43' width='23' height='31' fill='%23FBEFDD'/><rect x='31' y='43' width='23' height='31' fill='%23ECEEF6'/>`,
   cornell: `<path d='M22 12v48' stroke='%239A72B5'/>${rowsSvg(6, 14, 16, 58)}${rowsSvg(25, 29, 16, 58)}<rect x='6' y='62' width='48' height='12' fill='%23F1E9F5'/>`,
   mapa: `<path d='M30 42L13 18M30 42L13 42M30 42L13 66M30 42L47 18M30 42L47 42M30 42L47 66' stroke='%23B79CCB'/><ellipse cx='30' cy='42' rx='10' ry='6' fill='%23F1E9F5' stroke='%239A72B5'/>${["8 14","8 38","8 62","42 14","42 38","42 62"].map(p => `<rect x='${p.split(" ")[0]}' y='${p.split(" ")[1]}' width='11' height='8' fill='white'/>`).join("")}`,
@@ -1635,7 +1772,7 @@ async function coverAndPagesSheet(libId = null) {
     }));
     pickField.hidden = !picks.length;
   };
-  const togglePick = s => { const i = picks.findIndex(p => p.s === s); if (i >= 0) picks.splice(i, 1); else picks.push({ s, n: 10 }); drawPicks(); paintMine(); };
+  const togglePick = s => { const i = picks.findIndex(p => p.s === s); if (i >= 0) picks.splice(i, 1); else picks.push({ s, n: 1 }); drawPicks(); paintMine(); };
   const papers = paperChips(() => picks[0]?.s || style, () => {}, { multi: {
     list: () => picks.map(p => p.s),
     toggle: s => togglePick(s),
@@ -1748,19 +1885,29 @@ async function coverAndPagesSheet(libId = null) {
 
 /** Portada completa: fondo (color, diseño de Lin o imagen propia), adornos y, en las de color, el nombre. */
 async function drawCover(g, W, H, cover, own, text) {
-  if (cover.kind === "own" && own) await drawOwn(g, W, H, { file: own.file, isPdf: false });
+  // margen: un marco del color elegido alrededor; la imagen, el color y los adornos quedan adentro
+  const m = coverMargin(cover, W, H);
+  if (m) { g.fillStyle = cover.marginColor || "#FFFFFF"; g.fillRect(0, 0, W, H); g.save(); g.translate(m, m); }
+  const iw = W - 2 * m, ih = H - 2 * m;
+  if (cover.kind === "own" && own) await drawOwn(g, iw, ih, { file: own.file, isPdf: false });
   else if (cover.kind === "lin") {
     const blob = await (await fetch(cover.design.url)).blob();
-    await drawOwn(g, W, H, { file: blob, isPdf: /pdf/i.test(blob.type) || /\.pdf$/i.test(cover.design.url) });
-  } else { g.fillStyle = cover.color.bg; g.fillRect(0, 0, W, H); }
+    await drawOwn(g, iw, ih, { file: blob, isPdf: /pdf/i.test(blob.type) || /\.pdf$/i.test(cover.design.url) });
+  } else { g.fillStyle = cover.color.bg; g.fillRect(0, 0, iw, ih); }
+  if (m) g.restore();
   await drawCoverTop(g, W, H, cover, text);
 }
+// el margen se mide sobre el lado corto, así queda parejo en tapas verticales y apaisadas
+const coverMargin = (cover, W, H) => cover?.margin ? Math.round(Math.min(W, H) * cover.margin) : 0;
 /** Lo que va encima del fondo de la portada: adornos, recuadro, nombre y estrella. */
 async function drawCoverTop(g, W, H, cover, text) {
   const onColor = cover.kind === "color", list = decoList(cover);
-  for (const d of list) drawDeco(g, W, H, d.k, d.color || (onColor ? cover.color.ink : "#FFFFFF"), d.color ? 0.9 : onColor ? 0.16 : 0.85, d.fade);
+  { const m = coverMargin(cover, W, H);
+    g.save(); if (m) { g.beginPath(); g.rect(m, m, W - 2 * m, H - 2 * m); g.clip(); }
+    for (const d of list) drawDeco(g, W, H, d.k, d.color || (onColor ? cover.color.ink : "#FFFFFF"), d.color ? 0.9 : onColor ? 0.16 : 0.85, d.fade);
+    g.restore(); }
   const font = cover.font;
-  const sk = { starColor: cover.starColor, starFade: cover.starFade, noStar: cover.noStar, titleColor: cover.titleColor };
+  const sk = { starColor: cover.starColor, starFade: cover.starFade, noStar: cover.noStar, titleColor: cover.titleColor, titleScale: cover.titleScale || 1 };
   if (cover.back) { // contratapa: sin nombre; la estrella solo si se eligió
     if (cover.starOn) {
       g.save(); g.globalAlpha = 1 - (cover.starFade || 0);
@@ -1779,6 +1926,47 @@ async function drawCoverTop(g, W, H, cover, text) {
 }
 /* stickers de la portada: { src, x, y (centro, de 0 a 1), w (ancho, de 0 a 1), rot (grados) } */
 const stickerImgs = new Map();
+/* quita el fondo o el borde blanco de un sticker: lo blanco que toca el borde de la imagen o lo
+   transparente se vuelve transparente, con el canto suavizado. Devuelve null si no había blanco. */
+async function stripWhite(src) {
+  let img; try { img = await stickerImg(src); } catch { return null; }
+  const W = img.naturalWidth || img.width, H = img.naturalHeight || img.height;
+  if (!W || !H) return null;
+  const c = document.createElement("canvas"); c.width = W; c.height = H;
+  const g = c.getContext("2d", { willReadFrequently: true }); g.drawImage(img, 0, 0);
+  const id = g.getImageData(0, 0, W, H), d = id.data, N = W * H;
+  const white = i => d[i * 4 + 3] > 10 && Math.min(d[i * 4], d[i * 4 + 1], d[i * 4 + 2]) > 226;
+  const clear = i => d[i * 4 + 3] <= 10;
+  const seen = new Uint8Array(N), q = new Int32Array(N); let h = 0, t = 0;
+  const push = i => { if (!seen[i] && white(i)) { seen[i] = 1; q[t++] = i; } };
+  for (let x = 0; x < W; x++) { push(x); push((H - 1) * W + x); }
+  for (let y = 0; y < H; y++) { push(y * W); push(y * W + W - 1); }
+  // también lo blanco pegado a lo transparente (el borde de los stickers ya recortados)
+  for (let i = 0; i < N; i++) if (clear(i)) { const x = i % W; if (x > 0) push(i - 1); if (x < W - 1) push(i + 1); if (i >= W) push(i - W); if (i < N - W) push(i + W); }
+  if (!t) return null;
+  while (h < t) {
+    const i = q[h++], x = i % W;
+    if (x > 0) push(i - 1); if (x < W - 1) push(i + 1); if (i >= W) push(i - W); if (i < N - W) push(i + W);
+  }
+  if (t < N * 0.005) return null;
+  for (let k = 0; k < t; k++) d[q[k] * 4 + 3] = 0;
+  // canto suave: lo casi blanco que quedó al lado de lo quitado se aclara un poco
+  for (let i = 0; i < N; i++) {
+    if (seen[i] || clear(i)) continue;
+    const x = i % W, nb = (x > 0 && seen[i - 1]) || (x < W - 1 && seen[i + 1]) || (i >= W && seen[i - W]) || (i < N - W && seen[i + W]);
+    if (!nb) continue;
+    const m = Math.min(d[i * 4], d[i * 4 + 1], d[i * 4 + 2]);
+    if (m > 180) d[i * 4 + 3] = Math.round(d[i * 4 + 3] * Math.max(0.25, (255 - m) / 75));
+  }
+  g.putImageData(id, 0, 0);
+  // se recorta a lo que quedó
+  let x0 = W, y0 = H, x1 = -1, y1 = -1;
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (d[(y * W + x) * 4 + 3] > 8) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+  if (x1 < 0) return null;
+  const o = document.createElement("canvas"); o.width = x1 - x0 + 1; o.height = y1 - y0 + 1;
+  o.getContext("2d").drawImage(c, x0, y0, o.width, o.height, 0, 0, o.width, o.height);
+  return o.toDataURL("image/png");
+}
 function stickerImg(src) {
   if (!stickerImgs.has(src)) stickerImgs.set(src, new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = src; }));
   return stickerImgs.get(src);
@@ -1817,9 +2005,10 @@ async function drawCoverTitle(g, W, H, color, deco, text, fontName) {
   const f = FONTS.find(x => x.name === fontName) || FONTS[0], css = sz => f.css.replace("{s}", sz);
   await document.fonts.load(css(96)).catch(() => {});
   g.fillStyle = color.titleColor || color.ink; g.textAlign = "center"; g.textBaseline = "middle";
-  let size = 112 * u; g.font = css(size);
+  const ts = color.titleScale || 1;
+  let size = 112 * u * ts; g.font = css(size);
   let lines = wrapText(g, text, W - 260 * u);
-  while ((lines.length > 4 || Math.max(...lines.map(l => g.measureText(l).width)) > W - 200 * u) && size > 60 * u) { size -= 8 * u; g.font = css(size); lines = wrapText(g, text, W - 260 * u); }
+  while ((lines.length > 4 || Math.max(...lines.map(l => g.measureText(l).width)) > W - 200 * u) && size > 60 * u * Math.min(1, ts)) { size -= 8 * u; g.font = css(size); lines = wrapText(g, text, W - 260 * u); }
   const lh = size * 1.18, y0 = H * 0.42 - (lines.length - 1) * lh / 2;
   if (deco !== "Liso") { // fondo suave detrás del nombre para que se lea
     const tw = Math.max(...lines.map(l => g.measureText(l).width)) + 90 * u, th = lines.length * lh + 50 * u;
@@ -1832,9 +2021,15 @@ async function drawCoverTitle(g, W, H, color, deco, text, fontName) {
   star(g, W / 2, y0 + lines.length * lh + 70 * u, 46 * u);
   g.restore();
 }
+/* destello de cuatro puntas: más alto que ancho y con los lados curvos hacia adentro, para que no se vea aplastado */
 function star(g, cx, cy, r) {
+  const v = r * 1.12, hz = r * 0.72, k = r * 0.09;
   g.beginPath();
-  for (let i = 0; i < 8; i++) { const a = -Math.PI / 2 + i * Math.PI / 4, rr = i % 2 ? r * 0.18 : r; g.lineTo(cx + Math.cos(a) * rr, cy + Math.sin(a) * rr); }
+  g.moveTo(cx, cy - v);
+  g.quadraticCurveTo(cx + k, cy - k, cx + hz, cy);
+  g.quadraticCurveTo(cx + k, cy + k, cx, cy + v);
+  g.quadraticCurveTo(cx - k, cy + k, cx - hz, cy);
+  g.quadraticCurveTo(cx - k, cy - k, cx, cy - v);
   g.closePath(); g.fill();
 }
 function roundRect(g, x, y, w, h, r) {
@@ -1913,7 +2108,7 @@ $("#libMenuBtn").onclick = () => openSheet("Opciones", [
     menuItem("i-down", "Hacer una copia", () => makeBackup(), { sub: "Todos tus cuadernos en un archivo, para guardarlo en Drive" }),
     menuItem("i-up", "Recuperar una copia", () => { closeSheet(); $("#backupInput").click(); }, { sub: "Suma los cuadernos de un archivo de copia" })),
   group("Sobre la app",
-    el("p", { class: "muted", text: "Cuaderno Todo en Uno es gratis, hecho por Lin · Papelería Digital. Funciona sin internet y guarda todo en tu dispositivo (y en tu Google Drive, si lo conectas). Usa PDF.js (Mozilla) y pdf-lib, de código abierto." }),
+    el("p", { class: "muted", text: "Cuaderno Todo en Uno, hecho por Lin · Papelería Digital. Funciona sin internet y guarda todo en tu dispositivo (y en tu Google Drive, si lo conectas). Usa PDF.js (Mozilla) y pdf-lib, de código abierto." }),
     el("p", { class: "muted" },
       el("a", { href: "https://linpapeleria.github.io/Web-App/privacidad.html", target: "_blank", rel: "noopener" }, "Política de privacidad"), " · ",
       el("a", { href: "https://linpapeleria.github.io/Web-App/condiciones.html", target: "_blank", rel: "noopener" }, "Condiciones del servicio")),
@@ -2140,7 +2335,7 @@ const PAPER_BGS = [["", "Blanco"], ["#FBF4E6", "Crema"], ["#FFF8DC", "Amarillo"]
 const PEN_COLORS = ["#2F2A36", "#6B4D84", "#9A72B5", "#D9768F", "#C0504D", "#E39A57", "#6E9E6A", "#4F8DBF"];
 const MARK_COLORS = ["#FFF176", "#E3D0F0", "#F8C8D4", "#CDEBC5", "#C6E2F5", "#F7D9B5"];
 
-const CHECKS_FIX = 2;
+const CHECKS_FIX = 3;
 /* ---------- candado con PIN (solo dentro de la app: el archivo no queda cifrado) ---------- */
 const unlocked = new Set();
 async function pinHash(pin, salt) {
@@ -2276,6 +2471,9 @@ async function openDoc(id) {
     R.view = { ...R.view, ...(await store.getPref("view", {})), ...(openViewOf(meta.openView || meta.lastView) || {}) };
     R.toolPrefs = { ...R.toolPrefs, ...(await store.getPref("tools", {})) };
     R.lectura = await store.getPref("lectura", false);
+    // opción: Revista o libro abre en modo lectura
+    R.bookReads = await store.getPref("bookReads", false);
+    if (R.bookReads && R.view.scroll === 3 && R.view.spread === 2) R.lectura = true;
     $("#library").hidden = true; $("#reader").hidden = false;
     $("#docTitle").textContent = meta.name.replace(/\s+/g, " ");
     document.title = meta.name + " · Cuaderno Todo en Uno";
@@ -2287,7 +2485,10 @@ async function openDoc(id) {
       try {
         const res = await pageOp("repairAgendaChecks", bytes);
         bytes = res.bytes;
-        if (res.count) { await store.putFile(id, bytes); meta.updated = Date.now(); }
+        // las casillas de las plantillas, sin el cuadrado blanco encima del color
+        const r2 = await pageOp("clearTemplateChecks", bytes);
+        bytes = r2.bytes;
+        if (res.count || r2.count) { await store.putFile(id, bytes); meta.updated = Date.now(); }
       } catch (e) { console.warn(e); bytes = new Uint8Array(await blob.arrayBuffer()); }
       meta.checksFixed = CHECKS_FIX; await store.putDoc(meta);
     }
@@ -2298,6 +2499,11 @@ async function openDoc(id) {
     if (hung) setTimeout(() => toast("La última vez se trabó al abrirse, así que lo abrí en vista continua", 5000), 800);
     if (meta.accent === "auto" && !meta.autoAccent) { await refreshAutoAccent(meta); applyDocAccent(meta); saveMetaSoon(); }
     if (!meta.secciones) { meta.secciones = await outlineTitles(R.pdf); saveMetaSoon(); }
+    // tamaño real de la hoja, para mostrar el cuaderno en la estantería con su tamaño y su forma
+    try {
+      const v = (await R.pdf.getPage(1)).getViewport({ scale: 1 }), pt = [Math.round(v.width), Math.round(v.height)];
+      if (meta.pagePt?.[0] !== pt[0] || meta.pagePt?.[1] !== pt[1]) { meta.pagePt = pt; saveMetaSoon(); }
+    } catch {}
     if (R.pendingSeccion) await jumpToSection(R.pendingSeccion);
     // recién importado: se pregunta una vez con qué vista se abre siempre
     pcHint();
@@ -2618,21 +2824,27 @@ async function beginCloseCurl(dir, corner) {
     closeBack: dir > 0 ? closed : null, reopen: dir < 0, closedRect: closed, evenEnd,
     restore: () => { viewer.style.visibility = ""; } };
 }
-/* página por página: la última hoja se da vuelta y queda el cuaderno cerrado, de espaldas */
+/* página por página: se cierra como en Revista o libro. La última hoja gira sobre su borde
+   izquierdo (por dentro blanca, por fuera la contratapa), cae a la izquierda y el cuaderno
+   cerrado vuelve al centro mostrando la contratapa */
 async function beginCloseSingle(dir, corner) {
   const v = R.viewer, N = v.pagesCount, back = pageEl(N);
   if (!back) return null;
   const r = dir > 0 ? back.getBoundingClientRect() : R.closedBack.rect;
   if (!r?.width) return null;
   flipping = true;
-  const rect = { left: r.left, top: r.top, width: r.width, height: r.height, right: r.left + r.width, bottom: r.top + r.height };
+  const W = r.width;
+  const rect = { left: r.left, top: r.top, width: W, height: r.height, right: r.left + W, bottom: r.top + r.height };
   const host = $("#reader"), bounds = container.getBoundingClientRect();
-  const c = makeCurl({ front: snapFace(back, N), under: dir > 0 ? snapPage(back) : null, rect, corner, host, bounds, ...curlOpts(true) });
+  const c = makeCurl({ front: snapFace(back, N), backPage: snapPage(back), under: null, underLeft: null,
+    rect, corner, host, bounds, spread: true, ...curlOpts(true) });
   const viewer = $("#viewer");
-  if (dir < 0) { c.set(c.open); hideClosedBack(true); }
   viewer.style.visibility = "hidden";
-  const closed = { left: rect.left, top: rect.top, width: rect.width, height: rect.height };
+  if (dir < 0) { c.set(c.open); hideClosedBack(true); await slide(c.root, W, 0); }
+  const closed = { left: rect.left, top: rect.top, width: W, height: rect.height };
   return { c, dir, n: N, target: N, pages: [], closeBack: dir > 0 ? closed : null, reopen: dir < 0, closedRect: closed,
+    post: dir > 0 ? () => slide(c.root, 0, W) : null,
+    unslide: dir < 0 ? () => slide(c.root, 0, W) : null,
     restore: () => { viewer.style.visibility = ""; } };
 }
 async function beginSpreadCurl(dir, corner) {
@@ -3259,8 +3471,10 @@ async function toggleCrop() {
 }
 async function setView(patch) {
   const page = R.viewer?.currentPageNumber;
+  const wasBook = R.view.scroll === 3 && R.view.spread === 2;
   Object.assign(R.view, patch); applyView();
   if ("spread" in patch) applyOrientation();
+  if (R.bookReads && !wasBook && R.view.scroll === 3 && R.view.spread === 2 && !R.lectura) { R.lectura = true; applyMode(false); }
   if (page) R.viewer.currentPageNumber = page;
   await store.setPref("view", R.view);
   const k = viewKeyOf(R.view);
@@ -3815,7 +4029,7 @@ function showToolOpts(force = false) {
         if (p.tex !== "liso") toast("Trazo con textura: " + PEN_TEX.find(x => x[0] === p.tex)[1] + ". Toca de nuevo para cambiarla", 3000); } }),
     (p.stab || 0) > 0 ? el("label", { class: "stab-row" }, el("small", { text: "Suave" }),
       (() => { const r = el("input", { type: "range", min: "10", max: "90", step: "5", value: String(p.stab), "aria-label": "Cuánto se estabiliza el trazo" });
-        r.onchange = () => { p.stab = p.stabLast = +r.value; store.setPref("tools", R.toolPrefs); }; return r; })(), el("small", { text: "Más" })) : null);
+        r.onchange = () => { p.stab = p.stabLast = +r.value; store.setPref("tools", R.toolPrefs); }; return r; })(), el("small", { text: "Más" })) : "");
   if (t === "graffiti") gs.replaceChildren(...GRAFFITI.map(([k, l]) => el("button", { class: "chip", text: l, "aria-label": k, "aria-pressed": String(p.style === k),
     onclick: async () => {
       if (k === "sticker") { const url = await pickStickerFor(); if (!url) return; p.sticker = url; }
@@ -4603,6 +4817,7 @@ function zbInput(cv) {
   let st = null;
   container.addEventListener("pointerdown", e => {
     const tool = R.tool, p = R.toolPrefs[tool], hl = tool === "marker";
+    if (STRAIGHT_SYNTH) return; // los toques que arma el resaltado recto pasan derecho al resaltador
     if ((tool !== "pen" && tool !== "marker") || !p?.straight || !R.viewer || (e.pointerType === "mouse" && e.button !== 0)) return;
     if (st) { st.stop(); return; }
     const pg = e.target.closest?.(".page"); if (!pg) return;
@@ -4644,6 +4859,7 @@ function zbInput(cv) {
   }, true);
 }
 
+let STRAIGHT_SYNTH = false;
 async function straightHighlight(pg, b, a, z, ptype) {
   // el resaltador libre de PDF.js empieza cuando se apoya sobre la capa de texto (no sobre una letra)
   const layer = pg.querySelector(".textLayer"), n = +pg.dataset.pageNumber - 1;
@@ -4652,12 +4868,13 @@ async function straightHighlight(pg, b, a, z, ptype) {
   const before = count(), id = 7000 + Math.floor(Math.random() * 1000);
   const ev = (type, x, y) => new PointerEvent(type, { bubbles: true, cancelable: true, composed: true, clientX: b.left + x, clientY: b.top + y,
     pointerId: id, pointerType: ptype || "mouse", isPrimary: true, button: 0, buttons: type === "pointerup" ? 0 : 1, pressure: type === "pointerup" ? 0 : 0.5 });
+  STRAIGHT_SYNTH = true;
   try {
     layer.dispatchEvent(ev("pointerdown", a[0], a[1]));
     const steps = Math.max(6, Math.round(Math.hypot(z[0] - a[0], z[1] - a[1]) / 6));
     for (let i = 1; i <= steps; i++) { const t = i / steps; layer.dispatchEvent(ev("pointermove", a[0] + (z[0] - a[0]) * t, a[1] + (z[1] - a[1]) * t)); await sleep(4); }
     layer.dispatchEvent(ev("pointerup", z[0], z[1]));
-  } catch (err) { console.warn(err); return false; }
+  } catch (err) { console.warn(err); return false; } finally { STRAIGHT_SYNTH = false; }
   for (let i = 0; i < 20; i++) { if (count() > before) { R.ui.unselectAll?.(); return true; } await sleep(25); }
   return false;
 }
@@ -6353,6 +6570,11 @@ function viewMenu() {
     menuItem("i-v-pagina", "Página por página", () => setView({ scroll: 3, spread: 0, scale: "page-fit" }), { on: v.scroll === 3 && v.spread === 0, sub: "Desliza a los costados para pasar de hoja" }),
     menuItem("i-v-revista", "Revista o libro", async () => { await setView({ scroll: 3, spread: 2, scale: "page-fit" }); checkBleed(); }, { on: v.scroll === 3 && v.spread === 2, sub: "A doble página, la hoja pasa como en una revista" }),
     menuItem("i-v-doble", "Doble página", () => setView({ scroll: 0, spread: 1, scale: "page-fit" }), { on: v.scroll === 0 && v.spread === 1 }),
+ menuItem("i-read", "Revista o libro en modo lectura", async () => {
+      R.bookReads = !R.bookReads; await store.setPref("bookReads", R.bookReads);
+      if (R.bookReads && v.scroll === 3 && v.spread === 2 && !R.lectura) { R.lectura = true; applyMode(false); }
+      toast(R.bookReads ? "Revista o libro se abre en modo lectura" : "Revista o libro se abre como lo dejaste");
+    }, { on: !!R.bookReads, sub: "Al abrir en Revista o libro se ve solo la hoja" }),
     menuItem("i-sound", R.sound ? "Sin sonido al pasar hoja" : "Sonido al pasar hoja", () => toggleSound(), { sub: "En Página por página y Revista o libro" }),
     menuItem("i-v-pagina", R.flat ? "Hojas que se doblan (3D)" : "Hojas planas, sin 3D", async () => {
       R.flat = !R.flat; await store.setPref("flatPages", R.flat);
