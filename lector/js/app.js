@@ -1316,9 +1316,9 @@ async function coverPicker({ initial = null, initialOwn = null, title, reopen, a
   preview.addEventListener("keydown", e => { if (e.key === "Enter" && (st.kind === "own" || st.kind === "lin")) editCoverImage(); });
   const node = el("div", { class: "field" }, st.back ? "Contratapa" : "Portada",
     el("div", { class: "cover-row" }, el("div", { class: "cover-left" }, preview, histRow, editBtn, dropImgBtn),
-      el("div", { class: "cover-opts" }, others, el("div", { class: "cover-sub" }, "Color de", targets), colors, fadeRow, marginRow, decos,
+      el("div", { class: "cover-opts" }, others, el("div", { class: "cover-sub" }, "Color de", targets), colors, customPanel, fadeRow, marginRow, decos,
         el("div", { class: "cover-sub" }, "Stickers", stickerPick), toolsRow(), stickerCtl, textRow())),
-    titleRow, fontRow, customPanel, hint, ownInput, upInput, cutIn, svgIn);
+    titleRow, fontRow, hint, ownInput, upInput, cutIn, svgIn);
   paint();
   return { node, paint, state: () => {
     const cover = { ...st };
