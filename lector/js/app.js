@@ -794,25 +794,28 @@ async function coverPicker({ initial = null, initialOwn = null, title, reopen, a
   const tStyle = { font: null, color: null }; // letra y color del próximo texto (o del texto elegido)
   let textWheel = null;
   const textWheelPanel = el("div", { class: "cw-inline", hidden: true });
-  const tPick = f => { tStyle.font = f.name; markText(); restyleText(); };
+  // con "Título" elegido, la letra y el color van al título en el momento (antes esperaban a tocar un texto)
+  const tPick = f => { if (target === "title") { st.font = f.name; tStyle.font = null; markText(); paint(); return; } tStyle.font = f.name; markText(); restyleText(); };
+  const tColor = c => { if (target === "title") { st.titleColor = c || undefined; markText(); paint(); return; } tStyle.color = c; markText(); restyleText(); };
   const tMk = f => el("button", { class: "chip", "data-k": f.name, text: f.name, style: `font:${f.css.replace("{s}", "15")}`, onclick: () => tPick(f) });
   const tFonts = el("div", { class: "chips" }, ...FONTS.map(tMk), upFontChip(tMk, tPick));
   const tColors = el("div", { class: "ct-sw" }, ...[null, "#FFFFFF", "#2F2A36", "#6B4D84", "#E06C5A", "#E3C157"].map(c => el("button", {
     class: "cv", "data-c": c || "", "aria-label": c ? "Color " + c : "Como el título", style: c ? `background:${c}` : "background:linear-gradient(135deg,#fff 50%,#2F2A36 50%)",
-    onclick: () => { textWheelPanel.hidden = true; tStyle.color = c; markText(); restyleText(); } })),
+    onclick: () => { textWheelPanel.hidden = true; tColor(c); } })),
     el("button", { class: "cv sw-wheel", "data-c": "wheel", "aria-label": "Otro color: rueda y código", onclick: () => {
       textWheelPanel.hidden = !textWheelPanel.hidden;
       if (!textWheel) {
         textWheel = colorWheel(el, { value: tStyle.color || textInk(), presets: COVER_COLORS.map(c => [c.name, c.bg]),
-          onChange: hex => { tStyle.color = hex; markText(); restyleText(); } });
+          onChange: hex => tColor(hex) });
         textWheelPanel.append(textWheel.node);
       } else textWheel.set?.(tStyle.color || textInk());
     } }),
-    el("button", { class: "cv sw-drop", "data-c": "drop", "aria-label": "Cuentagotas: tomar un color de la portada", onclick: () => startDrop(hex => { tStyle.color = hex; markText(); restyleText(); }) }, icon("i-drop")));
+    el("button", { class: "cv sw-drop", "data-c": "drop", "aria-label": "Cuentagotas: tomar un color de la portada", onclick: () => startDrop(hex => tColor(hex)) }, icon("i-drop")));
   const markText = () => {
-    for (const b of tFonts.children) b.setAttribute("aria-pressed", String(b.dataset.k === (tStyle.font || st.font || FONTS[0].name)));
-    const known = [...tColors.children].some(b => b.dataset.c === (tStyle.color || ""));
-    for (const b of tColors.children) b.setAttribute("aria-pressed", String(b.dataset.c === "wheel" ? !known : b.dataset.c === (tStyle.color || "")));
+    const onTitle = target === "title", tc = onTitle ? (st.titleColor || "") : (tStyle.color || "");
+    for (const b of tFonts.children) b.setAttribute("aria-pressed", String(b.dataset.k === ((onTitle ? null : tStyle.font) || st.font || FONTS[0].name)));
+    const known = [...tColors.children].some(b => b.dataset.c === tc);
+    for (const b of tColors.children) b.setAttribute("aria-pressed", String(b.dataset.c === "wheel" ? !known : b.dataset.c === tc));
   };
   // con un texto elegido, cambiar la letra o el color lo vuelve a dibujar en el mismo lugar
   let restyling = 0;
@@ -994,6 +997,7 @@ async function coverPicker({ initial = null, initialOwn = null, title, reopen, a
       if (s) { stSize.value = s.w; stRot.value = s.rot || 0; }
       if (s?.text && hist.selText !== s) { hist.selText = s; tStyle.font = s.font || null; tStyle.color = s.color || null; markText(); }
       if (!s?.text) hist.selText = null;
+      markText();
       stDel.textContent = s?.text ? "Borrar este texto" : "Borrar este sticker";
       stWhite.hidden = !s || !!s.text; if (s) stWhite.textContent = s.orig ? "Volver a poner el fondo blanco" : "Quitar fondo blanco"; }
     { const t = st.kind === "none" ? null : fadeTarget();
