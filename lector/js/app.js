@@ -4591,9 +4591,13 @@ const loadImg = src => new Promise((ok, no) => { const i = new Image(); i.onload
       isPrimary: src.isPrimary, pressure: src.pressure, buttons: src.buttons, button: src.button, width: src.width, height: src.height, tiltX: src.tiltX, tiltY: src.tiltY });
     (src.target?.isConnected ? src.target : document.elementFromPoint(x, y) || container).dispatchEvent(ev);
   };
+  const down = new Set();
+  window.addEventListener("pointerdown", e => { if (e.isTrusted) down.add(e.pointerId); }, true);
+  for (const t of ["pointerup", "pointercancel"]) window.addEventListener(t, e => { if (e.isTrusted) setTimeout(() => down.delete(e.pointerId), 0); }, true);
   window.addEventListener("pointerdown", e => {
     if (!e.isTrusted || R.tool !== "pen" || !(amount() > 0) || R.toolPrefs.pen?.straight || !e.target.closest?.("#viewer .page")) return;
-    if (ST.id != null) { ST.id = null; ST.s = null; return; } // segundo dedo: zoom
+    // segundo dedo de verdad (zoom): no se estabiliza. Si quedó colgado un trazo viejo, se empieza de cero
+    if (ST.id != null && down.has(ST.id) && ST.id !== e.pointerId) { ST.id = null; ST.s = null; return; }
     ST.id = e.pointerId; ST.s = [e.clientX, e.clientY];
   }, true);
   window.addEventListener("pointermove", e => {
@@ -4611,7 +4615,8 @@ const loadImg = src => new Promise((ok, no) => { const i = new Image(); i.onload
     if (!e.isTrusted || ST.id !== e.pointerId) return;
     const s = ST.s; ST.id = null; ST.s = null;
     if (!s || e.type === "pointercancel") return;
-    e.stopImmediatePropagation(); fire("pointerup", e, s[0], s[1]);
+    // el último punto suavizado y después el levantar real: la herramienta cierra el trazo seguro
+    fire("pointermove", e, s[0], s[1]);
   };
   window.addEventListener("pointerup", end, true); window.addEventListener("pointercancel", end, true);
 }
@@ -4688,20 +4693,40 @@ function pressPaint(g, st, W, H, k = 1) {
       const q = ev.pointerType === "pen" && p.pressure !== false && ev.pressure > 0 ? ev.pressure : 0.5;
       st.pts.push([(ev.clientX - b.left) / b.width, (ev.clientY - b.top) / b.height, q]);
     };
-    const redraw = () => { g.clearRect(0, 0, cv.width, cv.height); pressPaint(g, st, b.width, b.height, dpr); };
+    const redraw = () => { g.clearRect(0, 0, cv.width, cv.height); pressPaint(g, st.shapePts ? { ...st, pts: st.shapePts } : st, b.width, b.height, dpr); };
     add(e); redraw();
+    // forma perfecta también con el lápiz óptico: dejas el lápiz quieto y la forma se endereza
+    let still = 0, lastP = [e.clientX, e.clientY];
+    const armShape = () => {
+      clearTimeout(still); if (p.shapes === false) return;
+      still = setTimeout(() => {
+        const scr = st.pts.map(([x, y]) => [x * b.width, y * b.height]);
+        const sh = scr.length >= 6 && perfectShape(scr); if (!sh) return;
+        // la forma con puntos seguidos y la presión pareja del trazo
+        const q = st.pts.reduce((a, t) => a + t[2], 0) / st.pts.length, dense = [];
+        for (let j = 0; j < sh.pts.length; j++) {
+          const [x1, y1] = sh.pts[j]; if (!j) { dense.push([x1 / b.width, y1 / b.height, q]); continue; }
+          const [x0, y0] = sh.pts[j - 1], n = Math.max(1, Math.ceil(Math.hypot(x1 - x0, y1 - y0) / 2));
+          for (let t = 1; t <= n; t++) dense.push([(x0 + (x1 - x0) * t / n) / b.width, (y0 + (y1 - y0) * t / n) / b.height, q]);
+        }
+        st.shapePts = dense; st.shapeKind = sh.kind; redraw(); navigator.vibrate?.(15);
+      }, 550);
+    };
+    armShape();
     try { pg.setPointerCapture?.(e.pointerId); } catch {}
     const move = ev => {
       if (ev.pointerId !== e.pointerId) return; ev.preventDefault(); ev.stopImmediatePropagation();
       const list = ev.getCoalescedEvents?.();
       for (const c of list?.length ? list : [ev]) add(c);
+      if (Math.hypot(ev.clientX - lastP[0], ev.clientY - lastP[1]) > 5) { lastP = [ev.clientX, ev.clientY]; if (st.shapePts) { st.shapePts = null; st.shapeKind = null; } armShape(); }
       redraw();
     };
-    const unlisten = () => { removeEventListener("pointermove", move, true); removeEventListener("pointerup", up, true); removeEventListener("pointercancel", up, true); PRESS.live = null; };
+    const unlisten = () => { clearTimeout(still); removeEventListener("pointermove", move, true); removeEventListener("pointerup", up, true); removeEventListener("pointercancel", up, true); PRESS.live = null; };
     const up = ev => {
       if (ev.pointerId !== e.pointerId) return; ev.stopImmediatePropagation();
       unlisten();
       if (ev.type === "pointercancel" && st.pts.length < 3) { cv.remove(); return; }
+      if (st.shapePts) { st.pts = st.shapePts; const k = st.shapeKind; delete st.shapePts; delete st.shapeKind; toast(k[0].toUpperCase() + k.slice(1), 1200); }
       PRESS.chain = PRESS.chain.then(() => pressCommit(pageIndex, st, b.width / b.height)).catch(err => console.warn(err)).finally(() => cv.remove());
     };
     PRESS.live = { cancel: () => { unlisten(); cv.remove(); } };
