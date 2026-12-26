@@ -1,5 +1,6 @@
 // Cuaderno Todo en Uno · lector y editor de PDF de Lin Papelería Digital.
 // Motor de PDF: PDF.js (Mozilla, Apache-2.0). Operaciones de páginas: pdf-lib (MIT).
+import { ESTRELLA_D, ESTRELLA_CX, ESTRELLA_CY, ESTRELLA_H } from "./estrella.js";
 import * as pdfjsLib from "../vendor/pdfjs/pdf.min.mjs";
 import { createBackup, restoreBackup } from "./backup.js";
 import { editPhoto, shapePath } from "./photo.js";
@@ -894,8 +895,8 @@ async function coverPicker({ initial = null, initialOwn = null, title, reopen, a
   // deshacer y rehacer: se guarda cómo estaba la portada antes de cada cambio
   const hist = { undo: [], redo: [], last: null, t: 0, busy: false };
   const snap = () => ({ s: JSON.stringify(st), own, target });
-  const undoBtn = el("button", { class: "icon-btn cp-undo", "aria-label": "Deshacer", disabled: true, onclick: () => step(true) }, icon("i-undo"));
-  const redoBtn = el("button", { class: "icon-btn cp-undo", "aria-label": "Rehacer", disabled: true, onclick: () => step(false) }, icon("i-redo"));
+  const undoBtn = el("button", { class: "btn ghost small cp-undo", "aria-label": "Deshacer", disabled: true, onclick: () => step(true) }, icon("i-undo"), el("span", { text: "Deshacer" }));
+  const redoBtn = el("button", { class: "btn ghost small cp-undo", "aria-label": "Rehacer", disabled: true, onclick: () => step(false) }, icon("i-redo"), el("span", { text: "Rehacer" }));
   const histRow = el("div", { class: "cp-hist" }, undoBtn, redoBtn);
   const updHist = () => { undoBtn.disabled = !hist.undo.length; redoBtn.disabled = !hist.redo.length; };
   function record() {
@@ -978,18 +979,25 @@ async function coverPicker({ initial = null, initialOwn = null, title, reopen, a
     if (target === "margin" && !st.margin) target = "bg";
     if (target !== "bg" && target !== "box" && target !== "star" && target !== "title" && target !== "margin" && !decoOf(target) && !stickerOf(target)) target = "bg";
     titleRow.hidden = !onImg || !!st.back; titleChk.checked = st.title !== false;
-    const tlist = [["bg", onImg && !st.back ? "Recuadro del nombre" : "Fondo"], ...(onImg || st.back ? [] : [["box", "Recuadro del nombre"]]),
-      ...(hasStar ? [...(st.back ? [] : [["title", "Título"]]), ["star", starOff() ? "+ Estrella" : "Estrella"]] : []), ...(st.margin ? [["margin", "Margen"]] : []), ...st.decos.map(d => [d.k, d.k]),
+    const titleOff = st.title === false, boxOff = !!st.noBox;
+    if ((target === "box" || (target === "bg" && onImg)) && boxOff && !st.back) target = onImg ? "bg" : "bg";
+    if (target === "title" && titleOff) target = "bg";
+    const tlist = [["bg", onImg && !st.back ? (boxOff ? "+ Recuadro del nombre" : "Recuadro del nombre") : "Fondo"], ...(onImg || st.back ? [] : [["box", boxOff ? "+ Recuadro del nombre" : "Recuadro del nombre"]]),
+      ...(hasStar ? [...(st.back ? [] : [["title", titleOff ? "+ Título" : "Título"]]), ["star", starOff() ? "+ Estrella" : "Estrella"]] : []), ...(st.margin ? [["margin", "Margen"]] : []), ...st.decos.map(d => [d.k, d.k]),
       ...st.stickers.map((s, i) => ["s:" + i, s.text ? "Texto " + (st.stickers.slice(0, i + 1).filter(x => x.text).length) : "Sticker " + (st.stickers.slice(0, i + 1).filter(x => !x.text).length)])];
-    const withX = k => (k === "box" && st.box) || (k === "star" && !starOff()) || !!stickerOf(k);
+    // el título, su recuadro y la estrella vienen puestos, pero se pueden quitar con la ✕ (y volver a poner tocándolos)
+    const withX = k => (k === "box" && !boxOff) || (k === "bg" && onImg && !st.back && !boxOff) || (k === "title" && !titleOff) || (k === "star" && !starOff()) || !!stickerOf(k);
     targets.replaceChildren(...tlist.map(([k, t]) => el("button", { class: "chip", "data-k": k, "aria-pressed": String(k === target),
       onclick: e => {
-        if (k === "box" && e.target.closest(".chip-x")) { delete st.box; target = "bg"; paint(); return; }
+        if ((k === "box" || (k === "bg" && onImg)) && e.target.closest(".chip-x")) { delete st.box; st.noBox = true; target = "bg"; paint(); return; }
+        if (k === "title" && e.target.closest(".chip-x")) { st.title = false; target = "bg"; paint(); return; }
+        if ((k === "box" || (k === "bg" && onImg)) && boxOff) delete st.noBox;
+        if (k === "title" && titleOff) st.title = true;
         if (k === "star" && e.target.closest(".chip-x")) { setStar(false); target = "bg"; paint(); return; }
         if (stickerOf(k) && e.target.closest(".chip-x")) { st.stickers.splice(+k.slice(2), 1); target = "bg"; paint(); return; }
         if (k === "star" && starOff()) setStar(true);
         target = k; paint();
-      } }, el("span", { text: t }), ...(withX(k) ? [el("span", { class: "chip-x", role: "button", "aria-label": k === "star" ? "Quitar estrella" : stickerOf(k) ? "Quitar sticker" : "Quitar recuadro", text: "✕" })] : []))));
+      } }, el("span", { text: t }), ...(withX(k) ? [el("span", { class: "chip-x", role: "button", "aria-label": k === "star" ? "Quitar estrella" : k === "title" ? "Quitar título" : stickerOf(k) ? "Quitar sticker" : "Quitar recuadro", text: "✕" })] : []))));
     for (const b of fontChips.children) b.setAttribute("aria-pressed", String(b.dataset.k === (st.font || FONTS[0].name)));
     { const s = stickerOf(target);
       stickerCtl.hidden = !s; colors.hidden = !!s; if (s) customPanel.hidden = true;
@@ -1190,7 +1198,7 @@ async function coverPicker({ initial = null, initialOwn = null, title, reopen, a
       zWhite.hidden = !s || !!s.text; if (s) zWhite.textContent = stWhite.textContent;
       if (s) { if (document.activeElement !== zSize) zSize.value = s.w; if (document.activeElement !== zRot) zRot.value = s.rot || 0; }
       zUndo.disabled = !hist.undo.length; zRedo.disabled = !hist.redo.length;
-      hintZ.textContent = drawMode.on ? "Dibuja con el dedo o el lápiz. Cada trazo queda como un sticker: después lo puedes mover o borrar." : st.stickers.length ? "Toca un sticker para elegirlo. Arrástralo con un dedo; con dos dedos lo agrandas, achicas y giras." : "Toca un sticker de abajo para ponerlo en la portada.";
+      hintZ.textContent = drawMode.on ? "Dibuja con el dedo o el lápiz. Cada trazo queda como un sticker: después lo puedes mover o borrar." : (st.stickers.length ? "Toca un sticker para elegirlo. Arrástralo con un dedo; con dos dedos lo agrandas, achicas y giras." : "Toca un sticker de abajo para ponerlo en la portada.") + (st.back || !titleBoxes.get(st) ? "" : " Arrastra el nombre para moverlo.");
     }
     function fast() {
       if (!drawFast(cv)) return false;
@@ -1270,16 +1278,31 @@ async function coverPicker({ initial = null, initialOwn = null, title, reopen, a
       prepBase(cv.width, cv.height); { const pv = preview.querySelector("canvas"); if (pv) prepBase(pv.width, pv.height); }
       pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
       if (pts.size === 1) {
-        const [px, py, r] = at(e), i = hit(px, py, r);
+        const [px, py, r] = at(e), i = hit(px, py, r), tb = titleBoxes.get(st);
         if (i >= 0) { if (target !== "s:" + i) { target = "s:" + i; paint(); } }
+        else if (tb && !st.back && px >= tb.x0 && px <= tb.x1 && py >= tb.y0 && py <= tb.y1) {
+          // el nombre con su recuadro (y la estrella) se arrastra a otro lugar de la tapa
+          tdrag = { id: e.pointerId, ox: (st.tx ?? 0.5) - px, oy: (st.ty ?? 0.42) - py };
+          if (stickerOf(target)) { target = "bg"; paint(); }
+          return;
+        }
         else if (stickerOf(target)) { target = "bg"; paint(); }
       }
       startGest();
     });
+    let tdrag = null, tRaf = 0;
     stage.addEventListener("pointermove", e => {
       if (stroke && e.pointerId === stroke.id) {
         for (const ev of e.getCoalescedEvents?.() || [e]) stroke.pts.push(inkAt(ev));
         inkDraw(); return;
+      }
+      if (tdrag && tdrag.id === e.pointerId) {
+        // que el nombre no se salga de la tapa
+        const tb = titleBoxes.get(st), hw = tb ? Math.min(0.5, (tb.x1 - tb.x0) / 2) : 0.05, up_ = tb ? (st.ty ?? 0.42) - tb.y0 : 0.05, dn = tb ? tb.y1 - (st.ty ?? 0.42) : 0.05;
+        const [px, py] = at(e), o = { x: Math.min(1 - hw, Math.max(hw, px + tdrag.ox)), y: Math.min(1 - Math.max(0.02, dn), Math.max(Math.max(0.02, up_), py + tdrag.oy)) };
+        coverSnap(o, stage); st.tx = o.x; st.ty = o.y;
+        if (!tRaf) tRaf = requestAnimationFrame(() => { tRaf = 0; redraw(); });
+        return;
       }
       if (!pts.has(e.pointerId)) return;
       pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
@@ -1299,6 +1322,7 @@ async function coverPicker({ initial = null, initialOwn = null, title, reopen, a
     });
     const up = e => {
       if (stroke && e.pointerId === stroke.id) { inkFinish(); return; }
+      if (tdrag && tdrag.id === e.pointerId) { tdrag = null; pts.delete(e.pointerId); clearSnap(stage); paint(); return; }
       if (drawMode.on) return;
       pts.delete(e.pointerId); startGest(); if (!pts.size) { clearSnap(stage); paint(); }
     };
@@ -1353,7 +1377,7 @@ async function loadCoverImage(id) {
 const coverMeta = c => ({ kind: c.kind, ...(c.kind === "color" ? { color: c.color } : c.kind === "lin" ? { i: c.i, color: c.color } : { color: c.color }), decos: decoList(c).map(d => ({ ...d })), title: c.title !== false,
   ...(c.font ? { font: c.font } : {}), ...(c.kind === "color" && c.box ? { box: c.box } : {}), ...(c.boxFade ? { boxFade: c.boxFade } : {}),
   ...(c.starColor ? { starColor: c.starColor } : {}), ...(c.starFade ? { starFade: c.starFade } : {}), ...(c.noStar ? { noStar: true } : {}), ...(c.starOn ? { starOn: true } : {}), ...(c.titleColor ? { titleColor: c.titleColor } : {}), ...(c.baked ? { baked: true } : {}), ...(c.kind === "own" && c.photo ? { photo: c.photo } : {}),
-  ...(c.titleScale && c.titleScale !== 1 ? { titleScale: c.titleScale } : {}), ...(c.margin ? { margin: c.margin, ...(c.marginColor ? { marginColor: c.marginColor } : {}) } : {}),
+  ...(c.titleScale && c.titleScale !== 1 ? { titleScale: c.titleScale } : {}), ...(c.tx != null ? { tx: c.tx, ty: c.ty } : {}), ...(c.noBox ? { noBox: true } : {}), ...(c.margin ? { margin: c.margin, ...(c.marginColor ? { marginColor: c.marginColor } : {}) } : {}),
   ...(c.stickers?.length ? { stickers: c.stickers.map(s => ({ ...s })) } : {}) });
 /** Adornos de una portada, también de las guardadas antes (un solo adorno en "deco"). */
 function decoList(c) {
@@ -1907,7 +1931,9 @@ async function drawCoverTop(g, W, H, cover, text) {
     for (const d of list) drawDeco(g, W, H, d.k, d.color || (onColor ? cover.color.ink : "#FFFFFF"), d.color ? 0.9 : onColor ? 0.16 : 0.85, d.fade);
     g.restore(); }
   const font = cover.font;
-  const sk = { starColor: cover.starColor, starFade: cover.starFade, noStar: cover.noStar, titleColor: cover.titleColor, titleScale: cover.titleScale || 1 };
+  const sk = { starColor: cover.starColor, starFade: cover.starFade, noStar: cover.noStar, titleColor: cover.titleColor, titleScale: cover.titleScale || 1,
+    tx: cover.tx, ty: cover.ty, noBox: !!cover.noBox };
+  titleBoxes.delete(cover);
   if (cover.back) { // contratapa: sin nombre; la estrella solo si se eligió
     if (cover.starOn) {
       g.save(); g.globalAlpha = 1 - (cover.starFade || 0);
@@ -1919,9 +1945,14 @@ async function drawCoverTop(g, W, H, cover, text) {
   if (onColor) {
     // con un color elegido para el recuadro se dibuja siempre; si no, solo cuando hay adornos (para que se lea)
     const fade = cover.boxFade || 0;
-    if (cover.box) await drawCoverTitle(g, W, H, { bg: cover.box, ink: inkFor(cover.box), solid: true, starInk: cover.color.ink, fade, ...sk }, "con", text, font);
-    else await drawCoverTitle(g, W, H, { ...cover.color, fade, ...sk }, list.length ? "con" : "Liso", text, font);
-  } else if (cover.title !== false && text) await drawCoverTitle(g, W, H, { ...(cover.color || COVER_COLORS[0]), fade: cover.boxFade || 0, ...sk }, "con", text, font); // sobre imagen: siempre con recuadro para que se lea
+    const tx = cover.title === false ? "" : text; // sin título: queda la estrella sola (si está)
+    const tb = cover.box ? await drawCoverTitle(g, W, H, { bg: cover.box, ink: inkFor(cover.box), solid: true, starInk: cover.color.ink, fade, ...sk }, "con", tx, font)
+      : await drawCoverTitle(g, W, H, { ...cover.color, fade, ...sk }, list.length ? "con" : "Liso", tx, font);
+    if (tb) titleBoxes.set(cover, tb);
+  } else if (cover.title !== false && text) { // sobre imagen: con recuadro para que se lea (se puede quitar)
+    const tb = await drawCoverTitle(g, W, H, { ...(cover.color || COVER_COLORS[0]), fade: cover.boxFade || 0, ...sk }, "con", text, font);
+    if (tb) titleBoxes.set(cover, tb);
+  }
   await drawCoverStickers(g, W, H, cover.stickers);
 }
 /* stickers de la portada: { src, x, y (centro, de 0 a 1), w (ancho, de 0 a 1), rot (grados) } */
@@ -2009,28 +2040,34 @@ async function drawCoverTitle(g, W, H, color, deco, text, fontName) {
   let size = 112 * u * ts; g.font = css(size);
   let lines = wrapText(g, text, W - 260 * u);
   while ((lines.length > 4 || Math.max(...lines.map(l => g.measureText(l).width)) > W - 200 * u) && size > 60 * u * Math.min(1, ts)) { size -= 8 * u; g.font = css(size); lines = wrapText(g, text, W - 260 * u); }
-  const lh = size * 1.18, y0 = H * 0.42 - (lines.length - 1) * lh / 2;
-  if (deco !== "Liso") { // fondo suave detrás del nombre para que se lea
-    const tw = Math.max(...lines.map(l => g.measureText(l).width)) + 90 * u, th = lines.length * lh + 50 * u;
-    g.save(); g.globalAlpha = (color.solid ? 1 : 0.9) * (1 - (color.fade || 0)); g.fillStyle = color.bg; roundRect(g, (W - tw) / 2, y0 - lh / 2 - 25 * u, tw, th, 28 * u); g.fill(); g.restore();
+  if (!text) lines = [];
+  // el nombre (con su recuadro y la estrella) se puede mover: tx, ty es su centro en la tapa
+  const cx = W * (color.tx ?? 0.5), cy = H * (color.ty ?? 0.42);
+  const lh = size * 1.18, y0 = cy - (Math.max(1, lines.length) - 1) * lh / 2;
+  const tw = (lines.length ? Math.max(...lines.map(l => g.measureText(l).width)) : 0) + 90 * u, th = lines.length * lh + 50 * u;
+  if (deco !== "Liso" && !color.noBox && lines.length) { // fondo suave detrás del nombre para que se lea
+    g.save(); g.globalAlpha = (color.solid ? 1 : 0.9) * (1 - (color.fade || 0)); g.fillStyle = color.bg; roundRect(g, cx - tw / 2, y0 - lh / 2 - 25 * u, tw, th, 28 * u); g.fill(); g.restore();
   }
-  lines.forEach((l, i) => g.fillText(l, W / 2, y0 + i * lh));
-  if (color.noStar) return;
+  lines.forEach((l, i) => g.fillText(l, cx, y0 + i * lh));
+  const sy = lines.length ? y0 + lines.length * lh + 70 * u : cy;
+  // dónde quedó, para poder tocarlo y arrastrarlo en la portada en grande
+  const box = { x0: (cx - Math.max(tw, 120 * u) / 2) / W, x1: (cx + Math.max(tw, 120 * u) / 2) / W, y0: (y0 - lh / 2 - 25 * u) / H, y1: (color.noStar ? y0 - lh / 2 - 25 * u + th : sy + 50 * u) / H };
+  if (color.noStar) return box;
   g.save(); g.globalAlpha = 1 - (color.starFade || 0);
   g.fillStyle = color.starColor || color.starInk || color.ink; // la estrella va sobre el fondo, no sobre el recuadro
-  star(g, W / 2, y0 + lines.length * lh + 70 * u, 46 * u);
+  star(g, cx, sy, 46 * u);
   g.restore();
+  return box;
 }
+// dónde quedó el nombre en cada portada dibujada (para tocarlo y moverlo en la portada en grande)
+const titleBoxes = new WeakMap();
 /* destello de cuatro puntas: más alto que ancho y con los lados curvos hacia adentro, para que no se vea aplastado */
+let starPath = null;
+/** La estrella del logo, exacta (la misma del ícono): r es la mitad del alto. */
 function star(g, cx, cy, r) {
-  const v = r * 1.12, hz = r * 0.72, k = r * 0.09;
-  g.beginPath();
-  g.moveTo(cx, cy - v);
-  g.quadraticCurveTo(cx + k, cy - k, cx + hz, cy);
-  g.quadraticCurveTo(cx + k, cy + k, cx, cy + v);
-  g.quadraticCurveTo(cx - k, cy + k, cx - hz, cy);
-  g.quadraticCurveTo(cx - k, cy - k, cx, cy - v);
-  g.closePath(); g.fill();
+  starPath ??= new Path2D(ESTRELLA_D);
+  const k = 2.2 * r / ESTRELLA_H;
+  g.save(); g.translate(cx, cy); g.scale(k, k); g.translate(-ESTRELLA_CX, -ESTRELLA_CY); g.fill(starPath); g.restore();
 }
 function roundRect(g, x, y, w, h, r) {
   g.beginPath(); g.moveTo(x + r, y); g.arcTo(x + w, y, x + w, y + h, r); g.arcTo(x + w, y + h, x, y + h, r);

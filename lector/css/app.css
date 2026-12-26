@@ -715,6 +715,9 @@ body.msel-on .dock-wrap{z-index:27}
 .cp-hist{display:flex;gap:6px;justify-content:center}
 .cp-hist .icon-btn{width:34px;height:34px}
 .cp-hist .icon-btn:disabled{opacity:.35}
+.cp-hist .btn.cp-undo{display:inline-flex;align-items:center;gap:4px;padding:4px 10px;font-size:13px}
+.cp-hist .btn.cp-undo svg{width:16px;height:16px}
+.cp-hist .btn.cp-undo:disabled{opacity:.4}
 .danger-text{color:#B4443F}
 .cs-up{display:grid;place-items:center;color:var(--deep);background:var(--soft)!important}
 .cs-up svg{width:22px;height:22px}
