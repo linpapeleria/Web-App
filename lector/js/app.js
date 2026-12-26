@@ -864,6 +864,9 @@ async function coverPicker({ initial = null, initialOwn = null, title, reopen, a
   stSize.onchange = stRot.onchange = () => paint();
   for (const z of [stSize, stRot]) z.addEventListener("pointerdown", () => { const pv = preview.querySelector("canvas"); if (pv) prepBase(pv.width, pv.height); });
   const stDel = el("button", { class: "btn ghost small danger", onclick: () => { const s = stickerOf(target); if (!s) return; st.stickers.splice(+target.slice(2), 1); target = "bg"; paint(); } }, "Borrar");
+  // espejar y dar vuelta el sticker elegido
+  const stFlipH = el("button", { class: "btn ghost small", onclick: () => { const s = stickerOf(target); if (!s) return; s.fh = !s.fh; if (!s.fh) delete s.fh; paint(); } }, "⇋ Espejar");
+  const stFlipV = el("button", { class: "btn ghost small", onclick: () => { const s = stickerOf(target); if (!s) return; s.fv = !s.fv; if (!s.fv) delete s.fv; paint(); } }, "⇅ Dar vuelta");
   // fondo blanco del sticker: se quita (y se vuelve a poner) cuando quieras
   const stWhite = el("button", { class: "btn ghost small", onclick: async () => {
     const s = stickerOf(target); if (!s || s.text) return;
@@ -890,7 +893,7 @@ async function coverPicker({ initial = null, initialOwn = null, title, reopen, a
     el("button", { class: "btn ghost small", onclick: () => svgIn.click() }, icon("i-image"), "SVG"),
     el("button", { class: "btn ghost small", onclick: () => { drawMode.on = true; if (zoom) zoom.setDraw(true); else openZoom(); } }, icon("i-pen"), "Dibujar"));
   const stickerCtl = el("div", { class: "cover-sub", hidden: true },
-    el("label", { class: "size-row" }, "Tamaño", stSize), el("label", { class: "size-row" }, "Girar", stRot), stWhite, stDel,
+    el("label", { class: "size-row" }, "Tamaño", stSize), el("label", { class: "size-row" }, "Girar", stRot), el("div", { class: "row" }, stFlipH, stFlipV), stWhite, stDel,
     el("p", { class: "muted small-hint", text: "Toca la portada para verla en grande y acomodar los stickers." }));
   // deshacer y rehacer: se guarda cómo estaba la portada antes de cada cambio
   const hist = { undo: [], redo: [], last: null, t: 0, busy: false };
@@ -951,7 +954,7 @@ async function coverPicker({ initial = null, initialOwn = null, title, reopen, a
     for (const s of st.stickers) {
       const img = loadedImgs.get(s.src); if (!img) return false;
       const w = s.w * W, h = w * img.height / img.width;
-      g.save(); g.translate(s.x * W, s.y * H); g.rotate((s.rot || 0) * Math.PI / 180); g.drawImage(img, -w / 2, -h / 2, w, h); g.restore();
+      g.save(); g.translate(s.x * W, s.y * H); g.rotate((s.rot || 0) * Math.PI / 180); if (s.fh || s.fv) g.scale(s.fh ? -1 : 1, s.fv ? -1 : 1); g.drawImage(img, -w / 2, -h / 2, w, h); g.restore();
     }
     return true;
   }
@@ -1140,7 +1143,7 @@ async function coverPicker({ initial = null, initialOwn = null, title, reopen, a
     const zWhite = el("button", { class: "btn ghost small", onclick: () => stWhite.click() }, "Quitar fondo blanco");
     const zDel = el("button", { class: "btn ghost small danger", onclick: () => stDel.click() }, "Borrar");
     const ctl = el("div", { class: "cz-ctl", hidden: true }, el("label", { class: "size-row" }, "Tamaño", zSize), el("label", { class: "size-row" }, "Girar", zRot),
-      el("div", { class: "row" }, zWhite, zDel));
+      el("div", { class: "row" }, el("button", { class: "btn ghost small", onclick: () => stFlipH.click() }, "⇋ Espejar"), el("button", { class: "btn ghost small", onclick: () => stFlipV.click() }, "⇅ Dar vuelta"), zWhite, zDel));
     // dibujar sobre la tapa: cada trazo queda como un sticker más (se mueve, se agranda, se borra, se deshace)
     const ink = document.createElement("canvas"); ink.className = "cz-ink";
     const drawColors = [...COVER_COLORS.map(c => c.bg), "#FFFFFF", "#2F2A36"];
@@ -2008,7 +2011,7 @@ async function drawCoverStickers(g, W, H, list) {
   for (const s of list || []) {
     let img; try { img = await stickerImg(s.src); } catch { continue; }
     const w = s.w * W, h = w * img.height / img.width;
-    g.save(); g.translate(s.x * W, s.y * H); g.rotate((s.rot || 0) * Math.PI / 180);
+    g.save(); g.translate(s.x * W, s.y * H); g.rotate((s.rot || 0) * Math.PI / 180); if (s.fh || s.fv) g.scale(s.fh ? -1 : 1, s.fv ? -1 : 1);
     g.drawImage(img, -w / 2, -h / 2, w, h); g.restore();
   }
 }
