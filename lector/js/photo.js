@@ -34,11 +34,14 @@ export function shapePath(g, shape, W, H) {
     g.ellipse(W / 2, H / 2, W / 2, H / 2, 0, 0, Math.PI * 2);
   } else if (shape === "corazon") {
     const p = (x, y) => [x * W, y * H];
-    g.moveTo(...p(0.5, 0.97));
-    g.bezierCurveTo(...p(0.08, 0.68), ...p(-0.02, 0.38), ...p(0.12, 0.17));
-    g.bezierCurveTo(...p(0.25, -0.02), ...p(0.47, 0.04), ...p(0.5, 0.22));
-    g.bezierCurveTo(...p(0.53, 0.04), ...p(0.75, -0.02), ...p(0.88, 0.17));
-    g.bezierCurveTo(...p(1.02, 0.38), ...p(0.92, 0.68), ...p(0.5, 0.97));
+    // corazón más estilizado: lóbulos redondos y los costados que bajan finos hasta la punta
+    g.moveTo(...p(0.5, 1));
+    g.bezierCurveTo(...p(0.37, 0.86), ...p(0.03, 0.63), ...p(0.03, 0.32));
+    g.bezierCurveTo(...p(0.03, 0.11), ...p(0.17, 0), ...p(0.29, 0));
+    g.bezierCurveTo(...p(0.41, 0), ...p(0.48, 0.08), ...p(0.5, 0.18));
+    g.bezierCurveTo(...p(0.52, 0.08), ...p(0.59, 0), ...p(0.71, 0));
+    g.bezierCurveTo(...p(0.83, 0), ...p(0.97, 0.11), ...p(0.97, 0.32));
+    g.bezierCurveTo(...p(0.97, 0.63), ...p(0.63, 0.86), ...p(0.5, 1));
   } else if (shape === "arco") {
     const r = Math.min(W / 2, H);
     g.moveTo(0, H); g.lineTo(0, r); g.arc(W / 2, r, W / 2, Math.PI, 0); g.lineTo(W, H);
@@ -126,26 +129,29 @@ export async function editPhoto(file, ui, opts = {}) {
   const locked = opts.aspect != null;
   const base = img; // la foto sin girar
   // girar: la foto se dibuja girada en un lienzo más grande (con lo de afuera transparente)
+  // girar y espejar: la foto se dibuja girada (o dada vuelta) en un lienzo más grande, con lo de afuera transparente
   const rotated = deg => {
-    const a = ((deg % 360) + 360) % 360;
-    if (!a) return base;
+    const a = ((deg % 360) + 360) % 360, fh = !!st?.fh, fv = !!st?.fv;
+    if (!a && !fh && !fv) return base;
     const r = a * Math.PI / 180, cs = Math.abs(Math.cos(r)), sn = Math.abs(Math.sin(r));
     const c = document.createElement("canvas");
     c.width = Math.round(base.width * cs + base.height * sn); c.height = Math.round(base.width * sn + base.height * cs);
-    const g = c.getContext("2d"); g.translate(c.width / 2, c.height / 2); g.rotate(r);
+    const g = c.getContext("2d"); g.translate(c.width / 2, c.height / 2); g.rotate(r); g.scale(fh ? -1 : 1, fv ? -1 : 1);
     g.imageSmoothingQuality = "high"; g.drawImage(base, -base.width / 2, -base.height / 2);
     return c;
   };
-  const st = {
-    img, angle: 0, cx: img.width / 2, cy: img.height / 2, zoom: 1,
+  let st = null;
+  st = {
+    img, angle: 0, fh: false, fv: false, cx: img.width / 2, cy: img.height / 2, zoom: 1,
     shape: opts.shape || "recta", filter: "original", amount: 1, border: null,
     ratio: locked ? null : "orig",
   };
-  if (opts.initial) for (const k of ["angle", "cx", "cy", "zoom", "shape", "filter", "amount", "border", "ratio", "bg"]) if (opts.initial[k] !== undefined) st[k] = opts.initial[k];
+  if (opts.initial) for (const k of ["angle", "fh", "fv", "cx", "cy", "zoom", "shape", "filter", "amount", "border", "ratio", "bg"]) if (opts.initial[k] !== undefined) st[k] = opts.initial[k];
   if (locked) st.angle = 0;
-  if (st.angle) st.img = rotated(st.angle);
+  if (st.angle || st.fh || st.fv) st.img = rotated(st.angle);
   const aspect = () => {
     if (locked) return opts.aspect;
+    if (st.shape === "corazon") return 0.9; // un poco más alto que ancho
     if (SQUARE_SHAPES.has(st.shape)) return 1;
     const r = RATIOS.find(x => x[0] === st.ratio)?.[2];
     return r || st.img.width / st.img.height;
@@ -179,7 +185,7 @@ export async function editPhoto(file, ui, opts = {}) {
     const amount = el("input", { type: "range", min: "0", max: "1", step: "0.05", value: "1", "aria-label": "Intensidad del filtro" });
 
     // deshacer, rehacer y volver a como estaba al abrir
-    const KEYS = ["angle", "cx", "cy", "zoom", "shape", "filter", "amount", "border", "ratio", "bg"];
+    const KEYS = ["angle", "fh", "fv", "cx", "cy", "zoom", "shape", "filter", "amount", "border", "ratio", "bg"];
     const snapSt = () => JSON.stringify(KEYS.map(k => st[k] ?? null));
     const first = snapSt(), hist = { undo: [], redo: [], last: first, t: 0 };
     const undoB = el("button", { class: "btn ghost small", "aria-label": "Deshacer", disabled: true, onclick: () => histGo(true) }, "↶ Deshacer");
@@ -198,9 +204,9 @@ export async function editPhoto(file, ui, opts = {}) {
     };
     const applySnap = (sn, asStep = false) => {
       if (asStep) { if (sn === hist.last) return; hist.undo.push(hist.last); hist.redo = []; hist.t = 0; }
-      const vals = JSON.parse(sn), oldAngle = st.angle;
+      const vals = JSON.parse(sn), oldAngle = st.angle, oldF = "" + st.fh + st.fv;
       KEYS.forEach((k, i) => { st[k] = vals[i] === null ? (k === "bg" ? undefined : k === "border" ? null : st[k]) : vals[i]; });
-      if (st.angle !== oldAngle) { const keep = [st.cx, st.cy]; st.img = rotated(st.angle); [st.cx, st.cy] = keep; }
+      if (st.angle !== oldAngle || "" + st.fh + st.fv !== oldF) { const keep = [st.cx, st.cy]; st.img = rotated(st.angle); [st.cx, st.cy] = keep; }
       hist.last = snapSt();
       applying = true;
       zoom.value = st.zoom; turn.value = st.angle; amount.value = st.amount; amountRow.hidden = st.filter === "original"; syncBg();
@@ -261,7 +267,10 @@ export async function editPhoto(file, ui, opts = {}) {
       el("div", { class: "size-row" },
         el("button", { class: "btn ghost small", "aria-label": "Girar a la izquierda", onclick: () => setAngle(st.angle - 90 < -180 ? st.angle + 270 : st.angle - 90) }, "↺"),
         turn,
-        el("button", { class: "btn ghost small", "aria-label": "Girar a la derecha", onclick: () => setAngle(st.angle + 90 > 180 ? st.angle - 270 : st.angle + 90) }, "↻")));
+        el("button", { class: "btn ghost small", "aria-label": "Girar a la derecha", onclick: () => setAngle(st.angle + 90 > 180 ? st.angle - 270 : st.angle + 90) }, "↻")),
+      el("div", { class: "row pe-flip" },
+        el("button", { class: "btn ghost small", onclick: () => { st.fh = !st.fh; st.img = rotated(st.angle); paint(); } }, "⇋ Espejar"),
+        el("button", { class: "btn ghost small", onclick: () => { st.fv = !st.fv; st.img = rotated(st.angle); paint(); } }, "⇅ Dar vuelta")));
     amount.oninput = () => { st.amount = +amount.value; paint(); };
 
     // arrastrar para mover, pellizcar o rueda para acercar
@@ -315,7 +324,7 @@ export async function editPhoto(file, ui, opts = {}) {
       bgRow,
       turnRow,
       locked ? null : el("div", { class: "field" }, "Forma", shapes),
-      locked ? null : el("div", { class: "field" }, "Proporción", ratios),
+      locked ? null : el("div", { class: "field" }, "Recorte", ratios),
       el("div", { class: "field" }, "Filtro", filters, amountRow),
       el("div", { class: "field" }, "Borde", borders, borderPanel),
       el("p", { class: "muted small-hint", text: opts.zoomOut ? "Arrastra la foto para elegir qué parte se ve. Con dos dedos la acercas o la alejas." : "Arrastra la foto para elegir qué parte se ve. Con dos dedos la acercas." }),
