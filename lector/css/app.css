@@ -947,3 +947,4 @@ body:has(.cz-overlay) .co-overlay{z-index:400}
 .zb-grip{height:18px;flex:none;display:flex;align-items:center;justify-content:center;cursor:move;touch-action:none;background:var(--card,#faf6f2);border-bottom:1px solid rgba(154,114,181,.25)}
 .zb-handle{width:42px;height:5px;border-radius:3px;background:rgba(154,114,181,.55)}
 .zb-size{position:absolute;right:0;bottom:0;width:26px;height:26px;cursor:nwse-resize;touch-action:none;background:linear-gradient(135deg,transparent 50%,rgba(154,114,181,.7) 50%);border-bottom-right-radius:14px}
+.brush-ico{width:20px;height:20px;object-fit:contain;margin-right:4px;background:#fff;border-radius:5px}

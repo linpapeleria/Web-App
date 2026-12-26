@@ -4089,9 +4089,8 @@ function showToolOpts(force = false) {
       onclick: () => { p.stab = (p.stab || 0) > 0 ? 0 : (p.stabLast || 45); store.setPref("tools", R.toolPrefs); showToolOpts(); if (p.stab) toast("El trazo se suaviza mientras escribes: la letra sale más prolija", 3200); } }),
     el("button", { class: "chip", text: "Lupa", "aria-pressed": String(ZB.on),
       onclick: () => { zoomBoxToggle(); showToolOpts(); } }),
-    el("button", { class: "chip", text: "Textura: " + (PEN_TEX.find(x => x[0] === (p.tex || "liso"))?.[1] || "Liso"), "aria-pressed": String(!!p.tex && p.tex !== "liso"),
-      onclick: () => { const i = PEN_TEX.findIndex(x => x[0] === (p.tex || "liso")); p.tex = PEN_TEX[(i + 1) % PEN_TEX.length][0]; store.setPref("tools", R.toolPrefs); showToolOpts();
-        if (p.tex !== "liso") toast("Trazo con textura: " + PEN_TEX.find(x => x[0] === p.tex)[1] + ". Toca de nuevo para cambiarla", 3000); } }),
+    el("button", { class: "chip", text: "Pincel: " + brushName(p.tex) + ((p.taper || 0) > 0 ? " · puntas finas" : ""), "aria-pressed": String((!!p.tex && p.tex !== "liso") || (p.taper || 0) > 0),
+      onclick: () => brushSheet() }),
     (p.stab || 0) > 0 ? el("label", { class: "stab-row" }, el("small", { text: "Suave" }),
       (() => { const r = el("input", { type: "range", min: "10", max: "90", step: "5", value: String(p.stab), "aria-label": "Cuánto se estabiliza el trazo" });
         r.onchange = () => { p.stab = p.stabLast = +r.value; store.setPref("tools", R.toolPrefs); }; return r; })(), el("small", { text: "Más" })) : "");
@@ -4670,6 +4669,79 @@ const PRESS = { ses: null, chain: Promise.resolve() };
 /* texturas del lápiz: grafito, crayón y rayado. La textura se arma con un patrón que crece con la hoja,
    así se ve igual mientras dibujas y en lo guardado (y siempre la misma para ese trazo) */
 const PEN_TEX = [["liso", "Liso"], ["lapiz", "Grafito"], ["crayon", "Crayón"], ["rayado", "Rayado"]];
+/* ---------- pinceles propios: una punta en imagen (PNG, JPG, WebP o SVG) que se estampa a lo largo del trazo.
+   Lo oscuro (o lo que no es transparente) de la imagen es la tinta; se pinta del color elegido. */
+const BRUSHES = { list: [], img: new Map(), tint: new Map() };
+store.getPref("brushes", []).then(v => { BRUSHES.list = Array.isArray(v) ? v : []; for (const b of BRUSHES.list) loadBrushImg(b); });
+function loadBrushImg(b) { const i = new Image(); i.onload = () => { BRUSHES.tint.clear(); }; i.src = b.src; BRUSHES.img.set(b.id, i); }
+const brushName = tex => !tex || tex === "liso" ? "Liso" : tex.startsWith("b:") ? (BRUSHES.list.find(b => "b:" + b.id === tex)?.name || "Propio") : (PEN_TEX.find(x => x[0] === tex)?.[1] || "Liso");
+function brushTip(tex, color) {
+  const id = tex.slice(2), key = id + "|" + color;
+  if (BRUSHES.tint.has(key)) return BRUSHES.tint.get(key);
+  const img = BRUSHES.img.get(id); if (!img?.complete || !img.naturalWidth) return null;
+  const c = document.createElement("canvas"); c.width = img.naturalWidth; c.height = img.naturalHeight;
+  const g = c.getContext("2d"); g.fillStyle = color; g.fillRect(0, 0, c.width, c.height);
+  g.globalCompositeOperation = "destination-in"; g.drawImage(img, 0, 0);
+  BRUSHES.tint.set(key, c); return c;
+}
+/** Convierte la imagen subida en una punta: lo oscuro queda como tinta, lo blanco como transparente. */
+async function makeBrushTip(file) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await loadImg(url), N = 160, sc = N / Math.max(img.naturalWidth || img.width || N, img.naturalHeight || img.height || N);
+    const w = Math.max(8, Math.round((img.naturalWidth || N) * sc)), h = Math.max(8, Math.round((img.naturalHeight || N) * sc));
+    const c = document.createElement("canvas"); c.width = c.height = N; const g = c.getContext("2d");
+    g.drawImage(img, (N - w) / 2, (N - h) / 2, w, h);
+    const d = g.getImageData(0, 0, N, N), a = d.data;
+    let opaque = 0; for (let i = 3; i < a.length; i += 4) if (a[i] > 250) opaque++;
+    const hasAlpha = opaque < (a.length / 4) * 0.97; // con transparencia se usa tal cual; si no, lo oscuro es la tinta
+    for (let i = 0; i < a.length; i += 4) {
+      const lum = (a[i] * 0.299 + a[i + 1] * 0.587 + a[i + 2] * 0.114) / 255;
+      const al = hasAlpha ? a[i + 3] / 255 : 1 - lum;
+      a[i] = a[i + 1] = a[i + 2] = 0; a[i + 3] = Math.round(Math.max(0, Math.min(1, al)) * 255);
+    }
+    g.putImageData(d, 0, 0);
+    return c.toDataURL("image/png");
+  } finally { URL.revokeObjectURL(url); }
+}
+function brushSheet() {
+  const p = R.toolPrefs.pen;
+  const pick = async v => { p.tex = v; await store.setPref("tools", R.toolPrefs); showToolOpts(); brushSheet(); };
+  const up = el("input", { type: "file", accept: "image/png,image/jpeg,image/webp,image/svg+xml,.png,.jpg,.jpeg,.webp,.svg", hidden: true, multiple: true });
+  up.onchange = async () => {
+    for (const f of up.files || []) {
+      try {
+        const src = await makeBrushTip(f), b = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), name: (f.name || "Pincel").replace(/\.[a-z0-9]+$/i, "").slice(0, 24) || "Pincel", src };
+        BRUSHES.list.push(b); loadBrushImg(b); p.tex = "b:" + b.id;
+      } catch (e) { console.warn(e); toast("No pude usar esa imagen como pincel"); }
+    }
+    await store.setPref("brushes", BRUSHES.list); await store.setPref("tools", R.toolPrefs); showToolOpts(); brushSheet();
+  };
+  const cur = p.tex || "liso";
+  const row = (v, label, extra) => el("button", { class: "chip" + (extra ? " has-x" : ""), "aria-pressed": String(cur === v), onclick: e => {
+    if (extra && e.target.closest(".chip-x")) { extra(); return; } pick(v); } },
+    v.startsWith("b:") ? el("img", { class: "brush-ico", src: BRUSHES.list.find(b => "b:" + b.id === v)?.src || "", alt: "" }) : "", el("span", { text: label }),
+    extra ? el("span", { class: "chip-x", role: "button", "aria-label": "Quitar pincel", text: "✕" }) : "");
+  const taper = el("input", { type: "range", min: "0", max: "100", step: "5", value: String(p.taper || 0), "aria-label": "Puntas del trazo" });
+  taper.oninput = () => { p.taper = +taper.value; store.setPref("tools", R.toolPrefs); };
+  taper.onchange = () => showToolOpts();
+  openSheet("Pincel", [
+    el("div", { class: "chips" }, ...PEN_TEX.map(([v, l]) => row(v, l)),
+      ...BRUSHES.list.map(b => row("b:" + b.id, b.name, async () => {
+        const i = BRUSHES.list.indexOf(b); BRUSHES.list.splice(i, 1); lastBrush = { b, i };
+        if (p.tex === "b:" + b.id) p.tex = "liso";
+        await store.setPref("brushes", BRUSHES.list); await store.setPref("tools", R.toolPrefs); showToolOpts(); brushSheet();
+      }))),
+    lastBrush ? el("button", { class: "btn ghost small", onclick: async () => { const { b, i } = lastBrush; lastBrush = null; BRUSHES.list.splice(Math.min(i, BRUSHES.list.length), 0, b); loadBrushImg(b);
+      await store.setPref("brushes", BRUSHES.list); brushSheet(); } }, "Volver a poner " + lastBrush.b.name) : "",
+    el("button", { class: "btn ghost", onclick: () => up.click() }, icon("i-plus"), "Subir pincel"), up,
+    el("p", { class: "muted small-hint", text: "Sube la punta como imagen PNG, JPG, WebP o SVG. Lo oscuro de la imagen es la tinta; si tiene fondo transparente se usa tal cual." }),
+    el("div", { class: "cover-sub" }, "Puntas del trazo"),
+    el("label", { class: "stab-row" }, el("small", { text: "Parejas" }), taper, el("small", { text: "Finas" })),
+    el("p", { class: "muted small-hint", text: "Con puntas finas el trazo empieza y termina más delgado, como con un pincel de verdad." }),
+  ]);
+}
+let lastBrush = null;
 function texTile(kind, color, seed) {
   const N = 96, c = document.createElement("canvas"); c.width = c.height = N;
   const g = c.getContext("2d");
@@ -4690,8 +4762,35 @@ function texTile(kind, color, seed) {
   for (let i = 0; i < 1500; i++) { g.globalAlpha = 0.18 + rnd() * 0.55; g.fillRect(rnd() * N, rnd() * N, 1.3, 1.3); }
   return c;
 }
+/** Cuánto se afina el trazo en cada punto: 1 en el medio, menos hacia las puntas (si se eligió "puntas finas"). */
+function taperOf(st, W, H) {
+  const pts = st.pts, n = pts.length; if (!(st.taper > 0) || n < 2) return null;
+  const d = [0]; for (let i = 1; i < n; i++) d.push(d[i - 1] + Math.hypot((pts[i][0] - pts[i - 1][0]) * W, (pts[i][1] - pts[i - 1][1]) * H));
+  const L = d[n - 1], T = Math.max(1e-6, L * 0.5 * st.taper);
+  return d.map(v => Math.max(0.12, Math.sqrt(Math.min(1, v / T, (L - v) / T))));
+}
 function pressPaint(g, st, W, H, k = 1) {
   const pts = st.pts; if (!pts.length) return;
+  const tf = taperOf(st, W, H), tq = i => tf ? tf[i] : 1;
+  if (st.tex?.startsWith?.("b:")) { // pincel propio: su punta se estampa a lo largo del trazo, del color elegido
+    const tip = brushTip(st.tex, st.color); if (!tip) return;
+    const size = (q, i) => Math.max(1.5 * k, st.base * (0.35 + 1.5 * q) * W * k * 1.6 * tq(i));
+    const put = (x, y, sz, ang) => { g.save(); g.translate(x, y); g.rotate(ang); g.drawImage(tip, -sz / 2, -sz / 2, sz, sz); g.restore(); };
+    let carry = 0;
+    if (pts.length === 1) { put(pts[0][0] * W * k, pts[0][1] * H * k, size(pts[0][2], 0), 0); return; }
+    for (let i = 1; i < pts.length; i++) {
+      const [x0, y0, q0] = pts[i - 1], [x1, y1, q1] = pts[i];
+      const ax = x0 * W * k, ay = y0 * H * k, bx = x1 * W * k, by = y1 * H * k, seg = Math.hypot(bx - ax, by - ay), ang = Math.atan2(by - ay, bx - ax);
+      let t = carry;
+      while (t <= seg) {
+        const u = seg ? t / seg : 0, sz = size(q0 + (q1 - q0) * u, u < 0.5 ? i - 1 : i);
+        put(ax + (bx - ax) * u, ay + (by - ay) * u, sz, ang);
+        t += Math.max(1, sz * 0.22);
+      }
+      carry = t - seg;
+    }
+    return;
+  }
   if (st.tex && st.tex !== "liso") {
     // el trazo entero en su propio lienzo (así los huequitos no tocan otros trazos), pintado con la textura
     const cw = g.canvas.width, ch = g.canvas.height, tmp = document.createElement("canvas"); tmp.width = cw; tmp.height = ch;
@@ -4700,34 +4799,34 @@ function pressPaint(g, st, W, H, k = 1) {
     const pat = tg.createPattern(tile, "repeat"), sc = W * k * (st.tex === "rayado" ? 0.02 : 0.012) / tile.width;
     try { pat.setTransform(new DOMMatrix().scale(sc)); } catch {}
     tg.strokeStyle = tg.fillStyle = pat; tg.lineCap = tg.lineJoin = "round";
-    const wid = q => Math.max(0.8 * k, st.base * (0.35 + 1.3 * q) * W * k * (st.tex === "lapiz" ? 0.8 : 1.15));
+    const wid = (q, i) => Math.max(0.8 * k, st.base * (0.35 + 1.3 * q) * W * k * (st.tex === "lapiz" ? 0.8 : 1.15) * (i == null ? 1 : tq(i)));
     if (pts.length === 1) { tg.beginPath(); tg.arc(pts[0][0] * W * k, pts[0][1] * H * k, wid(pts[0][2]) / 2, 0, 7); tg.fill(); }
     for (let i = 1; i < pts.length; i++) {
       const [x0, y0, q0] = pts[i - 1], [x1, y1, q1] = pts[i];
-      tg.lineWidth = wid((q0 + q1) / 2); tg.beginPath(); tg.moveTo(x0 * W * k, y0 * H * k); tg.lineTo(x1 * W * k, y1 * H * k); tg.stroke();
+      tg.lineWidth = wid((q0 + q1) / 2, i); tg.beginPath(); tg.moveTo(x0 * W * k, y0 * H * k); tg.lineTo(x1 * W * k, y1 * H * k); tg.stroke();
     }
     g.save(); g.setTransform(1, 0, 0, 1, 0, 0); g.drawImage(tmp, 0, 0); g.restore();
     return;
   }
   g.strokeStyle = g.fillStyle = st.color; g.lineCap = g.lineJoin = "round";
-  const wid = q => Math.max(0.6 * k, st.base * (0.2 + 1.6 * q) * W * k);
+  const wid = (q, i) => Math.max(0.6 * k, st.base * (0.2 + 1.6 * q) * W * k * (i == null ? 1 : tq(i)));
   if (pts.length === 1) { g.beginPath(); g.arc(pts[0][0] * W * k, pts[0][1] * H * k, wid(pts[0][2]) / 2, 0, 7); g.fill(); return; }
   for (let i = 1; i < pts.length; i++) {
     const [x0, y0, q0] = pts[i - 1], [x1, y1, q1] = pts[i];
-    g.lineWidth = wid((q0 + q1) / 2); g.beginPath(); g.moveTo(x0 * W * k, y0 * H * k); g.lineTo(x1 * W * k, y1 * H * k); g.stroke();
+    g.lineWidth = wid((q0 + q1) / 2, i); g.beginPath(); g.moveTo(x0 * W * k, y0 * H * k); g.lineTo(x1 * W * k, y1 * H * k); g.stroke();
   }
 }
 {
   container.addEventListener("pointerdown", e => {
     const p = R.toolPrefs.pen, tex = p?.tex && p.tex !== "liso" ? p.tex : null;
     if (R.tool !== "pen" || p?.straight || !R.viewer) return;
-    if (!tex && (e.pointerType !== "pen" || p?.pressure === false)) return;
+    if (!tex && !((p?.taper || 0) > 0) && (e.pointerType !== "pen" || p?.pressure === false)) return;
     if (PRESS.live) { PRESS.live.cancel(); return; } // segundo dedo: zoom, no trazo
     const pg = e.target.closest?.(".page[data-page-number]"); if (!pg) return;
     e.preventDefault(); e.stopImmediatePropagation();
     const pageIndex = +pg.dataset.pageNumber - 1, b = pg.getBoundingClientRect();
     const ptsW = R.viewer.getPageView(pageIndex)?.pdfPage?.view?.[2] || 595;
-    const st = { color: p.color, base: p.size / ptsW, pts: [], tex, seed: (Math.random() * 4e9) | 0 };
+    const st = { color: p.color, base: p.size / ptsW, pts: [], tex, seed: (Math.random() * 4e9) | 0, taper: (p.taper || 0) / 100 };
     const dpr = Math.min(3, devicePixelRatio || 1);
     const cv = el("canvas", { class: "graffiti-live" }); cv.width = Math.round(b.width * dpr); cv.height = Math.round(b.height * dpr); pg.append(cv);
     const g = cv.getContext("2d");
@@ -4940,7 +5039,7 @@ function zbInput(cv) {
     const g = zbGeom(); if (!g) return;
     e.preventDefault(); cv.setPointerCapture(e.pointerId);
     const p = R.toolPrefs.pen, ptsW = R.viewer.getPageView(ZB.page)?.pdfPage?.view?.[2] || 595;
-    st = { color: p.color, base: p.size / ptsW, pts: [], tex: p.tex && p.tex !== "liso" ? p.tex : null, seed: (Math.random() * 4e9) | 0, id: e.pointerId };
+    st = { color: p.color, base: p.size / ptsW, pts: [], tex: p.tex && p.tex !== "liso" ? p.tex : null, seed: (Math.random() * 4e9) | 0, id: e.pointerId, taper: (p.taper || 0) / 100 };
     const [fx, fy] = toPage(e, g); sm = [fx, fy];
     st.pts.push([fx, fy, e.pointerType === "pen" && e.pressure > 0 ? e.pressure : 0.5]);
     ZB.strokes.push(st); zbDraw();
