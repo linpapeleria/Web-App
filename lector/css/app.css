@@ -846,7 +846,16 @@ svg.shape-stage{display:block;width:100%;height:auto;aspect-ratio:1;touch-action
 .ruler-guide[data-ax=x] .ruler-knob{top:2px;left:-7px}
 .ruler-guide[data-ax=y] .ruler-knob{left:2px;top:-7px}
 .ruler-guide.moving{background:#E0559A}
-#reader.lectura .ruler,#reader.lectura .ruler-guide{display:none}
+#reader.lectura .ruler,#reader.lectura .ruler-guide,#reader.lectura .layout-grid{display:none}
+.layout-grid{position:absolute;inset:0;width:100%;height:100%;z-index:3;pointer-events:none;overflow:visible}
+.layout-grid line{stroke-width:1px;vector-effect:non-scaling-stroke}
+.layout-grid .lg-m{stroke:#E0559A}
+.layout-grid .lg-col,.layout-grid .lg-row{stroke:#9972B4;stroke-dasharray:4 3}
+.lg-form{display:grid;gap:6px}
+.lg-form.off{opacity:.45}
+.lg-row4{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+.lg-cell{display:grid;gap:2px;font-size:12px;color:var(--muted)}
+.lg-cell input{width:100%;min-width:0;padding:6px 8px;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--ink);font:inherit;font-size:14px}
 .cv.sw-drop{display:grid;place-items:center;background:var(--card);border:1.5px dashed var(--acc)}
 .cv.sw-drop svg{width:18px;height:18px;stroke:var(--acc);fill:none;stroke-width:1.8}
 .cover-preview.dropping{cursor:crosshair;outline:2px dashed var(--acc);outline-offset:3px}

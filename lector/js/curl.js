@@ -225,7 +225,7 @@ export function rasterize(el, W, H, k) {
   const jobs = [];
   const items = real.querySelectorAll("canvas, svg.draw, .annotationLayer input, .annotationLayer textarea");
   for (const n of items) {
-    if (n.closest(".resizers, .editToolbar, .photo-slots")) continue;
+    if (n.closest(".resizers, .editToolbar, .photo-slots, .ruler, .layout-grid")) continue; // las reglas y guías no son parte de la hoja
     const r = n.getBoundingClientRect(); if (r.width < 1 || r.height < 1) continue;
     const cs = getComputedStyle(n); if (cs.visibility === "hidden" || cs.display === "none") continue;
     const [x, y, w, h] = at(r);

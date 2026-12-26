@@ -2505,6 +2505,8 @@ async function openDoc(id) {
     meta.opened = Date.now();
     await store.putDoc(meta);
     R.meta = meta;
+    // regla, guías y márgenes: se prenden en cada cuaderno (los de antes siguen como estaban)
+    RULER.on = meta.ruler ?? RULER.globalOn ?? false;
     R.view = { ...R.view, ...(await store.getPref("view", {})), ...(openViewOf(meta.openView || meta.lastView) || {}) };
     R.toolPrefs = { ...R.toolPrefs, ...(await store.getPref("tools", {})) };
     R.lectura = await store.getPref("lectura", false);
@@ -2588,7 +2590,7 @@ async function loadPdf(bytes, page = 1) {
     markDirty();
   });
   bus.on("annotationlayerrendered", ({ source }) => { addPhotoSlots(source).catch(e => console.warn(e)); fixFieldLines(source); });
-  bus.on("pagerendered", ({ source }) => { try { noteInnerColor(source); } catch {} if (RULER.on) drawRuler(source.div); drawFrontCrops(source).catch(e => console.warn(e)); addPhotoSlots(source).catch(e => console.warn(e)); renderAudioChips(source.div, source.id); renderCards(source.div, source.id); renderVideos(source.div, source.id); });
+  bus.on("pagerendered", ({ source }) => { try { noteInnerColor(source); } catch {} drawRuler(source.div); drawLayout(source.div); drawFrontCrops(source).catch(e => console.warn(e)); addPhotoSlots(source).catch(e => console.warn(e)); renderAudioChips(source.div, source.id); renderCards(source.div, source.id); renderVideos(source.div, source.id); });
   bus.on("pagesinit", () => {
     applyView();
     viewer.currentPageNumber = Math.min(R.jumpPage || page, viewer.pagesCount);
@@ -6457,7 +6459,9 @@ function moveDrag(cx, cy) {
    con los bordes y centros de lo demás que hay en la hoja y con las guías de la regla */
 function smartSnap(d, nx, ny) {
   const ed = d.ed, w = ed.width, h = ed.height, tolX = 6 / d.pw, tolY = 6 / d.ph;
-  const cX = [0.5], cY = [0.5];
+  if (R.meta?.smart === false) { drawSmartGuides(null); return [nx, ny]; }
+  const cX = [0, 0.5, 1], cY = [0, 0.5, 1];
+  const lay = layoutLines(ed.pageIndex); if (lay) { cX.push(...lay.xs); cY.push(...lay.ys); }
   for (const o of R.ui?.getEditors?.(ed.pageIndex) || []) {
     if (o === ed || !o.width || o.isEmpty?.()) continue;
     cX.push(o.x, o.x + o.width / 2, o.x + o.width); cY.push(o.y, o.y + o.height / 2, o.y + o.height);
@@ -6940,6 +6944,7 @@ $("#moreBtn").onclick = () => {
     menuItem("i-export", "Exportar", () => exportSheet(), { sub: "PDF, compartir, imprimir o como imagen" }),
     menuItem("i-side", "Hojas", () => sheetsMenu(), { sub: "Ordenar, separar, unir, portada y sangrado" }),
     menuItem("i-palette", "Apariencia", () => looksMenu(), { sub: "Color, modo noche, papel y casillas para tipear" }),
+    menuItem("i-side", "Reglas, guías y márgenes", () => guidesSheet(), { sub: guidesSub() }),
     menuItem("i-type", "Leer en voz alta", () => readAloud(), { sub: "Lee desde esta hoja y sigue con las demás" }),
     (R.meta.cards || []).length ? menuItem("i-card", "Repasar tarjetas", () => reviewCards(), { sub: `${R.meta.cards.length} tarjeta${R.meta.cards.length === 1 ? "" : "s"} en este cuaderno` }) : null,
     menuItem("i-search", "Traducir", () => translatePage(), { sub: "Lo que marcaste o lo que escribiste en esta hoja" }),
@@ -6985,9 +6990,7 @@ function looksMenu() {
     menuItem("i-palette", v.warm ? "Papel blanco" : "Papel cálido", () => setView({ warm: !v.warm }), { sub: v.warm ? "Vuelve al blanco de siempre" : "Un tono crema que cansa menos la vista" }),
     menuItem("i-type", v.showFields ? "Ocultar las casillas para tipear" : "Mostrar las casillas para tipear", () => setView({ showFields: !v.showFields }),
       { sub: v.showFields ? "La agenda se ve más limpia" : "Marca en lila dónde puedes escribir" }),
-    menuItem("i-side", RULER.on ? "Ocultar la regla" : "Ver la regla", () => { closeSheet(); setRulers(!RULER.on); },
-      { sub: RULER.on ? "Arrastra desde la regla para sacar guías" : "Arriba y al costado de la hoja, con guías para alinear" }),
-    menuItem("i-side", "Medida de la regla", () => rulerUnitSheet(), { sub: RULER_UNITS.find(u => u[0] === RULER.unit)[1] }),
+    menuItem("i-side", "Reglas, guías y márgenes", () => guidesSheet(), { sub: guidesSub() }),
   ]);
 }
 /* ---------- regla y guías ----------
@@ -6995,17 +6998,89 @@ function looksMenu() {
    regla sale una guía; se mueve desde su marquita en la regla y se borra llevándola afuera.
    Las guías son del cuaderno (valen para todas las hojas) y lo que se mueve se pega a ellas. */
 const RULER_UNITS = [["cm", "Centímetros", 72 / 2.54, 1, 10], ["mm", "Milímetros", 72 / 25.4, 10, 5], ["in", "Pulgadas", 72, 1, 8], ["px", "Píxeles", 72 / 96, 100, 10]];
-const RULER = { on: false, unit: "cm" };
-store.getPref("ruler", null).then(v => { if (v) Object.assign(RULER, v); if (RULER.on) requestAnimationFrame(drawAllRulers); });
-async function setRulers(on) { RULER.on = on; await store.setPref("ruler", { ...RULER }); drawAllRulers(); }
+const RULER = { on: false, unit: "cm", globalOn: null };
+store.getPref("ruler", null).then(v => { if (v) { RULER.unit = v.unit || "cm"; RULER.globalOn = !!v.on; } });
+async function setRulers(on) {
+  RULER.on = on;
+  if (R.meta) { R.meta.ruler = on; await store.putDoc(R.meta); }
+  await store.setPref("ruler", { unit: RULER.unit, on: RULER.globalOn ?? false });
+  drawAllRulers();
+}
 function rulerUnitSheet() {
   openSheet("Medida de la regla", RULER_UNITS.map(([k, t]) => menuItem("i-side", t, async () => {
-    RULER.unit = k; if (!RULER.on) RULER.on = true; await store.setPref("ruler", { ...RULER }); closeSheet(); drawAllRulers();
+    RULER.unit = k; closeSheet(); await setRulers(true);
   }, { on: RULER.unit === k })));
 }
 function drawAllRulers() {
-  document.querySelectorAll("#viewer .page[data-page-number]").forEach(p => drawRuler(p));
+  document.querySelectorAll("#viewer .page[data-page-number]").forEach(p => { drawRuler(p); drawLayout(p); });
 }
+/* ---------- márgenes, columnas y filas de la hoja (como en InDesign) ----------
+   Se guardan en puntos en cada cuaderno y se ven como líneas de color que no salen al exportar.
+   Las hojas de la derecha tienen el margen interior a la izquierda (del lado del lomo). */
+const CM = 72 / 2.54, LAYOUT0 = { on: false, top: 1.5 * CM, bottom: 1.5 * CM, inside: 1.5 * CM, outside: 1.5 * CM, cols: 1, colGap: 0.5 * CM, rows: 1, rowGap: 0.5 * CM };
+const layoutOf = () => ({ ...LAYOUT0, ...(R.meta?.layout || {}) });
+function layoutLines(pageIndex) {
+  const L = layoutOf(); if (!L.on || !R.viewer) return null;
+  const view = R.viewer.getPageView(pageIndex)?.pdfPage?.view; if (!view) return null;
+  const W = view[2] - view[0], H = view[3] - view[1], right = (pageIndex + 1) % 2 === 1;
+  const l = (right ? L.inside : L.outside) / W, r = 1 - (right ? L.outside : L.inside) / W, t = L.top / H, b = 1 - L.bottom / H;
+  const xs = [l, r], ys = [t, b], cols = [], rows = [];
+  const cg = L.colGap / W, rg = L.rowGap / H, cw = (r - l - cg * (L.cols - 1)) / L.cols, rh = (b - t - rg * (L.rows - 1)) / L.rows;
+  for (let i = 0; i < L.cols; i++) { const x0 = l + i * (cw + cg); cols.push([x0, x0 + cw]); if (i) xs.push(x0); if (i < L.cols - 1) xs.push(x0 + cw); }
+  for (let i = 0; i < L.rows; i++) { const y0 = t + i * (rh + rg); rows.push([y0, y0 + rh]); if (i) ys.push(y0); if (i < L.rows - 1) ys.push(y0 + rh); }
+  return { l, r, t, b, xs, ys, cols, rows };
+}
+function drawLayout(pageDiv) {
+  pageDiv.querySelector(":scope > .layout-grid")?.remove();
+  const g = layoutLines(+pageDiv.dataset.pageNumber - 1); if (!g) return;
+  const NS = "http://www.w3.org/2000/svg", svg = document.createElementNS(NS, "svg");
+  svg.setAttribute("class", "layout-grid"); svg.setAttribute("viewBox", "0 0 1 1"); svg.setAttribute("preserveAspectRatio", "none");
+  const ln = (x1, y1, x2, y2, cls) => { const e = document.createElementNS(NS, "line"); Object.entries({ x1, y1, x2, y2 }).forEach(([k, v]) => e.setAttribute(k, v)); e.setAttribute("class", cls); svg.append(e); };
+  for (const [x0, x1] of g.cols) if (g.cols.length > 1) { ln(x0, g.t, x0, g.b, "lg-col"); ln(x1, g.t, x1, g.b, "lg-col"); }
+  for (const [y0, y1] of g.rows) if (g.rows.length > 1) { ln(g.l, y0, g.r, y0, "lg-row"); ln(g.l, y1, g.r, y1, "lg-row"); }
+  ln(g.l, g.t, g.r, g.t, "lg-m"); ln(g.l, g.b, g.r, g.b, "lg-m"); ln(g.l, g.t, g.l, g.b, "lg-m"); ln(g.r, g.t, g.r, g.b, "lg-m");
+  pageDiv.append(svg);
+}
+const guidesSub = () => [RULER.on ? "Regla en " + RULER_UNITS.find(u => u[0] === RULER.unit)[1].toLowerCase() : "Sin regla",
+  layoutOf().on ? "con márgenes" : null, R.meta?.smart === false ? "sin guías inteligentes" : null].filter(Boolean).join(", ");
+/** Hoja de reglas, guías y márgenes de este cuaderno. */
+function guidesSheet() {
+  const L = layoutOf(), [, unitName, ptPer] = RULER_UNITS.find(u => u[0] === RULER.unit);
+  const toU = pt => Math.round(pt / ptPer * 100) / 100, toPt = v => Math.max(0, +v || 0) * ptPer;
+  const num = (v, step = "0.1") => el("input", { type: "number", min: "0", step, value: String(v), inputmode: "decimal" });
+  const chk = (on, txt) => { const i = el("input", { type: "checkbox" }); i.checked = on; return [i, el("label", { class: "check-row" }, i, el("span", { text: txt }))]; };
+  const [rulerI, rulerRow] = chk(RULER.on, "Ver la regla arriba y al costado");
+  const [smartI, smartRow] = chk(R.meta?.smart !== false, "Guías inteligentes al mover o insertar algo");
+  const [layI, layRow] = chk(L.on, "Márgenes, columnas y filas en las hojas");
+  const unitChips = el("div", { class: "chips" }, ...RULER_UNITS.map(([k, t]) => el("button", { class: "chip", "aria-pressed": String(k === RULER.unit), text: t,
+    onclick: async () => { RULER.unit = k; await store.setPref("ruler", { unit: k, on: RULER.globalOn ?? false }); save(); guidesSheet(); } })));
+  const f = { top: num(toU(L.top)), bottom: num(toU(L.bottom)), inside: num(toU(L.inside)), outside: num(toU(L.outside)),
+    cols: num(L.cols, "1"), colGap: num(toU(L.colGap)), rows: num(L.rows, "1"), rowGap: num(toU(L.rowGap)) };
+  const cell = (label, inp) => el("label", { class: "lg-cell" }, el("span", { text: label }), inp);
+  const grid = el("div", { class: "lg-form" },
+    el("div", { class: "cover-sub" }, "Márgenes (" + unitName.toLowerCase() + ")"),
+    el("div", { class: "lg-row4" }, cell("Arriba", f.top), cell("Abajo", f.bottom), cell("Interior", f.inside), cell("Exterior", f.outside)),
+    el("div", { class: "cover-sub" }, "Columnas"),
+    el("div", { class: "lg-row4" }, cell("Cantidad", f.cols), cell("Medianil", f.colGap)),
+    el("div", { class: "cover-sub" }, "Filas"),
+    el("div", { class: "lg-row4" }, cell("Cantidad", f.rows), cell("Medianil", f.rowGap)));
+  const save = async () => {
+    if (!R.meta) return;
+    R.meta.layout = { on: layI.checked, top: toPt(f.top.value), bottom: toPt(f.bottom.value), inside: toPt(f.inside.value), outside: toPt(f.outside.value),
+      cols: Math.max(1, Math.min(24, Math.round(+f.cols.value || 1))), colGap: toPt(f.colGap.value), rows: Math.max(1, Math.min(24, Math.round(+f.rows.value || 1))), rowGap: toPt(f.rowGap.value) };
+    R.meta.smart = smartI.checked;
+    grid.classList.toggle("off", !layI.checked);
+    RULER.on = rulerI.checked; R.meta.ruler = RULER.on;
+    await store.putDoc(R.meta); drawAllRulers();
+  };
+  for (const i of [rulerI, smartI, layI, ...Object.values(f)]) i.addEventListener("input", save);
+  grid.classList.toggle("off", !L.on);
+  openSheet("Reglas, guías y márgenes", [rulerRow, el("div", { class: "cover-sub" }, "Medida"), unitChips, smartRow, layRow, grid,
+    el("p", { class: "muted small-hint", text: "Arrastra desde la regla para sacar una guía; para borrarla, llévala de vuelta a la regla. Las líneas no salen al exportar ni al imprimir." }),
+    (R.meta?.guides || []).length ? el("button", { class: "btn ghost small", onclick: async () => { clearedGuides = R.meta.guides; R.meta.guides = []; await store.putDoc(R.meta); drawAllRulers(); guidesSheet(); } }, "Borrar las guías")
+      : clearedGuides?.length ? el("button", { class: "btn ghost small", onclick: async () => { R.meta.guides = clearedGuides; clearedGuides = null; await store.putDoc(R.meta); drawAllRulers(); guidesSheet(); } }, "Volver a poner las guías") : null]);
+}
+let clearedGuides = null;
 function drawRuler(pageDiv) {
   pageDiv.querySelectorAll(":scope > .ruler, :scope > .ruler-guide").forEach(n => n.remove());
   if (!RULER.on || !R.viewer) return;
