@@ -5385,19 +5385,51 @@ async function placeImageFile(f0) {
 }
 /* imagen: de los archivos, buscada en internet o pegada (la que copiaste de otra página) */
 async function pasteImage() {
+  // primero se intenta leer directo; en el celu casi nunca se puede, así que se abre un recuadro para pegar
   try {
-    for (const it of await navigator.clipboard.read()) {
+    if (navigator.clipboard?.read) for (const it of await navigator.clipboard.read()) {
       const type = it.types.find(t => t.startsWith("image/"));
       if (type) { const b = await it.getType(type); await placeImageFile(new File([b], "pegada." + (type.split("/")[1] || "png"), { type })); return; }
     }
-    toast("No hay ninguna imagen copiada. Copia una imagen y vuelve a probar.", 4000);
-  } catch { toast("No pude leer lo copiado. En la compu también puedes tocar la hoja y apretar Ctrl + V.", 4500); }
+  } catch {}
+  pasteBox();
+}
+/* recuadro para pegar: se mantiene apretado y se elige Pegar (en la compu, Ctrl + V) */
+function pasteBox() {
+  const box = el("div", { class: "paste-box", contenteditable: "true", inputmode: "none", "aria-label": "Pega la imagen aquí" });
+  const take = async f => { closeSheet(); await placeImageFile(f); };
+  const fromUrl = async src => {
+    try {
+      const b = await (await fetch(src)).blob();
+      if (b.type.startsWith("image/")) return take(new File([b], "pegada." + (b.type.split("/")[1] || "png"), { type: b.type }));
+    } catch {}
+    toast("No pude traer esa imagen. Prueba guardándola y subiéndola desde tus archivos.", 4500);
+  };
+  box.addEventListener("paste", e => {
+    e.preventDefault(); e.stopPropagation();
+    const dt = e.clipboardData;
+    const f = [...(dt?.files || [])].find(x => x.type.startsWith("image/"))
+      || [...(dt?.items || [])].filter(i => i.kind === "file" && i.type.startsWith("image/")).map(i => i.getAsFile()).find(Boolean);
+    if (f) return take(f);
+    const html = dt?.getData("text/html") || "", m = html.match(/<img[^>]+src=["']([^"']+)["']/i);
+    const txt = (dt?.getData("text/plain") || "").trim();
+    const src = m?.[1] || (/^(https?:|data:image\/)/.test(txt) ? txt : "");
+    if (src) return fromUrl(src);
+    toast("Lo copiado no es una imagen", 3000);
+  });
+  // si el teclado mete la imagen como contenido, también se toma
+  box.addEventListener("input", () => { const img = box.querySelector("img"); box.textContent = ""; if (img?.src) fromUrl(img.src); });
+  openSheet("Pegar imagen", [
+    el("p", { class: "muted", text: matchMedia("(hover: hover)").matches ? "Toca el recuadro y aprieta Ctrl + V." : "Mantén apretado el recuadro y toca Pegar." }),
+    box,
+  ]);
+  setTimeout(() => box.focus(), 120);
 }
 function imageMenu() {
   openSheet("Imagen", [
     menuItem("i-image", "De mis archivos", () => $("#imageInput").click(), { sub: "Una foto o imagen de tu dispositivo" }),
     menuItem("i-search", "Buscar en internet", () => imageSearchSheet({ el, openSheet, closeSheet, toast, busy, pick: placeImageFile }), { sub: "Tocas una y va a la hoja, sin descargarla" }),
-    navigator.clipboard?.read ? menuItem("i-image", "Pegar imagen copiada", () => pasteImage(), { sub: "La que copiaste de otra página o app" }) : null,
+    menuItem("i-image", "Pegar imagen copiada", () => pasteImage(), { sub: "La que copiaste de otra página o app" }),
   ]);
 }
 /* Ctrl + V con una imagen copiada la pone en la hoja abierta */

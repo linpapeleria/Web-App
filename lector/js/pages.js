@@ -167,7 +167,7 @@ function slotShape(page, shape, x, y, w, h, o) {
   if (shape === "circulo") page.drawEllipse({ x: x + w / 2, y: y + h / 2, xScale: w / 2, yScale: h / 2, ...o });
   else if (shape === "corazon") {
     const sx = w / 100, sy = h / 92, P = (X, Y) => `${(X * sx).toFixed(2)} ${(Y * sy).toFixed(2)}`;
-    page.drawSvgPath(`M${P(50, 92)} C${P(20, 70)} ${P(0, 52)} ${P(0, 28)} C${P(0, 12)} ${P(12, 0)} ${P(27, 0)} C${P(38, 0)} ${P(46, 6)} ${P(50, 14)} C${P(54, 6)} ${P(62, 0)} ${P(73, 0)} C${P(88, 0)} ${P(100, 12)} ${P(100, 28)} C${P(100, 52)} ${P(80, 70)} ${P(50, 92)} Z`, { x, y: y + h, ...o });
+    page.drawSvgPath(`M${P(50, 92)} C${P(37, 79)} ${P(3, 58)} ${P(3, 29)} C${P(3, 10)} ${P(17, 0)} ${P(29, 0)} C${P(41, 0)} ${P(48, 7)} ${P(50, 17)} C${P(52, 7)} ${P(59, 0)} ${P(71, 0)} C${P(83, 0)} ${P(97, 10)} ${P(97, 29)} C${P(97, 58)} ${P(63, 79)} ${P(50, 92)} Z`, { x, y: y + h, ...o });
   }
   else if (shape === "redondeada") {
     const r = Math.min(w, h) * 0.1;

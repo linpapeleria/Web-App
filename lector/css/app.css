@@ -927,3 +927,6 @@ body:has(.cz-overlay) .co-overlay{z-index:400}
 .vx-path{fill:none;stroke-linecap:round;stroke-linejoin:round}
 .vx-h{fill:#fff;stroke:#7A4FA0;stroke-width:1.6}
 .vx-h.on{fill:#7A4FA0}
+
+.paste-box{min-height:140px;border:2px dashed var(--acc);border-radius:14px;background:var(--soft,#f6f1f8);outline:none;display:flex;align-items:center;justify-content:center;color:var(--muted);caret-color:transparent;overflow:hidden}
+.paste-box:empty::before{content:"Pega aquí";font-weight:600}
