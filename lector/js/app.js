@@ -4527,7 +4527,7 @@ async function pickStickerFor() {
 }
 const loadImg = src => new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = src; });
 {
-  let st = null, saving = Promise.resolve();
+  let st = null, saving = Promise.resolve(), gfImg = {};
   container.addEventListener("pointerdown", async e => {
     if (R.tool !== "graffiti" || !R.viewer || (e.pointerType === "mouse" && e.button !== 0)) return;
     if (st) { st.cancel(); return; } // segundo dedo: zoom, no grafiti
@@ -4539,7 +4539,8 @@ const loadImg = src => new Promise((ok, no) => { const i = new Image(); i.onload
     pg.append(cv);
     const g = cv.getContext("2d"); g.scale(dpr, dpr);
     const s = p.size / 595 * b.width, gap = s * 1.15;
-    let img = null; if (p.style === "sticker" && p.sticker) img = await loadImg(p.sticker).catch(() => null);
+    // el sticker queda guardado: antes se cargaba de nuevo en cada trazo y el grafiti tardaba en aparecer
+    let img = null; if (p.style === "sticker" && p.sticker) { if (gfImg.src !== p.sticker) gfImg = { src: p.sticker, img: loadImg(p.sticker).catch(() => null) }; img = await gfImg.img; }
     const marks = []; let last = null, acc = 0;
     const put = (x, y) => { const rot = p.style === "punto" || p.style === "corazon" ? 0 : (Math.random() - 0.5) * 0.6; marks.push([x, y, rot]); drawGraffitiMark(g, p.style, x, y, s, p.color, img, rot); };
     const at = ev => [ev.clientX - b.left, ev.clientY - b.top];
@@ -4551,11 +4552,12 @@ const loadImg = src => new Promise((ok, no) => { const i = new Image(); i.onload
       while (acc + d >= gap) { const k = (gap - acc) / d; const nx = last[0] + dx * k, ny = last[1] + dy * k; put(nx, ny); last = [nx, ny]; dx = x - nx; dy = y - ny; d = Math.hypot(dx, dy); acc = 0; }
       acc += d; last = [x, y];
     };
-    const stop = () => { removeEventListener("pointermove", move); removeEventListener("pointerup", up); removeEventListener("pointercancel", up); cv.remove(); st = null; };
+    // el dibujo en vivo se queda en la hoja hasta que el grafiti guardado ya se ve: así no desaparece unos segundos
+    const stop = keep => { removeEventListener("pointermove", move); removeEventListener("pointerup", up); removeEventListener("pointercancel", up); if (!keep) cv.remove(); st = null; };
     const up = async ev => {
       if (ev.pointerId !== e.pointerId) return;
-      stop();
-      if (ev.type === "pointercancel" && marks.length < 3) return;
+      if (ev.type === "pointercancel" && marks.length < 3) { stop(); return; }
+      stop(true);
       // un trazo por vez: el siguiente espera a que este quede guardado
       let done; const prev = saving; saving = new Promise(r => done = r);
       await prev;
@@ -4572,7 +4574,7 @@ const loadImg = src => new Promise((ok, no) => { const i = new Image(); i.onload
       R.ui?.unselectAll?.();
       if (R.tool === "graffiti") await setMode(ED.NONE);
       markDirty();
-      } finally { done(); }
+      } finally { done(); requestAnimationFrame(() => requestAnimationFrame(() => cv.remove())); }
     };
     st = { cancel: () => stop() };
     addEventListener("pointermove", move, { passive: false }); addEventListener("pointerup", up); addEventListener("pointercancel", up);
