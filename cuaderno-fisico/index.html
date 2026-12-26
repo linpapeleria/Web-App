@@ -1,0 +1,268 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Arma tu cuaderno · Lin Papelería</title>
+<meta name="description" content="Arma tu cuaderno anillado: tamaño, anillado, portada y hojas a tu gusto.">
+<link rel="icon" href="../icons/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="../icons/favicon-32.png" type="image/png" sizes="32x32">
+<link rel="apple-touch-icon" href="../icons/apple-touch-icon.png">
+<!-- PARA EDITAR PRECIOS, COLORES O EL NÚMERO: abrí ajustes.js -->
+<style>
+@font-face{font-family:"Fraunces";font-weight:600;font-display:swap;src:url(../lector/vendor/fonts/fraunces-latin-600-normal.woff2) format("woff2")}
+@font-face{font-family:"Fraunces";font-weight:700;font-display:swap;src:url(../lector/vendor/fonts/fraunces-latin-700-normal.woff2) format("woff2")}
+@font-face{font-family:"DM Sans";font-weight:400;font-display:swap;src:url(../lector/vendor/fonts/dm-sans-latin-400-normal.woff2) format("woff2")}
+@font-face{font-family:"DM Sans";font-weight:500;font-display:swap;src:url(../lector/vendor/fonts/dm-sans-latin-500-normal.woff2) format("woff2")}
+@font-face{font-family:"DM Sans";font-weight:700;font-display:swap;src:url(../lector/vendor/fonts/dm-sans-latin-700-normal.woff2) format("woff2")}
+@font-face{font-family:"Caveat";font-weight:700;font-display:swap;src:url(../lector/vendor/fonts/caveat-latin-700-normal.woff2) format("woff2")}
+@font-face{font-family:"Pacifico";font-weight:400;font-display:swap;src:url(../lector/vendor/fonts/pacifico-latin-400-normal.woff2) format("woff2")}
+@font-face{font-family:"Patrick Hand";font-weight:400;font-display:swap;src:url(../lector/vendor/fonts/patrick-hand-latin-400-normal.woff2) format("woff2")}
+@font-face{font-family:"Amatic SC";font-weight:700;font-display:swap;src:url(../lector/vendor/fonts/amatic-sc-latin-700-normal.woff2) format("woff2")}
+@font-face{font-family:"Playfair Display";font-weight:700;font-display:swap;src:url(../lector/vendor/fonts/playfair-display-latin-700-normal.woff2) format("woff2")}
+@font-face{font-family:"Dancing Script";font-weight:700;font-display:swap;src:url(../lector/vendor/fonts/dancing-script-latin-700-normal.woff2) format("woff2")}
+@font-face{font-family:"Nunito";font-weight:600;font-display:swap;src:url(../lector/vendor/fonts/nunito-latin-600-normal.woff2) format("woff2")}
+@font-face{font-family:"EB Garamond";font-weight:500;font-display:swap;src:url(../lector/vendor/fonts/eb-garamond-latin-500-normal.woff2) format("woff2")}
+@font-face{font-family:"Montserrat";font-weight:500;font-display:swap;src:url(../lector/vendor/fonts/montserrat-latin-500-normal.woff2) format("woff2")}
+@font-face{font-family:"Poppins";font-weight:500;font-display:swap;src:url(../lector/vendor/fonts/poppins-latin-500-normal.woff2) format("woff2")}
+@font-face{font-family:"Jost";font-weight:500;font-display:swap;src:url(../lector/vendor/fonts/jost-latin-500-normal.woff2) format("woff2")}
+:root{color-scheme:light;
+  --bg:#FAF6F2;--card:#fff;--ink:#2F2A36;--muted:#77707D;--line:#E6DDE4;
+  --a:#9A72B5;--d:#694E7B;--l:#F2ECF5;--m:#D9C9E3;
+  --display:"Fraunces",Georgia,serif;--body:"DM Sans",system-ui,-apple-system,"Segoe UI",sans-serif;--hand:"Caveat","Segoe Print",cursive}
+*{box-sizing:border-box;min-width:0}
+html{background:var(--bg)}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 var(--body);overflow-x:clip}
+[hidden]{display:none!important}
+h1,h2,h3{font-family:var(--display);font-weight:600;line-height:1.1;margin:0;color:var(--d)}
+h1{font-size:clamp(30px,7vw,44px)}
+h2{font-size:21px}
+h3{font-family:var(--body);font-size:15px;font-weight:700;color:var(--ink)}
+p{margin:0}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:3px solid var(--a);outline-offset:2px;border-radius:10px}
+.wrap{max-width:1120px;margin:0 auto;padding:18px 16px 150px}
+.brand{display:flex;align-items:center;gap:8px;color:var(--d);font-size:14px}
+.brand img{width:18px;height:18px}
+header{display:grid;gap:8px;margin:10px 0 20px}
+header p{color:var(--muted);max-width:36em}
+.hand{font-family:var(--hand);font-weight:700;color:var(--d);font-size:26px;line-height:1}
+.layout{display:grid;gap:20px}
+@media(max-width:879px){.preview{position:sticky;top:0;z-index:4;border-radius:0 0 22px 22px;margin:0 -16px;padding:10px 12px}#cv,#pg{max-height:32vh}.history .ib{padding:4px 10px;font-size:13px}.cap{font-size:12px}}
+@media(min-width:880px){.layout{grid-template-columns:minmax(0,5fr) minmax(0,6fr);align-items:start}.preview{position:sticky;top:12px}}
+.preview{background:var(--l);border-radius:24px;padding:14px;display:grid;gap:10px}
+.tabs{display:flex;gap:6px;flex-wrap:wrap}
+.tab{border:0;background:#fff;border-radius:999px;padding:6px 14px;font-size:14px;color:var(--d)}
+.tab[aria-pressed="true"]{background:var(--d);color:#fff;font-weight:700}
+.stage{position:relative;display:grid;place-items:center;min-height:200px}
+#cv{display:block;max-width:100%;max-height:70vh;height:auto;touch-action:pan-y;border-radius:6px;filter:drop-shadow(0 6px 16px rgba(60,40,80,.18))}
+#pg{display:block;max-width:100%;max-height:70vh;height:auto;border-radius:4px;background:#fff;box-shadow:0 6px 16px rgba(60,40,80,.18)}
+.cap{font-size:13px;color:var(--muted);text-align:center}
+.selbar{background:#fff;border-radius:16px;padding:10px 12px;display:grid;gap:8px}
+.selbar .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.history{display:flex;gap:6px;justify-content:flex-end;flex-wrap:wrap}
+.ib{border:1.5px solid var(--m);background:#fff;border-radius:999px;padding:6px 12px;font-size:14px;display:inline-flex;align-items:center;gap:6px}
+.ib:disabled{opacity:.4;cursor:default}
+.ib svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.ib.x{border-color:#EBC9D3;color:#9B3B5A}
+.steps{display:grid;gap:16px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:22px;padding:18px;display:grid;gap:14px}
+.card>h2{display:flex;align-items:center;gap:10px}
+.num{display:inline-grid;place-items:center;width:28px;height:28px;border-radius:50%;background:var(--l);color:var(--d);font:700 14px var(--body);flex:none}
+.q{display:grid;gap:8px}
+.opts{display:flex;gap:8px;flex-wrap:wrap}
+.opt{background:#fff;border:1.5px solid var(--line);border-radius:14px;padding:9px 13px;text-align:left;font-size:15px;line-height:1.25}
+.opt small{display:block;color:var(--muted);font-size:12.5px}
+.opt[aria-pressed="true"]{border-color:var(--a);background:var(--l);font-weight:700}
+.sw{width:34px;height:34px;border-radius:50%;border:2px solid #fff;box-shadow:0 0 0 1.5px var(--line);padding:0}
+.sw[aria-pressed="true"]{box-shadow:0 0 0 3px var(--a)}
+.swl{display:flex;gap:9px;flex-wrap:wrap;align-items:center}
+.pick{position:relative;width:34px;height:34px;border-radius:50%;overflow:hidden;box-shadow:0 0 0 1.5px var(--line);background:conic-gradient(red,#ff0,lime,cyan,blue,#f0f,red)}
+.pick input{position:absolute;inset:0;opacity:0;width:100%;height:100%;cursor:pointer}
+input[type=text],input[type=number],textarea,select{background:#fff;border:1.5px solid var(--line);border-radius:12px;padding:9px 12px;width:100%}
+textarea{min-height:70px;resize:vertical}
+input[type=range]{width:100%;accent-color:var(--a)}
+.field{position:relative}
+.field .clr{position:absolute;right:6px;top:50%;transform:translateY(-50%);border:0;background:none;width:30px;height:30px;border-radius:50%;color:var(--muted);font-size:20px;line-height:1}
+.field input{padding-right:40px}
+.lab{font-size:13px;color:var(--muted)}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.toggle{display:flex;align-items:center;gap:10px;font-size:15px}
+.toggle input{width:20px;height:20px;accent-color:var(--a)}
+.stk{display:flex;gap:8px;flex-wrap:wrap}
+.stk button{width:54px;height:54px;border-radius:12px;border:1.5px solid var(--line);background:#fff;padding:6px;display:grid;place-items:center}
+.stk img{max-width:100%;max-height:100%}
+.designs{display:flex;gap:8px;flex-wrap:wrap}
+.designs button{width:64px;aspect-ratio:3/4;border-radius:8px;border:2px solid var(--line);padding:0;overflow:hidden;background:#fff}
+.designs button[aria-pressed="true"]{border-color:var(--a)}
+.designs img{width:100%;height:100%;object-fit:cover;display:block}
+/* hojas */
+.sec{border:1.5px solid var(--line);border-radius:16px;padding:12px;display:grid;gap:10px}
+.sec.on{border-color:var(--a);background:#FCFAFD}
+.sec .top{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.sec .top b{flex:1;font-size:15px}
+.cnt{display:flex;align-items:center;gap:6px}
+.cnt button{width:34px;height:34px;border-radius:50%;border:1.5px solid var(--line);background:#fff;font-size:18px;line-height:1}
+.cnt input{width:72px;text-align:center;padding:6px}
+.types{display:grid;grid-template-columns:repeat(auto-fill,minmax(78px,1fr));gap:8px;max-height:320px;overflow:auto;padding:2px}
+.types button{border:2px solid var(--line);border-radius:10px;background:#fff;padding:4px;display:grid;gap:3px;font-size:11.5px;line-height:1.15;text-align:center}
+.types button[aria-pressed="true"]{border-color:var(--a);background:var(--l);font-weight:700}
+.types canvas{width:100%;height:auto;display:block;background:#fff;border-radius:3px;box-shadow:0 0 0 1px var(--line)}
+.group{font-size:12px;color:var(--muted);grid-column:1/-1;margin-top:4px;font-weight:700;letter-spacing:.02em}
+.sum{font-size:14px;color:var(--muted)}
+.warn{color:#9B3B5A;font-size:14px}
+/* pedido */
+.order{display:grid;gap:8px;font-size:15px}
+.order ul{margin:0;padding-left:18px;display:grid;gap:3px}
+.btns{display:flex;gap:10px;flex-wrap:wrap}
+.btn{background:var(--d);color:#fff;border:0;border-radius:999px;padding:12px 20px;font-weight:700;text-decoration:none;display:inline-flex;align-items:center;gap:8px}
+.btn.ghost{background:transparent;color:var(--d);border:1.5px solid var(--d)}
+.btn:disabled{opacity:.5;cursor:default}
+.bar{position:fixed;left:0;right:0;bottom:0;background:rgba(255,255,255,.96);backdrop-filter:blur(8px);border-top:1px solid var(--line);padding:10px 16px calc(10px + env(safe-area-inset-bottom));display:flex;justify-content:center;gap:14px;align-items:center;z-index:5}
+.bar div{display:grid;line-height:1.15}
+.bar small{color:var(--muted);font-size:12px}
+.bar b{font-family:var(--display);font-size:20px;color:var(--d)}
+.toast{position:fixed;left:50%;bottom:88px;transform:translateX(-50%);background:var(--ink);color:#fff;border-radius:14px;padding:10px 16px;font-size:14px;z-index:9;max-width:90vw;text-align:center;display:flex;gap:12px;align-items:center}
+.toast button{background:none;border:0;color:#F8D7E6;font-weight:700;padding:0}
+.banner{background:var(--l);border-radius:16px;padding:12px 14px;display:flex;gap:10px;align-items:center;flex-wrap:wrap;justify-content:space-between}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="brand"><img src="../lector/icons/estrella_lin.svg" alt="">Lin Papelería</div>
+  <header>
+    <h1>Arma tu cuaderno</h1>
+    <p>Elige tamaño, anillado, portada y hojas. Lo imprimo y lo armo a mano.</p>
+  </header>
+
+  <div class="banner" id="fromLink" hidden>
+    <span>Este es un pedido que llegó por link.</span>
+    <button class="btn" type="button" id="pdfTop">Descargar para imprimir</button>
+  </div>
+
+  <div class="layout">
+    <section class="preview" aria-label="Vista previa">
+      <div class="tabs" role="group" aria-label="Qué ver">
+        <button class="tab" type="button" data-view="tapa" aria-pressed="true">Tapa</button>
+        <button class="tab" type="button" data-view="hoja" aria-pressed="false">Hojas</button>
+        <button class="tab" type="button" data-view="contra" aria-pressed="false">Contratapa</button>
+      </div>
+      <div class="stage">
+        <canvas id="cv" width="600" height="800" aria-label="Portada. Arrastra el título o los stickers para moverlos."></canvas>
+        <canvas id="pg" width="600" height="800" hidden aria-label="Vista de la hoja"></canvas>
+      </div>
+      <p class="cap" id="cap">Arrastra el título o los stickers para moverlos.</p>
+      <div class="selbar" id="selbar" hidden></div>
+      <div class="history">
+        <button class="ib" type="button" id="undo" disabled aria-label="Deshacer"><svg viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h11a5 5 0 0 1 0 10h-3"/></svg>Deshacer</button>
+        <button class="ib" type="button" id="redo" disabled aria-label="Rehacer"><svg viewBox="0 0 24 24"><path d="m15 14 5-5-5-5"/><path d="M20 9H9a5 5 0 0 0 0 10h3"/></svg>Rehacer</button>
+        <button class="ib" type="button" id="reset">Empezar de nuevo</button>
+      </div>
+    </section>
+
+    <div class="steps">
+      <section class="card" aria-labelledby="h1s">
+        <h2 id="h1s"><span class="num">1</span>Tamaño</h2>
+        <div class="opts" id="sizes"></div>
+        <div class="opts" id="orient">
+          <button class="opt" type="button" data-o="v">Vertical</button>
+          <button class="opt" type="button" data-o="h">Apaisado</button>
+        </div>
+      </section>
+
+      <section class="card" aria-labelledby="h2s">
+        <h2 id="h2s"><span class="num">2</span>Anillado</h2>
+        <div class="opts" id="rings"></div>
+        <div class="q"><h3>Color</h3><div class="swl" id="ringColors"></div></div>
+        <div class="q"><h3>Dónde va</h3>
+          <div class="opts" id="ringSide">
+            <button class="opt" type="button" data-s="costado">Al costado</button>
+            <button class="opt" type="button" data-s="arriba">Arriba</button>
+          </div>
+        </div>
+      </section>
+
+      <section class="card" aria-labelledby="h3s">
+        <h2 id="h3s"><span class="num">3</span>Tapas</h2>
+        <div class="opts" id="tapas"></div>
+        <div class="q"><h3>Portada</h3>
+          <div class="opts" id="coverKind">
+            <button class="opt" type="button" data-k="color">Color</button>
+            <button class="opt" type="button" data-k="lin" id="kLin" hidden>Diseños de Lin</button>
+            <button class="opt" type="button" data-k="img">Mi imagen</button>
+          </div>
+        </div>
+        <div class="q" id="qColor"><div class="swl" id="coverColors"></div></div>
+        <div class="q" id="qLin" hidden><div class="designs" id="designs"></div></div>
+        <div class="q" id="qImg" hidden>
+          <div class="btns">
+            <label class="btn ghost" for="imgFile">Subir imagen</label>
+            <input type="file" id="imgFile" accept="image/*" hidden>
+          </div>
+          <p class="lab">Arrástrala en la portada para encuadrarla.</p>
+        </div>
+        <div class="q"><h3>Adorno</h3><div class="opts" id="decos"></div><div class="swl" id="decoColors"></div></div>
+        <div class="q"><h3>Título</h3>
+          <div class="field" id="titleField">
+            <input type="text" id="title" maxlength="60" placeholder="Escribe el título" aria-label="Título de la portada">
+            <button class="clr" type="button" id="titleX" aria-label="Quitar el título">×</button>
+          </div>
+          <button class="opt" type="button" id="titleBack" hidden>Poner título</button>
+          <div id="titleOpts" class="q">
+            <select id="font" aria-label="Letra del título"></select>
+            <div class="lab">Color de la letra</div>
+            <div class="swl" id="inkColors"></div>
+            <div class="lab">Tamaño</div>
+            <input type="range" id="tSize" min="0.5" max="2" step="0.05" aria-label="Tamaño del título">
+            <label class="toggle"><input type="checkbox" id="boxOn">Recuadro detrás del título</label>
+            <div class="swl" id="boxColors"></div>
+            <label class="toggle"><input type="checkbox" id="starOn">Estrella</label>
+          </div>
+        </div>
+        <div class="q"><h3>Stickers</h3>
+          <div class="stk" id="stickers"></div>
+          <div class="btns"><label class="btn ghost" for="stkFile">Subir sticker</label><input type="file" id="stkFile" accept="image/*" hidden></div>
+        </div>
+        <div class="q"><h3>Contratapa</h3><div class="swl" id="backColors"></div></div>
+      </section>
+
+      <section class="card" aria-labelledby="h4s">
+        <h2 id="h4s"><span class="num">4</span>Hojas</h2>
+        <div class="q"><h3>Impresión</h3>
+          <div class="opts" id="print">
+            <button class="opt" type="button" data-p="doble">Doble faz<small>de los dos lados</small></button>
+            <button class="opt" type="button" data-p="simple">Simple faz<small>de un lado</small></button>
+          </div>
+        </div>
+        <div class="q"><h3>Color del papel</h3><div class="swl" id="paperColors"></div></div>
+        <div class="q"><h3>Secciones</h3>
+          <div id="secs" class="q"></div>
+          <div class="btns"><button class="btn ghost" type="button" id="addSec">+ Otra sección</button></div>
+          <label class="toggle"><input type="checkbox" id="seps">Separadores entre secciones</label>
+          <p class="sum" id="hojasSum"></p>
+        </div>
+      </section>
+
+      <section class="card" aria-labelledby="h5s">
+        <h2 id="h5s"><span class="num">5</span>Tus datos</h2>
+        <input type="text" id="cName" maxlength="60" placeholder="Tu nombre" aria-label="Tu nombre" autocomplete="name">
+        <textarea id="cNote" maxlength="500" placeholder="Algo más que quieras contarme (opcional)" aria-label="Nota"></textarea>
+      </section>
+
+      <section class="card" aria-labelledby="h6s">
+        <h2 id="h6s">Tu pedido</h2>
+        <div class="order" id="order"></div>
+        <div class="btns">
+          <a class="btn" id="send" href="#" target="_blank" rel="noopener">Enviar por WhatsApp</a>
+          <button class="btn ghost" type="button" id="pdf">Descargar para imprimir</button>
+        </div>
+      </section>
+    </div>
+  </div>
+</div>
+<div class="bar"><div><small>Total</small><b id="tot"></b></div><a class="btn" id="send2" href="#" target="_blank" rel="noopener">Enviar por WhatsApp</a></div>
+<script src="ajustes.js"></script>
+<script type="module" src="app.js"></script>
+</body>
+</html>
