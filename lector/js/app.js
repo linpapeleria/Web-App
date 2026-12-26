@@ -5485,7 +5485,177 @@ async function fillSlot(pageIndex, slot, g, btn) {
   toast(replaced ? "Foto cambiada" : "Foto lista. Para cambiarla, tócala de nuevo.", 3200);
 }
 /* ---------- agregar: foto, stickers, formas y texto con tipografía ---------- */
-$("#selectBtn").onclick = () => { if (!R.viewer) return; MS.on ? stopMultiSelect() : startMultiSelect(); };
+$("#selectBtn").onclick = () => {
+  if (!R.viewer) return;
+  if (VX.skipClick) { VX.skipClick = false; return; }
+  if (VX.on) { stopVertexEdit(); return; }
+  MS.on ? stopMultiSelect() : startMultiSelect();
+};
+/* mantener apretado Seleccionar: aparece "Selección de vértices" */
+{
+  let t = 0;
+  const b = $("#selectBtn");
+  b.addEventListener("pointerdown", () => { clearTimeout(t); t = setTimeout(() => { VX.skipClick = true; vertexMenu(b); }, 500); });
+  for (const ev of ["pointerup", "pointerleave", "pointercancel"]) b.addEventListener(ev, () => clearTimeout(t));
+  b.addEventListener("contextmenu", e => e.preventDefault());
+}
+function vertexMenu(btn) {
+  document.querySelector(".vx-pop")?.remove();
+  const r = btn.getBoundingClientRect();
+  const pop = el("div", { class: "vx-pop", style: `left:${Math.max(8, r.left + r.width / 2 - 110)}px;bottom:${innerHeight - r.top + 8}px` },
+    el("button", { onclick: () => { pop.remove(); if (VX.on) stopVertexEdit(); startMultiSelect(); } }, icon("i-select"), el("span", { text: "Seleccionar" })),
+    el("button", { onclick: () => { pop.remove(); startVertexEdit(); } }, icon("i-pen"), el("span", { text: "Selección de vértices" })));
+  document.body.append(pop);
+  setTimeout(() => addEventListener("pointerdown", function off(e) { if (!pop.contains(e.target)) { pop.remove(); removeEventListener("pointerdown", off, true); } }, true), 0);
+}
+/* ---------- selección de vértices (como en Illustrator): tocas un trazo, aparecen sus puntos
+   y los arrastras; los puntos de al lado acompañan suave, así la línea no se quiebra ---------- */
+const VX = { on: false, skipClick: false, overlay: null, pill: null, cur: null, drag: null };
+async function startVertexEdit() {
+  if (!R.viewer) return;
+  if (MS.on) await stopMultiSelect();
+  await setTool("type"); await setMode(ED.INK); await setMode(ED.STAMP); await setMode(ED.INK);
+  VX.on = true;
+  document.querySelectorAll(".tool[data-tool]").forEach(b => b.setAttribute("aria-pressed", "false"));
+  $("#selectBtn").setAttribute("aria-pressed", "true");
+  const cr = container.getBoundingClientRect();
+  VX.overlay = el("div", { class: "msel-overlay vx-overlay", style: `left:${cr.left}px;top:${cr.top}px;width:${cr.width}px;height:${cr.height}px` });
+  VX.pill = el("div", { class: "zoom-pill msel-pill", role: "group", "aria-label": "Vértices" },
+    el("span", { class: "wo-hint", text: "Toca un trazo y arrastra sus puntos" }),
+    el("button", { class: "zp-fit msel-done", onclick: stopVertexEdit, text: "Listo" }));
+  $("#reader").append(VX.overlay, VX.pill);
+  VX.overlay.addEventListener("pointerdown", vxDown);
+  VX.overlay.addEventListener("pointermove", vxMove);
+  VX.overlay.addEventListener("pointerup", vxUp);
+  VX.overlay.addEventListener("pointercancel", vxUp);
+  VX.overlay.addEventListener("wheel", e => { container.scrollTop += e.deltaY; vxShow(); }, { passive: true });
+}
+async function stopVertexEdit() {
+  if (!VX.on) return;
+  VX.on = false; vxClear();
+  VX.overlay?.remove(); VX.pill?.remove(); VX.overlay = VX.pill = null;
+  $("#selectBtn").setAttribute("aria-pressed", "false");
+  await setTool("type");
+}
+function vxClear() { if (VX.cur?.ed?.div) VX.cur.ed.div.style.visibility = ""; VX.cur = null; VX.overlay?.querySelector(".vx-svg")?.remove(); }
+// trazos en pantalla: cada línea del trazo como lista de puntos [x, y] relativos a la hoja
+function vxGeom(ed, pageIndex) {
+  const pv = R.viewer.getPageView(pageIndex), vp = pv?.viewport, pg = pv?.div; if (!vp || !pg) return null;
+  let data; try { data = ed.serialize(true); } catch { return null; }
+  const pts = data?.paths?.points; if (!pts?.length) return null;
+  const box = pg.getBoundingClientRect(), k = box.width / vp.width;
+  const lines = pts.map(arr => { const out = []; for (let i = 0; i + 1 < arr.length; i += 2) { const [x, y] = vp.convertToViewportPoint(arr[i], arr[i + 1]); out.push([x * k, y * k]); } return out; });
+  return { data, lines, box, k, vp, pageIndex };
+}
+function vxFind(x, y) {
+  for (const pg of document.querySelectorAll("#viewer .page")) {
+    const b = pg.getBoundingClientRect(); if (x < b.left || x > b.right || y < b.top || y > b.bottom) continue;
+    const i = +pg.dataset.pageNumber - 1;
+    let best = null;
+    for (const ed of R.ui?.getEditors?.(i) || []) {
+      if (ed.constructor?._type !== "ink" || !ed.div?.isConnected) continue;
+      const g = vxGeom(ed, i); if (!g) continue;
+      for (const [li, line] of g.lines.entries()) for (const [px, py] of line) {
+        const d = Math.hypot(px + b.left - x, py + b.top - y);
+        if (d < 22 && (!best || d < best.d)) best = { d, ed, g, li };
+      }
+    }
+    return best;
+  }
+  return null;
+}
+// puntos para agarrar: uno cada tanto a lo largo del trazo, y siempre las puntas y las esquinas
+function vxHandles(line) {
+  const out = [0]; let acc = 0;
+  for (let i = 1; i < line.length; i++) {
+    acc += Math.hypot(line[i][0] - line[i - 1][0], line[i][1] - line[i - 1][1]);
+    const corner = i < line.length - 1 && (() => {
+      const a1 = Math.atan2(line[i][1] - line[i - 1][1], line[i][0] - line[i - 1][0]), a2 = Math.atan2(line[i + 1][1] - line[i][1], line[i + 1][0] - line[i][0]);
+      let t = Math.abs(a2 - a1); if (t > Math.PI) t = 2 * Math.PI - t; return t > 0.9; })();
+    if (acc > 26 || corner) { out.push(i); acc = 0; }
+  }
+  if (out[out.length - 1] !== line.length - 1) out.push(line.length - 1);
+  return out;
+}
+function vxShow() {
+  const c = VX.cur; if (!c) return;
+  VX.overlay.querySelector(".vx-svg")?.remove();
+  const o = VX.overlay.getBoundingClientRect(), b = c.ed.parent?.div?.closest(".page")?.getBoundingClientRect() || c.g.box;
+  const ns = "http://www.w3.org/2000/svg", svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("class", "vx-svg"); Object.assign(svg.style, { left: b.left - o.left + "px", top: b.top - o.top + "px", width: b.width + "px", height: b.height + "px" });
+  const s = b.width / c.g.box.width;
+  for (const line of c.lines) {
+    const pth = document.createElementNS(ns, "polyline");
+    pth.setAttribute("points", line.map(([x, y]) => `${x * s},${y * s}`).join(" "));
+    pth.setAttribute("class", "vx-path"); pth.style.strokeWidth = Math.max(1, c.width * s) + "px"; pth.style.stroke = c.color;
+    svg.append(pth);
+  }
+  c.lines.forEach((line, li) => vxDup(c, li) ? null : vxHandles(line).forEach(i => {
+    const h = document.createElementNS(ns, "rect"), [x, y] = line[i];
+    h.setAttribute("x", x * s - 5); h.setAttribute("y", y * s - 5); h.setAttribute("width", 10); h.setAttribute("height", 10);
+    h.setAttribute("class", "vx-h" + (VX.drag && VX.drag.li === li && VX.drag.i === i ? " on" : ""));
+    svg.append(h);
+  }));
+  VX.overlay.append(svg);
+}
+// PDF.js a veces guarda la misma línea dos veces: se muestra una sola y se mueven juntas
+function vxDup(c, li) {
+  const a = c.g.lines[li];
+  return c.g.lines.slice(0, li).some(b => Math.hypot(a[0][0] - b[0][0], a[0][1] - b[0][1]) < 1 && Math.hypot(a[a.length - 1][0] - b[b.length - 1][0], a[a.length - 1][1] - b[b.length - 1][1]) < 1);
+}
+function vxDown(e) {
+  VX.overlay.setPointerCapture(e.pointerId);
+  const c = VX.cur;
+  if (c) {
+    // ¿un punto del trazo elegido?
+    const b = c.ed.parent?.div?.closest(".page")?.getBoundingClientRect() || c.g.box, s = b.width / c.g.box.width;
+    let hit = null;
+    c.lines.forEach((line, li) => vxDup(c, li) ? null : vxHandles(line).forEach(i => { const d = Math.hypot(line[i][0] * s + b.left - e.clientX, line[i][1] * s + b.top - e.clientY); if (d < 18 && (!hit || d < hit.d)) hit = { d, li, i }; }));
+    if (hit) { VX.drag = { ...hit, x: e.clientX, y: e.clientY, s, orig: c.lines.map(l => l.map(p => p.slice())) }; vxShow(); return; }
+  }
+  const f = vxFind(e.clientX, e.clientY);
+  vxClear();
+  if (!f) return;
+  const p0 = R.toolPrefs.pen;
+  VX.cur = { ed: f.ed, g: f.g, lines: f.g.lines.map(l => l.map(p => p.slice())), color: f.g.data.color ? `rgb(${f.g.data.color.join(",")})` : p0.color,
+    width: (f.g.data.thickness || p0.size) * f.g.vp.scale * f.g.k };
+  f.ed.div.style.visibility = "hidden";
+  vxShow();
+}
+function vxMove(e) {
+  const d = VX.drag, c = VX.cur; if (!d || !c) return;
+  const dx = (e.clientX - d.x) / d.s, dy = (e.clientY - d.y) / d.s;
+  // los puntos cercanos acompañan con menos fuerza (como arrastrar un ancla con sus manejadores)
+  const line = d.orig[d.li], R0 = 34;
+  let acc = 0; const dist = line.map(() => 0);
+  for (let i = d.i + 1; i < line.length; i++) { acc += Math.hypot(line[i][0] - line[i - 1][0], line[i][1] - line[i - 1][1]); dist[i] = acc; }
+  acc = 0; for (let i = d.i - 1; i >= 0; i--) { acc += Math.hypot(line[i][0] - line[i + 1][0], line[i][1] - line[i + 1][1]); dist[i] = acc; }
+  const wOf = i => dist[i] < R0 ? (1 + Math.cos(Math.PI * dist[i] / R0)) / 2 : 0;
+  c.lines[d.li] = line.map(([x, y], i) => { const w = wOf(i); return [x + dx * w, y + dy * w]; });
+  // las copias de la misma línea acompañan: cada punto toma el peso del punto más cercano
+  const same = (a, b) => Math.hypot(a[0][0] - b[0][0], a[0][1] - b[0][1]) < 1 && Math.hypot(a[a.length - 1][0] - b[b.length - 1][0], a[a.length - 1][1] - b[b.length - 1][1]) < 1;
+  d.orig.forEach((other, li) => {
+    if (li === d.li || !same(line, other)) return;
+    c.lines[li] = other.map(([x, y]) => { let bi = 0, bd = Infinity; line.forEach(([px, py], i) => { const q = (px - x) ** 2 + (py - y) ** 2; if (q < bd) { bd = q; bi = i; } }); const w = wOf(bi); return [x + dx * w, y + dy * w]; });
+  });
+  vxShow();
+}
+async function vxUp() {
+  const d = VX.drag, c = VX.cur; VX.drag = null;
+  if (!d || !c) return;
+  const moved = c.lines[d.li].some((p, i) => Math.abs(p[0] - d.orig[d.li][i][0]) + Math.abs(p[1] - d.orig[d.li][i][1]) > 0.5);
+  if (!moved) { vxShow(); return; }
+  const { vp, k, data, pageIndex } = c.g;
+  const points = c.lines.map(line => Float32Array.from(line.flatMap(([x, y]) => vp.convertToPdfPoint(x / k, y / k))));
+  const ok = await swapInk(pageIndex, [{ ed: c.ed, data: { ...data, id: undefined, isCopy: false, annotationElementId: undefined, paths: { lines: null, points } } }]);
+  if (!ok) { toast("No se pudo mover ese punto"); return; }
+  // el trazo nuevo queda elegido para seguir moviendo puntos
+  const eds = [...(R.ui.getEditors(pageIndex) || [])].filter(x => x.constructor?._type === "ink");
+  const ed = eds[eds.length - 1];
+  if (VX.cur?.ed?.div) VX.cur.ed.div.style.visibility = "";
+  if (ed) { const g = vxGeom(ed, pageIndex); if (g) { VX.cur = { ...c, ed, g, lines: g.lines.map(l => l.map(p => p.slice())) }; ed.div.style.visibility = "hidden"; vxShow(); return; } }
+  vxClear();
+}
 $("#insertBtn").onclick = () => { if (R.viewer) { if (MS.on) stopMultiSelect(); addMenu(); } };
 /** Elige un archivo .ttf/.otf/.woff, lo suma a las letras y devuelve la letra nueva (o null). */
 function pickMyFont() {
