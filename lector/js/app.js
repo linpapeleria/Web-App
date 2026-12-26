@@ -3907,6 +3907,7 @@ async function setMode(mode) {
 function dispatchParam(type, value) { R.bus?.dispatch("switchannotationeditorparams", { source: null, type, value }); }
 
 async function setTool(t) {
+  if (R.tool !== t) endInkSessions();
   R.tool = t;
   if (ZB.on && t !== "pen") zoomBoxToggle(false);
   document.querySelectorAll(".tool[data-tool]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.tool === t)));
@@ -5233,6 +5234,13 @@ function erasePieces(pageIndex, path, rad) {
   }
   return out;
 }
+function endInkSessions() {
+  try { for (const pg of document.querySelectorAll("#viewer .page")) R.ui?.getLayer?.(+pg.dataset.pageNumber - 1)?.endDrawingSession?.(); } catch (err) { console.warn(err); }
+  try { R.ui?.currentLayer?.endDrawingSession?.(); } catch {}
+  // al cerrarse, PDF.js deja el trazo elegido (con su recuadro azul): no hace falta
+  const calm = () => { try { R.ui?.unselectAll?.(); } catch {} };
+  calm(); requestAnimationFrame(calm); setTimeout(calm, 60);
+}
 async function applyErase(pageIndex, path, rad) {
   const pieces = erasePieces(pageIndex, path, rad); if (!pieces.length) return false;
   return swapInk(pageIndex, pieces);
@@ -5262,11 +5270,18 @@ container.addEventListener("pointerdown", e => {
   e.stopPropagation(); e.preventDefault();
   const pageIndex = +pageDiv.dataset.pageNumber - 1, pv = R.viewer.getPageView(pageIndex);
   const vp = pv?.viewport; if (!vp) return;
+  // lo recién dibujado todavía no es un trazo hecho (PDF.js lo junta en una "sesión"): se cierra para poder borrarlo ya
+  endInkSessions();
   const box = pageDiv.getBoundingClientRect(), k = box.width / vp.width;
   const rad = R.erase.size, radPx = rad * vp.scale * k;
-  const cv = el("canvas", { class: "erase-trail" }); cv.width = box.width; cv.height = box.height;
-  pageDiv.append(cv); const g = cv.getContext("2d");
-  g.strokeStyle = g.fillStyle = "rgba(120,120,140,.35)"; g.lineCap = g.lineJoin = "round"; g.lineWidth = radPx * 2;
+  // se ve borrado al instante: el rastro se pinta con la hoja limpia de abajo (sin los trazos ni las imágenes)
+  const dpr = Math.min(3, devicePixelRatio || 1);
+  const cv = el("canvas", { class: "erase-trail" }); cv.width = Math.round(box.width * dpr); cv.height = Math.round(box.height * dpr);
+  pageDiv.append(cv); const g = cv.getContext("2d"); g.scale(dpr, dpr);
+  const base = pageDiv.querySelector(".canvasWrapper canvas");
+  let paint = "rgba(255,255,255,1)";
+  try { if (base?.width) { const pat = g.createPattern(base, "no-repeat"); pat.setTransform(new DOMMatrix().scale(box.width / base.width, box.height / base.height)); paint = pat; } } catch {}
+  g.strokeStyle = g.fillStyle = paint; g.lineCap = g.lineJoin = "round"; g.lineWidth = radPx * 2;
   const path = [], screen = [];
   const at = ev => { const x = ev.clientX - box.left, y = ev.clientY - box.top; screen.push([x, y]); path.push(vp.convertToPdfPoint(x / k, y / k));
     g.beginPath(); if (screen.length === 1) { g.arc(x, y, radPx, 0, 7); g.fill(); } else { const [a, b] = screen[screen.length - 2]; g.moveTo(a, b); g.lineTo(x, y); g.stroke(); } };
@@ -5279,11 +5294,11 @@ container.addEventListener("pointerdown", e => {
     ev.stopPropagation(); // que el trazo de abajo no quede seleccionado
     addEventListener("click", eat, { capture: true, once: true }); setTimeout(() => removeEventListener("click", eat, true), 400);
     removeEventListener("pointermove", move, true); removeEventListener("pointerup", up, true); removeEventListener("pointercancel", up, true);
-    // la marca gris del borrador se saca enseguida: si algo fallaba después, quedaba pegada en la hoja
-    cv.remove(); document.querySelectorAll(".erase-trail").forEach(n => n.remove());
+    // lo borrado se sigue viendo borrado mientras se guarda; después se saca el rastro
     let ok = false, ok2 = false;
     try { ok = await applyErase(pageIndex, path, rad); } catch (err) { console.warn(err); }
     try { ok2 = await eraseStampParts(pageIndex, pageDiv, screen, radPx); } catch (err) { console.warn(err); }
+    requestAnimationFrame(() => cv.remove());
     if (ok || ok2) return;
     // un toque sobre una nota, imagen o resaltado lo borra entero, como siempre
     const [x0, y0] = screen[0], [x1, y1] = screen[screen.length - 1];
