@@ -336,7 +336,8 @@ svg:not(.pdfViewer *){width:22px;height:22px;fill:none;stroke:currentColor;strok
 /* ---------- hoja que pasa como en un libro ---------- */
 .curl{position:fixed;z-index:24;pointer-events:none;overflow:hidden}
 .closed-back{position:fixed;z-index:23;pointer-events:none;overflow:hidden;box-shadow:0 10px 30px rgba(40,30,50,.28)}
-.closed-back>.page{box-shadow:none!important}
+.closed-back>.page,.closed-back .page{box-shadow:none!important}
+.closed-back .closed-pv{position:absolute!important;inset:0;padding:0!important;margin:0;min-height:0!important;display:block!important}
 .curl-box{position:absolute;left:0;width:100%}
 .curl-under,.curl-front,.curl-castbox{position:absolute;inset:0}
 /* cada capa de la hoja que se dobla queda en su lugar: lo escrito en la hoja de abajo no se cuela por encima de la de adelante */
@@ -661,7 +662,7 @@ body.msel-on .dock-wrap{z-index:27}
 .cover-big .cover-row{flex-direction:column;align-items:stretch}
 .cover-big .cover-left{display:flex;flex-direction:column;align-items:center;gap:6px;align-self:center}
 .cover-big .cover-left .cover-preview{width:min(46vw,190px)}
-.erase-trail{position:absolute;inset:0;pointer-events:none;z-index:50}
+.erase-trail{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:100002}
 .chip.erase-size{display:inline-flex;align-items:center;justify-content:center;min-width:36px}
 .chip.erase-size i{display:block;border-radius:50%;background:currentColor;opacity:.7}
 .tpl-row{display:flex;align-items:center;gap:10px;padding:6px 0;border-bottom:1px solid var(--line)}
@@ -714,6 +715,9 @@ body.msel-on .dock-wrap{z-index:27}
 .cp-hist{display:flex;gap:6px;justify-content:center}
 .cp-hist .icon-btn{width:34px;height:34px}
 .cp-hist .icon-btn:disabled{opacity:.35}
+.cp-hist .btn.cp-undo{display:inline-flex;align-items:center;gap:4px;padding:4px 10px;font-size:13px}
+.cp-hist .btn.cp-undo svg{width:16px;height:16px}
+.cp-hist .btn.cp-undo:disabled{opacity:.4}
 .danger-text{color:#B4443F}
 .cs-up{display:grid;place-items:center;color:var(--deep);background:var(--soft)!important}
 .cs-up svg{width:22px;height:22px}
@@ -755,6 +759,9 @@ body.msel-on .dock-wrap{z-index:27}
 .video-card.framed .vc-size{width:18px;height:18px;right:2px;bottom:2px;border-radius:50%;background:rgb(0 0 0 / .35);box-shadow:0 0 0 2px rgb(255 255 255 / .8)}
 .viewer-container.drawing{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
 .viewer-container.drawing .annotationEditorLayer .stampEditor{pointer-events:none}
+/* con el lápiz, el resaltador o el borrador, lo que ya está en la hoja no se selecciona: se dibuja encima (para elegir está Seleccionar) */
+.viewer-container.drawing .annotationEditorLayer .inkEditor:not(.editing),.viewer-container.drawing .annotationEditorLayer .highlightEditor,.viewer-container.drawing .annotationEditorLayer .freeTextEditor{pointer-events:none}
+.viewer-container.drawing .annotationEditorLayer .selectedEditor{outline:none!important}
 .viewer-container.drawing .annotationEditorLayer .stampEditor.selectedEditor{outline:none!important}
 .shape-wrap{background:repeating-conic-gradient(#f1ecf3 0 25%,#fff 0 50%) 0 0/16px 16px;border:1px solid var(--line);border-radius:14px;margin-bottom:10px;max-width:420px;margin-inline:auto}
 svg.shape-stage{display:block;width:100%;height:auto;aspect-ratio:1;touch-action:none;cursor:crosshair;stroke:none;fill:none}
@@ -839,7 +846,16 @@ svg.shape-stage{display:block;width:100%;height:auto;aspect-ratio:1;touch-action
 .ruler-guide[data-ax=x] .ruler-knob{top:2px;left:-7px}
 .ruler-guide[data-ax=y] .ruler-knob{left:2px;top:-7px}
 .ruler-guide.moving{background:#E0559A}
-#reader.lectura .ruler,#reader.lectura .ruler-guide{display:none}
+#reader.lectura .ruler,#reader.lectura .ruler-guide,#reader.lectura .layout-grid{display:none}
+.layout-grid{position:absolute;inset:0;width:100%;height:100%;z-index:3;pointer-events:none;overflow:visible}
+.layout-grid line{stroke-width:1px;vector-effect:non-scaling-stroke}
+.layout-grid .lg-m{stroke:#E0559A}
+.layout-grid .lg-col,.layout-grid .lg-row{stroke:#9972B4;stroke-dasharray:4 3}
+.lg-form{display:grid;gap:6px}
+.lg-form.off{opacity:.45}
+.lg-row4{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+.lg-cell{display:grid;gap:2px;font-size:12px;color:var(--muted)}
+.lg-cell input{width:100%;min-width:0;padding:6px 8px;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--ink);font:inherit;font-size:14px}
 .cv.sw-drop{display:grid;place-items:center;background:var(--card);border:1.5px dashed var(--acc)}
 .cv.sw-drop svg{width:18px;height:18px;stroke:var(--acc);fill:none;stroke-width:1.8}
 .cover-preview.dropping{cursor:crosshair;outline:2px dashed var(--acc);outline-offset:3px}
@@ -900,11 +916,12 @@ svg.shape-stage{display:block;width:100%;height:auto;aspect-ratio:1;touch-action
 .sw.sw-add{display:inline-flex;align-items:center;justify-content:center;background:var(--card,#fff);border:1.5px dashed var(--acc,#9A72B5);color:var(--acc,#9A72B5);font-size:18px}
 .pg-card{border:0;background:none;cursor:pointer;padding:0}.pg-card[hidden]{display:none}
 /* lupa de escritura */
-.zbox{position:fixed;left:8px;right:8px;bottom:calc(var(--dock-h,96px) + 6px);height:min(34vh,260px);z-index:24;background:#fff;border:2px solid var(--acc,#9A72B5);border-radius:16px;box-shadow:0 6px 24px rgba(47,42,54,.22);display:flex;flex-direction:column;overflow:hidden}
+.zbox{position:fixed;z-index:24;background:#fff;border:2px solid var(--acc,#9A72B5);border-radius:16px;box-shadow:0 6px 24px rgba(47,42,54,.22);display:flex;flex-direction:column;overflow:hidden}
 .zb-cv{flex:1;width:100%;min-height:0;touch-action:none;cursor:crosshair}
 .zb-bar{display:flex;gap:2px;justify-content:center;flex-wrap:wrap;padding:2px 4px;background:var(--card,#faf6f2);border-top:1px solid rgba(154,114,181,.25)}
 .zb-b{font-size:18px;width:38px;height:34px}
-.page .zb-frame{position:absolute;border:2px solid var(--acc,#9A72B5);border-radius:6px;background:rgba(154,114,181,.06);pointer-events:none;z-index:40}
+.zb-on #viewer .page{outline:none!important}
+.page .zb-frame{position:absolute;border:2px solid var(--acc,#9A72B5);border-radius:6px;background:rgba(154,114,181,.06);pointer-events:auto;cursor:move;touch-action:none;z-index:100003}
 .cover-tools{gap:6px;flex-wrap:wrap;margin-top:6px}
 .cz-stage .cz-ink{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
 .cz-stage.drawing{cursor:crosshair;touch-action:none}
@@ -914,3 +931,23 @@ body:has(.cz-overlay) .co-overlay{z-index:400}
 .nb .nb-face{margin-top:auto}
 .nb.sized .nb-face{width:var(--nb-w)}
 .nb.sized .nb-cover,.nb.sized .nb-clasp{aspect-ratio:var(--nb-ar)}
+
+.vx-pop{position:fixed;z-index:60;background:var(--card,#fff);border:1px solid var(--line);border-radius:14px;box-shadow:0 10px 30px rgba(40,30,50,.22);padding:6px;display:flex;flex-direction:column;min-width:220px}
+.vx-pop button{display:flex;align-items:center;gap:10px;padding:10px 12px;border:0;background:none;font:inherit;color:var(--ink);border-radius:10px;text-align:left}
+.vx-pop button:hover{background:var(--soft,#f3eef5)}
+.vx-pop svg{width:20px;height:20px}
+.vx-svg{position:absolute;overflow:visible;pointer-events:none}
+.vx-path{fill:none;stroke-linecap:round;stroke-linejoin:round}
+.vx-h{fill:#fff;stroke:#7A4FA0;stroke-width:1.6}
+.vx-h.on{fill:#7A4FA0}
+
+.paste-box{min-height:140px;border:2px dashed var(--acc);border-radius:14px;background:var(--soft,#f6f1f8);outline:none;display:flex;align-items:center;justify-content:center;color:var(--muted);caret-color:transparent;overflow:hidden}
+.paste-box:empty::before{content:"Pega aquí";font-weight:600}
+
+.zb-grip{height:18px;flex:none;display:flex;align-items:center;justify-content:center;cursor:move;touch-action:none;background:var(--card,#faf6f2);border-bottom:1px solid rgba(154,114,181,.25)}
+.zb-handle{width:42px;height:5px;border-radius:3px;background:rgba(154,114,181,.55)}
+.zb-size{position:absolute;right:0;bottom:0;width:26px;height:26px;cursor:nwse-resize;touch-action:none;background:linear-gradient(135deg,transparent 50%,rgba(154,114,181,.7) 50%);border-bottom-right-radius:14px}
+.brush-ico{width:20px;height:20px;object-fit:contain;margin-right:4px;background:#fff;border-radius:5px}
+
+.vx-thick{display:inline-flex;align-items:center;gap:6px;margin:0 6px}
+.vx-thick input{width:110px}

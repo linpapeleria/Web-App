@@ -1,9 +1,10 @@
 // Cuaderno Todo en Uno · lector y editor de PDF de Lin Papelería Digital.
 // Motor de PDF: PDF.js (Mozilla, Apache-2.0). Operaciones de páginas: pdf-lib (MIT).
+import { ESTRELLA_D, ESTRELLA_CX, ESTRELLA_CY, ESTRELLA_H } from "./estrella.js";
 import * as pdfjsLib from "../vendor/pdfjs/pdf.min.mjs";
 import { createBackup, restoreBackup } from "./backup.js";
 import { editPhoto, shapePath } from "./photo.js";
-import { makeCurl, snapPage } from "./curl.js";
+import { makeCurl, snapPage, drawInnerCover, avgColor, rasterize } from "./curl.js";
 import { FlipBook, flipbookHtml } from "./flipbook.js";
 import { scanSheet } from "./escanear.js";
 import { openLiquid } from "./liquido.js";
@@ -863,6 +864,9 @@ async function coverPicker({ initial = null, initialOwn = null, title, reopen, a
   stSize.onchange = stRot.onchange = () => paint();
   for (const z of [stSize, stRot]) z.addEventListener("pointerdown", () => { const pv = preview.querySelector("canvas"); if (pv) prepBase(pv.width, pv.height); });
   const stDel = el("button", { class: "btn ghost small danger", onclick: () => { const s = stickerOf(target); if (!s) return; st.stickers.splice(+target.slice(2), 1); target = "bg"; paint(); } }, "Borrar");
+  // espejar y dar vuelta el sticker elegido
+  const stFlipH = el("button", { class: "btn ghost small", onclick: () => { const s = stickerOf(target); if (!s) return; s.fh = !s.fh; if (!s.fh) delete s.fh; paint(); } }, "⇋ Espejar");
+  const stFlipV = el("button", { class: "btn ghost small", onclick: () => { const s = stickerOf(target); if (!s) return; s.fv = !s.fv; if (!s.fv) delete s.fv; paint(); } }, "⇅ Dar vuelta");
   // fondo blanco del sticker: se quita (y se vuelve a poner) cuando quieras
   const stWhite = el("button", { class: "btn ghost small", onclick: async () => {
     const s = stickerOf(target); if (!s || s.text) return;
@@ -889,13 +893,13 @@ async function coverPicker({ initial = null, initialOwn = null, title, reopen, a
     el("button", { class: "btn ghost small", onclick: () => svgIn.click() }, icon("i-image"), "SVG"),
     el("button", { class: "btn ghost small", onclick: () => { drawMode.on = true; if (zoom) zoom.setDraw(true); else openZoom(); } }, icon("i-pen"), "Dibujar"));
   const stickerCtl = el("div", { class: "cover-sub", hidden: true },
-    el("label", { class: "size-row" }, "Tamaño", stSize), el("label", { class: "size-row" }, "Girar", stRot), stWhite, stDel,
+    el("label", { class: "size-row" }, "Tamaño", stSize), el("label", { class: "size-row" }, "Girar", stRot), el("div", { class: "row" }, stFlipH, stFlipV), stWhite, stDel,
     el("p", { class: "muted small-hint", text: "Toca la portada para verla en grande y acomodar los stickers." }));
   // deshacer y rehacer: se guarda cómo estaba la portada antes de cada cambio
   const hist = { undo: [], redo: [], last: null, t: 0, busy: false };
   const snap = () => ({ s: JSON.stringify(st), own, target });
-  const undoBtn = el("button", { class: "icon-btn cp-undo", "aria-label": "Deshacer", disabled: true, onclick: () => step(true) }, icon("i-undo"));
-  const redoBtn = el("button", { class: "icon-btn cp-undo", "aria-label": "Rehacer", disabled: true, onclick: () => step(false) }, icon("i-redo"));
+  const undoBtn = el("button", { class: "btn ghost small cp-undo", "aria-label": "Deshacer", disabled: true, onclick: () => step(true) }, icon("i-undo"), el("span", { text: "Deshacer" }));
+  const redoBtn = el("button", { class: "btn ghost small cp-undo", "aria-label": "Rehacer", disabled: true, onclick: () => step(false) }, icon("i-redo"), el("span", { text: "Rehacer" }));
   const histRow = el("div", { class: "cp-hist" }, undoBtn, redoBtn);
   const updHist = () => { undoBtn.disabled = !hist.undo.length; redoBtn.disabled = !hist.redo.length; };
   function record() {
@@ -950,7 +954,7 @@ async function coverPicker({ initial = null, initialOwn = null, title, reopen, a
     for (const s of st.stickers) {
       const img = loadedImgs.get(s.src); if (!img) return false;
       const w = s.w * W, h = w * img.height / img.width;
-      g.save(); g.translate(s.x * W, s.y * H); g.rotate((s.rot || 0) * Math.PI / 180); g.drawImage(img, -w / 2, -h / 2, w, h); g.restore();
+      g.save(); g.translate(s.x * W, s.y * H); g.rotate((s.rot || 0) * Math.PI / 180); if (s.fh || s.fv) g.scale(s.fh ? -1 : 1, s.fv ? -1 : 1); g.drawImage(img, -w / 2, -h / 2, w, h); g.restore();
     }
     return true;
   }
@@ -978,18 +982,25 @@ async function coverPicker({ initial = null, initialOwn = null, title, reopen, a
     if (target === "margin" && !st.margin) target = "bg";
     if (target !== "bg" && target !== "box" && target !== "star" && target !== "title" && target !== "margin" && !decoOf(target) && !stickerOf(target)) target = "bg";
     titleRow.hidden = !onImg || !!st.back; titleChk.checked = st.title !== false;
-    const tlist = [["bg", onImg && !st.back ? "Recuadro del nombre" : "Fondo"], ...(onImg || st.back ? [] : [["box", "Recuadro del nombre"]]),
-      ...(hasStar ? [...(st.back ? [] : [["title", "Título"]]), ["star", starOff() ? "+ Estrella" : "Estrella"]] : []), ...(st.margin ? [["margin", "Margen"]] : []), ...st.decos.map(d => [d.k, d.k]),
+    const titleOff = st.title === false, boxOff = !!st.noBox;
+    if ((target === "box" || (target === "bg" && onImg)) && boxOff && !st.back) target = onImg ? "bg" : "bg";
+    if (target === "title" && titleOff) target = "bg";
+    const tlist = [["bg", onImg && !st.back ? (boxOff ? "+ Recuadro del nombre" : "Recuadro del nombre") : "Fondo"], ...(onImg || st.back ? [] : [["box", boxOff ? "+ Recuadro del nombre" : "Recuadro del nombre"]]),
+      ...(hasStar ? [...(st.back ? [] : [["title", titleOff ? "+ Título" : "Título"]]), ["star", starOff() ? "+ Estrella" : "Estrella"]] : []), ...(st.margin ? [["margin", "Margen"]] : []), ...st.decos.map(d => [d.k, d.k]),
       ...st.stickers.map((s, i) => ["s:" + i, s.text ? "Texto " + (st.stickers.slice(0, i + 1).filter(x => x.text).length) : "Sticker " + (st.stickers.slice(0, i + 1).filter(x => !x.text).length)])];
-    const withX = k => (k === "box" && st.box) || (k === "star" && !starOff()) || !!stickerOf(k);
+    // el título, su recuadro y la estrella vienen puestos, pero se pueden quitar con la ✕ (y volver a poner tocándolos)
+    const withX = k => (k === "box" && !boxOff) || (k === "bg" && onImg && !st.back && !boxOff) || (k === "title" && !titleOff) || (k === "star" && !starOff()) || !!stickerOf(k);
     targets.replaceChildren(...tlist.map(([k, t]) => el("button", { class: "chip", "data-k": k, "aria-pressed": String(k === target),
       onclick: e => {
-        if (k === "box" && e.target.closest(".chip-x")) { delete st.box; target = "bg"; paint(); return; }
+        if ((k === "box" || (k === "bg" && onImg)) && e.target.closest(".chip-x")) { delete st.box; st.noBox = true; target = "bg"; paint(); return; }
+        if (k === "title" && e.target.closest(".chip-x")) { st.title = false; target = "bg"; paint(); return; }
+        if ((k === "box" || (k === "bg" && onImg)) && boxOff) delete st.noBox;
+        if (k === "title" && titleOff) st.title = true;
         if (k === "star" && e.target.closest(".chip-x")) { setStar(false); target = "bg"; paint(); return; }
         if (stickerOf(k) && e.target.closest(".chip-x")) { st.stickers.splice(+k.slice(2), 1); target = "bg"; paint(); return; }
         if (k === "star" && starOff()) setStar(true);
         target = k; paint();
-      } }, el("span", { text: t }), ...(withX(k) ? [el("span", { class: "chip-x", role: "button", "aria-label": k === "star" ? "Quitar estrella" : stickerOf(k) ? "Quitar sticker" : "Quitar recuadro", text: "✕" })] : []))));
+      } }, el("span", { text: t }), ...(withX(k) ? [el("span", { class: "chip-x", role: "button", "aria-label": k === "star" ? "Quitar estrella" : k === "title" ? "Quitar título" : stickerOf(k) ? "Quitar sticker" : "Quitar recuadro", text: "✕" })] : []))));
     for (const b of fontChips.children) b.setAttribute("aria-pressed", String(b.dataset.k === (st.font || FONTS[0].name)));
     { const s = stickerOf(target);
       stickerCtl.hidden = !s; colors.hidden = !!s; if (s) customPanel.hidden = true;
@@ -1132,7 +1143,7 @@ async function coverPicker({ initial = null, initialOwn = null, title, reopen, a
     const zWhite = el("button", { class: "btn ghost small", onclick: () => stWhite.click() }, "Quitar fondo blanco");
     const zDel = el("button", { class: "btn ghost small danger", onclick: () => stDel.click() }, "Borrar");
     const ctl = el("div", { class: "cz-ctl", hidden: true }, el("label", { class: "size-row" }, "Tamaño", zSize), el("label", { class: "size-row" }, "Girar", zRot),
-      el("div", { class: "row" }, zWhite, zDel));
+      el("div", { class: "row" }, el("button", { class: "btn ghost small", onclick: () => stFlipH.click() }, "⇋ Espejar"), el("button", { class: "btn ghost small", onclick: () => stFlipV.click() }, "⇅ Dar vuelta"), zWhite, zDel));
     // dibujar sobre la tapa: cada trazo queda como un sticker más (se mueve, se agranda, se borra, se deshace)
     const ink = document.createElement("canvas"); ink.className = "cz-ink";
     const drawColors = [...COVER_COLORS.map(c => c.bg), "#FFFFFF", "#2F2A36"];
@@ -1190,7 +1201,7 @@ async function coverPicker({ initial = null, initialOwn = null, title, reopen, a
       zWhite.hidden = !s || !!s.text; if (s) zWhite.textContent = stWhite.textContent;
       if (s) { if (document.activeElement !== zSize) zSize.value = s.w; if (document.activeElement !== zRot) zRot.value = s.rot || 0; }
       zUndo.disabled = !hist.undo.length; zRedo.disabled = !hist.redo.length;
-      hintZ.textContent = drawMode.on ? "Dibuja con el dedo o el lápiz. Cada trazo queda como un sticker: después lo puedes mover o borrar." : st.stickers.length ? "Toca un sticker para elegirlo. Arrástralo con un dedo; con dos dedos lo agrandas, achicas y giras." : "Toca un sticker de abajo para ponerlo en la portada.";
+      hintZ.textContent = drawMode.on ? "Dibuja con el dedo o el lápiz. Cada trazo queda como un sticker: después lo puedes mover o borrar." : (st.stickers.length ? "Toca un sticker para elegirlo. Arrástralo con un dedo; con dos dedos lo agrandas, achicas y giras." : "Toca un sticker de abajo para ponerlo en la portada.") + (st.back || !titleBoxes.get(st) ? "" : " Arrastra el nombre para moverlo.");
     }
     function fast() {
       if (!drawFast(cv)) return false;
@@ -1270,16 +1281,31 @@ async function coverPicker({ initial = null, initialOwn = null, title, reopen, a
       prepBase(cv.width, cv.height); { const pv = preview.querySelector("canvas"); if (pv) prepBase(pv.width, pv.height); }
       pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
       if (pts.size === 1) {
-        const [px, py, r] = at(e), i = hit(px, py, r);
+        const [px, py, r] = at(e), i = hit(px, py, r), tb = titleBoxes.get(st);
         if (i >= 0) { if (target !== "s:" + i) { target = "s:" + i; paint(); } }
+        else if (tb && !st.back && px >= tb.x0 && px <= tb.x1 && py >= tb.y0 && py <= tb.y1) {
+          // el nombre con su recuadro (y la estrella) se arrastra a otro lugar de la tapa
+          tdrag = { id: e.pointerId, ox: (st.tx ?? 0.5) - px, oy: (st.ty ?? 0.42) - py };
+          if (stickerOf(target)) { target = "bg"; paint(); }
+          return;
+        }
         else if (stickerOf(target)) { target = "bg"; paint(); }
       }
       startGest();
     });
+    let tdrag = null, tRaf = 0;
     stage.addEventListener("pointermove", e => {
       if (stroke && e.pointerId === stroke.id) {
         for (const ev of e.getCoalescedEvents?.() || [e]) stroke.pts.push(inkAt(ev));
         inkDraw(); return;
+      }
+      if (tdrag && tdrag.id === e.pointerId) {
+        // que el nombre no se salga de la tapa
+        const tb = titleBoxes.get(st), hw = tb ? Math.min(0.5, (tb.x1 - tb.x0) / 2) : 0.05, up_ = tb ? (st.ty ?? 0.42) - tb.y0 : 0.05, dn = tb ? tb.y1 - (st.ty ?? 0.42) : 0.05;
+        const [px, py] = at(e), o = { x: Math.min(1 - hw, Math.max(hw, px + tdrag.ox)), y: Math.min(1 - Math.max(0.02, dn), Math.max(Math.max(0.02, up_), py + tdrag.oy)) };
+        coverSnap(o, stage); st.tx = o.x; st.ty = o.y;
+        if (!tRaf) tRaf = requestAnimationFrame(() => { tRaf = 0; redraw(); });
+        return;
       }
       if (!pts.has(e.pointerId)) return;
       pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
@@ -1299,6 +1325,7 @@ async function coverPicker({ initial = null, initialOwn = null, title, reopen, a
     });
     const up = e => {
       if (stroke && e.pointerId === stroke.id) { inkFinish(); return; }
+      if (tdrag && tdrag.id === e.pointerId) { tdrag = null; pts.delete(e.pointerId); clearSnap(stage); paint(); return; }
       if (drawMode.on) return;
       pts.delete(e.pointerId); startGest(); if (!pts.size) { clearSnap(stage); paint(); }
     };
@@ -1353,7 +1380,7 @@ async function loadCoverImage(id) {
 const coverMeta = c => ({ kind: c.kind, ...(c.kind === "color" ? { color: c.color } : c.kind === "lin" ? { i: c.i, color: c.color } : { color: c.color }), decos: decoList(c).map(d => ({ ...d })), title: c.title !== false,
   ...(c.font ? { font: c.font } : {}), ...(c.kind === "color" && c.box ? { box: c.box } : {}), ...(c.boxFade ? { boxFade: c.boxFade } : {}),
   ...(c.starColor ? { starColor: c.starColor } : {}), ...(c.starFade ? { starFade: c.starFade } : {}), ...(c.noStar ? { noStar: true } : {}), ...(c.starOn ? { starOn: true } : {}), ...(c.titleColor ? { titleColor: c.titleColor } : {}), ...(c.baked ? { baked: true } : {}), ...(c.kind === "own" && c.photo ? { photo: c.photo } : {}),
-  ...(c.titleScale && c.titleScale !== 1 ? { titleScale: c.titleScale } : {}), ...(c.margin ? { margin: c.margin, ...(c.marginColor ? { marginColor: c.marginColor } : {}) } : {}),
+  ...(c.titleScale && c.titleScale !== 1 ? { titleScale: c.titleScale } : {}), ...(c.tx != null ? { tx: c.tx, ty: c.ty } : {}), ...(c.noBox ? { noBox: true } : {}), ...(c.margin ? { margin: c.margin, ...(c.marginColor ? { marginColor: c.marginColor } : {}) } : {}),
   ...(c.stickers?.length ? { stickers: c.stickers.map(s => ({ ...s })) } : {}) });
 /** Adornos de una portada, también de las guardadas antes (un solo adorno en "deco"). */
 function decoList(c) {
@@ -1501,6 +1528,7 @@ async function newNotebookSheet() {
           const res = await pageOp("insertPdf", bytes, new Uint8Array(await f.arrayBuffer()), total - 1);
           bytes = res.bytes; total += res.count || 0;
         }
+        await keepPdfsAsTemplates(pdfs);
         // contratapa, como última hoja
         let back = null;
         if (backChk.checked && backPicker) {
@@ -1557,7 +1585,7 @@ function pdfSources({ papers, count, countLabel, getStyle, hintCycle, hintAppend
     sync();
   };
   pdfInput.onchange = () => { for (const f of pdfInput.files) pdfs.push(f); pdfInput.value = ""; render(); };
-  const node = el("div", { class: "field" }, "Hojas de otro PDF", pdfList, pdfBtn, pdfInput, onlyRow);
+  const node = el("div", { class: "field" }, "Hojas de otro PDF", pdfList, pdfBtn, pdfInput, onlyRow, keepTplRow());
   return { node, pdfs, onlyPdf, fillHint, sync, bytesList: () => Promise.all(pdfs.map(async f => new Uint8Array(await f.arrayBuffer()))) };
 }
 const paperClass = s => "paper " + s.replace(/-lapiz$/, "") + (s.endsWith("-lapiz") ? " lapiz" : "");
@@ -1856,6 +1884,7 @@ async function coverAndPagesSheet(libId = null) {
         const res = await pageOp("insertPdf", bytes, new Uint8Array(await f.arrayBuffer()), have - 1);
         bytes = res.bytes; have += res.count || 0;
       }
+      await keepPdfsAsTemplates(pdf.pdfs);
       // red de seguridad: si quedaron menos hojas de las que tienen que quedar, no se guarda nada
       const check = await pageOp("pageCount", bytes); bytes = check.bytes;
       if (check.count < total - allowed) throw new Error(`iban a quedar ${check.count} de ${total} hojas, así que no guardé nada`);
@@ -1907,7 +1936,9 @@ async function drawCoverTop(g, W, H, cover, text) {
     for (const d of list) drawDeco(g, W, H, d.k, d.color || (onColor ? cover.color.ink : "#FFFFFF"), d.color ? 0.9 : onColor ? 0.16 : 0.85, d.fade);
     g.restore(); }
   const font = cover.font;
-  const sk = { starColor: cover.starColor, starFade: cover.starFade, noStar: cover.noStar, titleColor: cover.titleColor, titleScale: cover.titleScale || 1 };
+  const sk = { starColor: cover.starColor, starFade: cover.starFade, noStar: cover.noStar, titleColor: cover.titleColor, titleScale: cover.titleScale || 1,
+    tx: cover.tx, ty: cover.ty, noBox: !!cover.noBox };
+  titleBoxes.delete(cover);
   if (cover.back) { // contratapa: sin nombre; la estrella solo si se eligió
     if (cover.starOn) {
       g.save(); g.globalAlpha = 1 - (cover.starFade || 0);
@@ -1919,9 +1950,14 @@ async function drawCoverTop(g, W, H, cover, text) {
   if (onColor) {
     // con un color elegido para el recuadro se dibuja siempre; si no, solo cuando hay adornos (para que se lea)
     const fade = cover.boxFade || 0;
-    if (cover.box) await drawCoverTitle(g, W, H, { bg: cover.box, ink: inkFor(cover.box), solid: true, starInk: cover.color.ink, fade, ...sk }, "con", text, font);
-    else await drawCoverTitle(g, W, H, { ...cover.color, fade, ...sk }, list.length ? "con" : "Liso", text, font);
-  } else if (cover.title !== false && text) await drawCoverTitle(g, W, H, { ...(cover.color || COVER_COLORS[0]), fade: cover.boxFade || 0, ...sk }, "con", text, font); // sobre imagen: siempre con recuadro para que se lea
+    const tx = cover.title === false ? "" : text; // sin título: queda la estrella sola (si está)
+    const tb = cover.box ? await drawCoverTitle(g, W, H, { bg: cover.box, ink: inkFor(cover.box), solid: true, starInk: cover.color.ink, fade, ...sk }, "con", tx, font)
+      : await drawCoverTitle(g, W, H, { ...cover.color, fade, ...sk }, list.length ? "con" : "Liso", tx, font);
+    if (tb) titleBoxes.set(cover, tb);
+  } else if (cover.title !== false && text) { // sobre imagen: con recuadro para que se lea (se puede quitar)
+    const tb = await drawCoverTitle(g, W, H, { ...(cover.color || COVER_COLORS[0]), fade: cover.boxFade || 0, ...sk }, "con", text, font);
+    if (tb) titleBoxes.set(cover, tb);
+  }
   await drawCoverStickers(g, W, H, cover.stickers);
 }
 /* stickers de la portada: { src, x, y (centro, de 0 a 1), w (ancho, de 0 a 1), rot (grados) } */
@@ -1975,7 +2011,7 @@ async function drawCoverStickers(g, W, H, list) {
   for (const s of list || []) {
     let img; try { img = await stickerImg(s.src); } catch { continue; }
     const w = s.w * W, h = w * img.height / img.width;
-    g.save(); g.translate(s.x * W, s.y * H); g.rotate((s.rot || 0) * Math.PI / 180);
+    g.save(); g.translate(s.x * W, s.y * H); g.rotate((s.rot || 0) * Math.PI / 180); if (s.fh || s.fv) g.scale(s.fh ? -1 : 1, s.fv ? -1 : 1);
     g.drawImage(img, -w / 2, -h / 2, w, h); g.restore();
   }
 }
@@ -2009,28 +2045,34 @@ async function drawCoverTitle(g, W, H, color, deco, text, fontName) {
   let size = 112 * u * ts; g.font = css(size);
   let lines = wrapText(g, text, W - 260 * u);
   while ((lines.length > 4 || Math.max(...lines.map(l => g.measureText(l).width)) > W - 200 * u) && size > 60 * u * Math.min(1, ts)) { size -= 8 * u; g.font = css(size); lines = wrapText(g, text, W - 260 * u); }
-  const lh = size * 1.18, y0 = H * 0.42 - (lines.length - 1) * lh / 2;
-  if (deco !== "Liso") { // fondo suave detrás del nombre para que se lea
-    const tw = Math.max(...lines.map(l => g.measureText(l).width)) + 90 * u, th = lines.length * lh + 50 * u;
-    g.save(); g.globalAlpha = (color.solid ? 1 : 0.9) * (1 - (color.fade || 0)); g.fillStyle = color.bg; roundRect(g, (W - tw) / 2, y0 - lh / 2 - 25 * u, tw, th, 28 * u); g.fill(); g.restore();
+  if (!text) lines = [];
+  // el nombre (con su recuadro y la estrella) se puede mover: tx, ty es su centro en la tapa
+  const cx = W * (color.tx ?? 0.5), cy = H * (color.ty ?? 0.42);
+  const lh = size * 1.18, y0 = cy - (Math.max(1, lines.length) - 1) * lh / 2;
+  const tw = (lines.length ? Math.max(...lines.map(l => g.measureText(l).width)) : 0) + 90 * u, th = lines.length * lh + 50 * u;
+  if (deco !== "Liso" && !color.noBox && lines.length) { // fondo suave detrás del nombre para que se lea
+    g.save(); g.globalAlpha = (color.solid ? 1 : 0.9) * (1 - (color.fade || 0)); g.fillStyle = color.bg; roundRect(g, cx - tw / 2, y0 - lh / 2 - 25 * u, tw, th, 28 * u); g.fill(); g.restore();
   }
-  lines.forEach((l, i) => g.fillText(l, W / 2, y0 + i * lh));
-  if (color.noStar) return;
+  lines.forEach((l, i) => g.fillText(l, cx, y0 + i * lh));
+  const sy = lines.length ? y0 + lines.length * lh + 70 * u : cy;
+  // dónde quedó, para poder tocarlo y arrastrarlo en la portada en grande
+  const box = { x0: (cx - Math.max(tw, 120 * u) / 2) / W, x1: (cx + Math.max(tw, 120 * u) / 2) / W, y0: (y0 - lh / 2 - 25 * u) / H, y1: (color.noStar ? y0 - lh / 2 - 25 * u + th : sy + 50 * u) / H };
+  if (color.noStar) return box;
   g.save(); g.globalAlpha = 1 - (color.starFade || 0);
   g.fillStyle = color.starColor || color.starInk || color.ink; // la estrella va sobre el fondo, no sobre el recuadro
-  star(g, W / 2, y0 + lines.length * lh + 70 * u, 46 * u);
+  star(g, cx, sy, 46 * u);
   g.restore();
+  return box;
 }
+// dónde quedó el nombre en cada portada dibujada (para tocarlo y moverlo en la portada en grande)
+const titleBoxes = new WeakMap();
 /* destello de cuatro puntas: más alto que ancho y con los lados curvos hacia adentro, para que no se vea aplastado */
+let starPath = null;
+/** La estrella del logo, exacta (la misma del ícono): r es la mitad del alto. */
 function star(g, cx, cy, r) {
-  const v = r * 1.12, hz = r * 0.72, k = r * 0.09;
-  g.beginPath();
-  g.moveTo(cx, cy - v);
-  g.quadraticCurveTo(cx + k, cy - k, cx + hz, cy);
-  g.quadraticCurveTo(cx + k, cy + k, cx, cy + v);
-  g.quadraticCurveTo(cx - k, cy + k, cx - hz, cy);
-  g.quadraticCurveTo(cx - k, cy - k, cx, cy - v);
-  g.closePath(); g.fill();
+  starPath ??= new Path2D(ESTRELLA_D);
+  const k = 2.2 * r / ESTRELLA_H;
+  g.save(); g.translate(cx, cy); g.scale(k, k); g.translate(-ESTRELLA_CX, -ESTRELLA_CY); g.fill(starPath); g.restore();
 }
 function roundRect(g, x, y, w, h, r) {
   g.beginPath(); g.moveTo(x + r, y); g.arcTo(x + w, y, x + w, y + h, r); g.arcTo(x + w, y + h, x, y + h, r);
@@ -2468,6 +2510,8 @@ async function openDoc(id) {
     meta.opened = Date.now();
     await store.putDoc(meta);
     R.meta = meta;
+    // regla, guías y márgenes: se prenden en cada cuaderno (los de antes siguen como estaban)
+    RULER.on = meta.ruler ?? RULER.globalOn ?? false;
     R.view = { ...R.view, ...(await store.getPref("view", {})), ...(openViewOf(meta.openView || meta.lastView) || {}) };
     R.toolPrefs = { ...R.toolPrefs, ...(await store.getPref("tools", {})) };
     R.lectura = await store.getPref("lectura", false);
@@ -2551,7 +2595,7 @@ async function loadPdf(bytes, page = 1) {
     markDirty();
   });
   bus.on("annotationlayerrendered", ({ source }) => { addPhotoSlots(source).catch(e => console.warn(e)); fixFieldLines(source); });
-  bus.on("pagerendered", ({ source }) => { if (RULER.on) drawRuler(source.div); drawFrontCrops(source).catch(e => console.warn(e)); addPhotoSlots(source).catch(e => console.warn(e)); renderAudioChips(source.div, source.id); renderCards(source.div, source.id); renderVideos(source.div, source.id); });
+  bus.on("pagerendered", ({ source }) => { try { noteInnerColor(source); } catch {} drawRuler(source.div); drawLayout(source.div); drawFrontCrops(source).catch(e => console.warn(e)); addPhotoSlots(source).catch(e => console.warn(e)); renderAudioChips(source.div, source.id); renderCards(source.div, source.id); renderVideos(source.div, source.id); });
   bus.on("pagesinit", () => {
     applyView();
     viewer.currentPageNumber = Math.min(R.jumpPage || page, viewer.pagesCount);
@@ -2782,7 +2826,10 @@ const canCloseBack = () => {
 function showClosedBack(rect, evenEnd = false) {
   hideClosedBack(true);
   const N = R.viewer.pagesCount, src = pageEl(N); if (!src) return;
-  const box = el("div", { class: "closed-back", style: `left:${rect.left}px;top:${rect.top}px;width:${rect.width}px;height:${rect.height}px` }, snapPage(src));
+  const pv = el("div", { class: "pdfViewer closed-pv" });
+  for (const k of ["campos-ocultos", "noche", "calido", "letra-propia"]) if ($("#viewer").classList.contains(k)) pv.classList.add(k);
+  pv.append(snapPage(src));
+  const box = el("div", { class: "closed-back", style: `left:${rect.left}px;top:${rect.top}px;width:${rect.width}px;height:${rect.height}px` }, pv);
   $("#reader").append(box);
   $("#viewer").style.visibility = "hidden";
   R.closedBack = { box, rect, single: !bookMode(), evenEnd };
@@ -2811,6 +2858,7 @@ async function beginCloseCurl(dir, corner) {
   if (!W) return null;
   flipping = true;
   const right = { left: spine, top, width: W, height: H, right: spine + W, bottom: top + H };
+  if (dir < 0) $("#viewer").style.visibility = ""; // al reabrir: con el visor oculto, la copia salía en blanco
   const c = makeCurl({ front: snapFace(back, N), backPage: snapPage(back), under: null, underLeft: evenEnd ? snapFace(left, N) : snapPage(left),
     rect: right, corner, host: $("#reader"), bounds: container.getBoundingClientRect(), spread: true, ...curlOpts(true) });
   const viewer = $("#viewer");
@@ -2836,6 +2884,7 @@ async function beginCloseSingle(dir, corner) {
   const W = r.width;
   const rect = { left: r.left, top: r.top, width: W, height: r.height, right: r.left + W, bottom: r.top + r.height };
   const host = $("#reader"), bounds = container.getBoundingClientRect();
+  if (dir < 0) $("#viewer").style.visibility = ""; // al reabrir: con el visor oculto, la copia salía en blanco
   const c = makeCurl({ front: snapFace(back, N), backPage: snapPage(back), under: null, underLeft: null,
     rect, corner, host, bounds, spread: true, ...curlOpts(true) });
   const viewer = $("#viewer");
@@ -2895,11 +2944,24 @@ const pageEl = n => container.querySelector(`.page[data-page-number="${n}"]`);
    escribir; su diseño se ve recién con el cuaderno cerrado. En la vista de corrido (que no se cierra)
    se ve el diseño, pero tampoco se edita. */
 const innerBackOn = () => !!R.meta?.backMade && (R.viewer?.pagesCount || 0) >= 3;
+// la cara de adentro, dibujada una vez por color y forma de hoja
+const innerUrlCache = {};
+function innerFaceUrl() {
+  const col = R.meta?.innerCol || null, pg = R.meta?.pagePt || [595, 842];
+  const key = col + ":" + Math.round(pg[0]) + "x" + Math.round(pg[1]);
+  if (!innerUrlCache[key]) {
+    const c = document.createElement("canvas"), k = 700 / Math.max(pg[0], pg[1]);
+    c.width = Math.round(pg[0] * k); c.height = Math.round(pg[1] * k);
+    drawInnerCover(c.getContext("2d"), c.width, c.height, col);
+    innerUrlCache[key] = c.toDataURL("image/png");
+  }
+  return innerUrlCache[key];
+}
 function markInnerBack() {
   let css = "";
   if (innerBackOn()) {
     const N = R.viewer.pagesCount, white = R.view?.scroll === 3;
-    css = `#viewer .page[data-page-number="${N}"]::after{content:"";display:block;position:absolute;inset:0;z-index:90;background:${white ? "#fff" : "transparent"};cursor:default}`;
+    css = `#viewer .page[data-page-number="${N}"]::after{content:"";display:block;position:absolute;inset:0;z-index:90;background:${white ? `#fff url(${innerFaceUrl()}) center/100% 100% no-repeat` : "transparent"};cursor:default}`;
   }
   let st = document.getElementById("innerBackCss");
   if (!st) { st = el("style", { id: "innerBackCss" }); document.head.append(st); }
@@ -2908,9 +2970,16 @@ function markInnerBack() {
 // copia de la contratapa vista por dentro: blanca
 function innerSnap(div) {
   const s = snapPage(div);
-  s._white = true;
-  s.append(el("div", { style: "position:absolute;inset:0;background:#fff;z-index:90" }));
+  s._white = true; s._innerCol = R.meta?.innerCol || null;
+  s.append(el("div", { style: `position:absolute;inset:0;background:#fff url(${innerFaceUrl()}) center/100% 100% no-repeat;z-index:90` }));
   return s;
+}
+// el color de adentro sale del diseño de la contratapa, cuando su hoja se dibuja
+function noteInnerColor(pv) {
+  if (!innerBackOn() || pv.id !== R.viewer.pagesCount) return;
+  const cv = pv.div.querySelector("canvas"); if (!cv) return;
+  const col = avgColor(cv);
+  if (col && col !== R.meta.innerCol) { R.meta.innerCol = col; store.putDoc(R.meta); markInnerBack(); }
 }
 // por dentro la contratapa no se dibuja ni se escribe: ninguna herramienta la toma
 document.addEventListener("pointerdown", e => {
@@ -3882,6 +3951,7 @@ async function setMode(mode) {
 function dispatchParam(type, value) { R.bus?.dispatch("switchannotationeditorparams", { source: null, type, value }); }
 
 async function setTool(t) {
+  if (R.tool !== t) endInkSessions();
   R.tool = t;
   if (ZB.on && t !== "pen") zoomBoxToggle(false);
   document.querySelectorAll(".tool[data-tool]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.tool === t)));
@@ -4024,9 +4094,8 @@ function showToolOpts(force = false) {
       onclick: () => { p.stab = (p.stab || 0) > 0 ? 0 : (p.stabLast || 45); store.setPref("tools", R.toolPrefs); showToolOpts(); if (p.stab) toast("El trazo se suaviza mientras escribes: la letra sale más prolija", 3200); } }),
     el("button", { class: "chip", text: "Lupa", "aria-pressed": String(ZB.on),
       onclick: () => { zoomBoxToggle(); showToolOpts(); } }),
-    el("button", { class: "chip", text: "Textura: " + (PEN_TEX.find(x => x[0] === (p.tex || "liso"))?.[1] || "Liso"), "aria-pressed": String(!!p.tex && p.tex !== "liso"),
-      onclick: () => { const i = PEN_TEX.findIndex(x => x[0] === (p.tex || "liso")); p.tex = PEN_TEX[(i + 1) % PEN_TEX.length][0]; store.setPref("tools", R.toolPrefs); showToolOpts();
-        if (p.tex !== "liso") toast("Trazo con textura: " + PEN_TEX.find(x => x[0] === p.tex)[1] + ". Toca de nuevo para cambiarla", 3000); } }),
+    el("button", { class: "chip", text: "Pincel: " + brushName(p.tex) + ((p.taper || 0) > 0 ? " · puntas finas" : ""), "aria-pressed": String((!!p.tex && p.tex !== "liso") || (p.taper || 0) > 0),
+      onclick: () => brushSheet() }),
     (p.stab || 0) > 0 ? el("label", { class: "stab-row" }, el("small", { text: "Suave" }),
       (() => { const r = el("input", { type: "range", min: "10", max: "90", step: "5", value: String(p.stab), "aria-label": "Cuánto se estabiliza el trazo" });
         r.onchange = () => { p.stab = p.stabLast = +r.value; store.setPref("tools", R.toolPrefs); }; return r; })(), el("small", { text: "Más" })) : "");
@@ -4501,7 +4570,7 @@ async function pickStickerFor() {
 }
 const loadImg = src => new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = src; });
 {
-  let st = null, saving = Promise.resolve();
+  let st = null, saving = Promise.resolve(), gfImg = {};
   container.addEventListener("pointerdown", async e => {
     if (R.tool !== "graffiti" || !R.viewer || (e.pointerType === "mouse" && e.button !== 0)) return;
     if (st) { st.cancel(); return; } // segundo dedo: zoom, no grafiti
@@ -4513,7 +4582,8 @@ const loadImg = src => new Promise((ok, no) => { const i = new Image(); i.onload
     pg.append(cv);
     const g = cv.getContext("2d"); g.scale(dpr, dpr);
     const s = p.size / 595 * b.width, gap = s * 1.15;
-    let img = null; if (p.style === "sticker" && p.sticker) img = await loadImg(p.sticker).catch(() => null);
+    // el sticker queda guardado: antes se cargaba de nuevo en cada trazo y el grafiti tardaba en aparecer
+    let img = null; if (p.style === "sticker" && p.sticker) { if (gfImg.src !== p.sticker) gfImg = { src: p.sticker, img: loadImg(p.sticker).catch(() => null) }; img = await gfImg.img; }
     const marks = []; let last = null, acc = 0;
     const put = (x, y) => { const rot = p.style === "punto" || p.style === "corazon" ? 0 : (Math.random() - 0.5) * 0.6; marks.push([x, y, rot]); drawGraffitiMark(g, p.style, x, y, s, p.color, img, rot); };
     const at = ev => [ev.clientX - b.left, ev.clientY - b.top];
@@ -4525,11 +4595,12 @@ const loadImg = src => new Promise((ok, no) => { const i = new Image(); i.onload
       while (acc + d >= gap) { const k = (gap - acc) / d; const nx = last[0] + dx * k, ny = last[1] + dy * k; put(nx, ny); last = [nx, ny]; dx = x - nx; dy = y - ny; d = Math.hypot(dx, dy); acc = 0; }
       acc += d; last = [x, y];
     };
-    const stop = () => { removeEventListener("pointermove", move); removeEventListener("pointerup", up); removeEventListener("pointercancel", up); cv.remove(); st = null; };
+    // el dibujo en vivo se queda en la hoja hasta que el grafiti guardado ya se ve: así no desaparece unos segundos
+    const stop = keep => { removeEventListener("pointermove", move); removeEventListener("pointerup", up); removeEventListener("pointercancel", up); if (!keep) cv.remove(); st = null; };
     const up = async ev => {
       if (ev.pointerId !== e.pointerId) return;
-      stop();
-      if (ev.type === "pointercancel" && marks.length < 3) return;
+      if (ev.type === "pointercancel" && marks.length < 3) { stop(); return; }
+      stop(true);
       // un trazo por vez: el siguiente espera a que este quede guardado
       let done; const prev = saving; saving = new Promise(r => done = r);
       await prev;
@@ -4546,7 +4617,7 @@ const loadImg = src => new Promise((ok, no) => { const i = new Image(); i.onload
       R.ui?.unselectAll?.();
       if (R.tool === "graffiti") await setMode(ED.NONE);
       markDirty();
-      } finally { done(); }
+      } finally { done(); requestAnimationFrame(() => requestAnimationFrame(() => cv.remove())); }
     };
     st = { cancel: () => stop() };
     addEventListener("pointermove", move, { passive: false }); addEventListener("pointerup", up); addEventListener("pointercancel", up);
@@ -4566,9 +4637,13 @@ const loadImg = src => new Promise((ok, no) => { const i = new Image(); i.onload
       isPrimary: src.isPrimary, pressure: src.pressure, buttons: src.buttons, button: src.button, width: src.width, height: src.height, tiltX: src.tiltX, tiltY: src.tiltY });
     (src.target?.isConnected ? src.target : document.elementFromPoint(x, y) || container).dispatchEvent(ev);
   };
+  const down = new Set();
+  window.addEventListener("pointerdown", e => { if (e.isTrusted) down.add(e.pointerId); }, true);
+  for (const t of ["pointerup", "pointercancel"]) window.addEventListener(t, e => { if (e.isTrusted) setTimeout(() => down.delete(e.pointerId), 0); }, true);
   window.addEventListener("pointerdown", e => {
     if (!e.isTrusted || R.tool !== "pen" || !(amount() > 0) || R.toolPrefs.pen?.straight || !e.target.closest?.("#viewer .page")) return;
-    if (ST.id != null) { ST.id = null; ST.s = null; return; } // segundo dedo: zoom
+    // segundo dedo de verdad (zoom): no se estabiliza. Si quedó colgado un trazo viejo, se empieza de cero
+    if (ST.id != null && down.has(ST.id) && ST.id !== e.pointerId) { ST.id = null; ST.s = null; return; }
     ST.id = e.pointerId; ST.s = [e.clientX, e.clientY];
   }, true);
   window.addEventListener("pointermove", e => {
@@ -4586,7 +4661,8 @@ const loadImg = src => new Promise((ok, no) => { const i = new Image(); i.onload
     if (!e.isTrusted || ST.id !== e.pointerId) return;
     const s = ST.s; ST.id = null; ST.s = null;
     if (!s || e.type === "pointercancel") return;
-    e.stopImmediatePropagation(); fire("pointerup", e, s[0], s[1]);
+    // el último punto suavizado y después el levantar real: la herramienta cierra el trazo seguro
+    fire("pointermove", e, s[0], s[1]);
   };
   window.addEventListener("pointerup", end, true); window.addEventListener("pointercancel", end, true);
 }
@@ -4598,6 +4674,79 @@ const PRESS = { ses: null, chain: Promise.resolve() };
 /* texturas del lápiz: grafito, crayón y rayado. La textura se arma con un patrón que crece con la hoja,
    así se ve igual mientras dibujas y en lo guardado (y siempre la misma para ese trazo) */
 const PEN_TEX = [["liso", "Liso"], ["lapiz", "Grafito"], ["crayon", "Crayón"], ["rayado", "Rayado"]];
+/* ---------- pinceles propios: una punta en imagen (PNG, JPG, WebP o SVG) que se estampa a lo largo del trazo.
+   Lo oscuro (o lo que no es transparente) de la imagen es la tinta; se pinta del color elegido. */
+const BRUSHES = { list: [], img: new Map(), tint: new Map() };
+store.getPref("brushes", []).then(v => { BRUSHES.list = Array.isArray(v) ? v : []; for (const b of BRUSHES.list) loadBrushImg(b); });
+function loadBrushImg(b) { const i = new Image(); i.onload = () => { BRUSHES.tint.clear(); }; i.src = b.src; BRUSHES.img.set(b.id, i); }
+const brushName = tex => !tex || tex === "liso" ? "Liso" : tex.startsWith("b:") ? (BRUSHES.list.find(b => "b:" + b.id === tex)?.name || "Propio") : (PEN_TEX.find(x => x[0] === tex)?.[1] || "Liso");
+function brushTip(tex, color) {
+  const id = tex.slice(2), key = id + "|" + color;
+  if (BRUSHES.tint.has(key)) return BRUSHES.tint.get(key);
+  const img = BRUSHES.img.get(id); if (!img?.complete || !img.naturalWidth) return null;
+  const c = document.createElement("canvas"); c.width = img.naturalWidth; c.height = img.naturalHeight;
+  const g = c.getContext("2d"); g.fillStyle = color; g.fillRect(0, 0, c.width, c.height);
+  g.globalCompositeOperation = "destination-in"; g.drawImage(img, 0, 0);
+  BRUSHES.tint.set(key, c); return c;
+}
+/** Convierte la imagen subida en una punta: lo oscuro queda como tinta, lo blanco como transparente. */
+async function makeBrushTip(file) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await loadImg(url), N = 160, sc = N / Math.max(img.naturalWidth || img.width || N, img.naturalHeight || img.height || N);
+    const w = Math.max(8, Math.round((img.naturalWidth || N) * sc)), h = Math.max(8, Math.round((img.naturalHeight || N) * sc));
+    const c = document.createElement("canvas"); c.width = c.height = N; const g = c.getContext("2d");
+    g.drawImage(img, (N - w) / 2, (N - h) / 2, w, h);
+    const d = g.getImageData(0, 0, N, N), a = d.data;
+    let opaque = 0; for (let i = 3; i < a.length; i += 4) if (a[i] > 250) opaque++;
+    const hasAlpha = opaque < (a.length / 4) * 0.97; // con transparencia se usa tal cual; si no, lo oscuro es la tinta
+    for (let i = 0; i < a.length; i += 4) {
+      const lum = (a[i] * 0.299 + a[i + 1] * 0.587 + a[i + 2] * 0.114) / 255;
+      const al = hasAlpha ? a[i + 3] / 255 : 1 - lum;
+      a[i] = a[i + 1] = a[i + 2] = 0; a[i + 3] = Math.round(Math.max(0, Math.min(1, al)) * 255);
+    }
+    g.putImageData(d, 0, 0);
+    return c.toDataURL("image/png");
+  } finally { URL.revokeObjectURL(url); }
+}
+function brushSheet() {
+  const p = R.toolPrefs.pen;
+  const pick = async v => { p.tex = v; await store.setPref("tools", R.toolPrefs); showToolOpts(); brushSheet(); };
+  const up = el("input", { type: "file", accept: "image/png,image/jpeg,image/webp,image/svg+xml,.png,.jpg,.jpeg,.webp,.svg", hidden: true, multiple: true });
+  up.onchange = async () => {
+    for (const f of up.files || []) {
+      try {
+        const src = await makeBrushTip(f), b = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), name: (f.name || "Pincel").replace(/\.[a-z0-9]+$/i, "").slice(0, 24) || "Pincel", src };
+        BRUSHES.list.push(b); loadBrushImg(b); p.tex = "b:" + b.id;
+      } catch (e) { console.warn(e); toast("No pude usar esa imagen como pincel"); }
+    }
+    await store.setPref("brushes", BRUSHES.list); await store.setPref("tools", R.toolPrefs); showToolOpts(); brushSheet();
+  };
+  const cur = p.tex || "liso";
+  const row = (v, label, extra) => el("button", { class: "chip" + (extra ? " has-x" : ""), "aria-pressed": String(cur === v), onclick: e => {
+    if (extra && e.target.closest(".chip-x")) { extra(); return; } pick(v); } },
+    v.startsWith("b:") ? el("img", { class: "brush-ico", src: BRUSHES.list.find(b => "b:" + b.id === v)?.src || "", alt: "" }) : "", el("span", { text: label }),
+    extra ? el("span", { class: "chip-x", role: "button", "aria-label": "Quitar pincel", text: "✕" }) : "");
+  const taper = el("input", { type: "range", min: "0", max: "100", step: "5", value: String(p.taper || 0), "aria-label": "Puntas del trazo" });
+  taper.oninput = () => { p.taper = +taper.value; store.setPref("tools", R.toolPrefs); };
+  taper.onchange = () => showToolOpts();
+  openSheet("Pincel", [
+    el("div", { class: "chips" }, ...PEN_TEX.map(([v, l]) => row(v, l)),
+      ...BRUSHES.list.map(b => row("b:" + b.id, b.name, async () => {
+        const i = BRUSHES.list.indexOf(b); BRUSHES.list.splice(i, 1); lastBrush = { b, i };
+        if (p.tex === "b:" + b.id) p.tex = "liso";
+        await store.setPref("brushes", BRUSHES.list); await store.setPref("tools", R.toolPrefs); showToolOpts(); brushSheet();
+      }))),
+    lastBrush ? el("button", { class: "btn ghost small", onclick: async () => { const { b, i } = lastBrush; lastBrush = null; BRUSHES.list.splice(Math.min(i, BRUSHES.list.length), 0, b); loadBrushImg(b);
+      await store.setPref("brushes", BRUSHES.list); brushSheet(); } }, "Volver a poner " + lastBrush.b.name) : "",
+    el("button", { class: "btn ghost", onclick: () => up.click() }, icon("i-plus"), "Subir pincel"), up,
+    el("p", { class: "muted small-hint", text: "Sube la punta como imagen PNG, JPG, WebP o SVG. Lo oscuro de la imagen es la tinta; si tiene fondo transparente se usa tal cual." }),
+    el("div", { class: "cover-sub" }, "Puntas del trazo"),
+    el("label", { class: "stab-row" }, el("small", { text: "Parejas" }), taper, el("small", { text: "Finas" })),
+    el("p", { class: "muted small-hint", text: "Con puntas finas el trazo empieza y termina más delgado, como con un pincel de verdad." }),
+  ]);
+}
+let lastBrush = null;
 function texTile(kind, color, seed) {
   const N = 96, c = document.createElement("canvas"); c.width = c.height = N;
   const g = c.getContext("2d");
@@ -4618,8 +4767,35 @@ function texTile(kind, color, seed) {
   for (let i = 0; i < 1500; i++) { g.globalAlpha = 0.18 + rnd() * 0.55; g.fillRect(rnd() * N, rnd() * N, 1.3, 1.3); }
   return c;
 }
+/** Cuánto se afina el trazo en cada punto: 1 en el medio, menos hacia las puntas (si se eligió "puntas finas"). */
+function taperOf(st, W, H) {
+  const pts = st.pts, n = pts.length; if (!(st.taper > 0) || n < 2) return null;
+  const d = [0]; for (let i = 1; i < n; i++) d.push(d[i - 1] + Math.hypot((pts[i][0] - pts[i - 1][0]) * W, (pts[i][1] - pts[i - 1][1]) * H));
+  const L = d[n - 1], T = Math.max(1e-6, L * 0.5 * st.taper);
+  return d.map(v => Math.max(0.12, Math.sqrt(Math.min(1, v / T, (L - v) / T))));
+}
 function pressPaint(g, st, W, H, k = 1) {
   const pts = st.pts; if (!pts.length) return;
+  const tf = taperOf(st, W, H), tq = i => tf ? tf[i] : 1;
+  if (st.tex?.startsWith?.("b:")) { // pincel propio: su punta se estampa a lo largo del trazo, del color elegido
+    const tip = brushTip(st.tex, st.color); if (!tip) return;
+    const size = (q, i) => Math.max(1.5 * k, st.base * (0.35 + 1.5 * q) * W * k * 1.6 * tq(i));
+    const put = (x, y, sz, ang) => { g.save(); g.translate(x, y); g.rotate(ang); g.drawImage(tip, -sz / 2, -sz / 2, sz, sz); g.restore(); };
+    let carry = 0;
+    if (pts.length === 1) { put(pts[0][0] * W * k, pts[0][1] * H * k, size(pts[0][2], 0), 0); return; }
+    for (let i = 1; i < pts.length; i++) {
+      const [x0, y0, q0] = pts[i - 1], [x1, y1, q1] = pts[i];
+      const ax = x0 * W * k, ay = y0 * H * k, bx = x1 * W * k, by = y1 * H * k, seg = Math.hypot(bx - ax, by - ay), ang = Math.atan2(by - ay, bx - ax);
+      let t = carry;
+      while (t <= seg) {
+        const u = seg ? t / seg : 0, sz = size(q0 + (q1 - q0) * u, u < 0.5 ? i - 1 : i);
+        put(ax + (bx - ax) * u, ay + (by - ay) * u, sz, ang);
+        t += Math.max(1, sz * 0.22);
+      }
+      carry = t - seg;
+    }
+    return;
+  }
   if (st.tex && st.tex !== "liso") {
     // el trazo entero en su propio lienzo (así los huequitos no tocan otros trazos), pintado con la textura
     const cw = g.canvas.width, ch = g.canvas.height, tmp = document.createElement("canvas"); tmp.width = cw; tmp.height = ch;
@@ -4628,34 +4804,34 @@ function pressPaint(g, st, W, H, k = 1) {
     const pat = tg.createPattern(tile, "repeat"), sc = W * k * (st.tex === "rayado" ? 0.02 : 0.012) / tile.width;
     try { pat.setTransform(new DOMMatrix().scale(sc)); } catch {}
     tg.strokeStyle = tg.fillStyle = pat; tg.lineCap = tg.lineJoin = "round";
-    const wid = q => Math.max(0.8 * k, st.base * (0.35 + 1.3 * q) * W * k * (st.tex === "lapiz" ? 0.8 : 1.15));
+    const wid = (q, i) => Math.max(0.8 * k, st.base * (0.35 + 1.3 * q) * W * k * (st.tex === "lapiz" ? 0.8 : 1.15) * (i == null ? 1 : tq(i)));
     if (pts.length === 1) { tg.beginPath(); tg.arc(pts[0][0] * W * k, pts[0][1] * H * k, wid(pts[0][2]) / 2, 0, 7); tg.fill(); }
     for (let i = 1; i < pts.length; i++) {
       const [x0, y0, q0] = pts[i - 1], [x1, y1, q1] = pts[i];
-      tg.lineWidth = wid((q0 + q1) / 2); tg.beginPath(); tg.moveTo(x0 * W * k, y0 * H * k); tg.lineTo(x1 * W * k, y1 * H * k); tg.stroke();
+      tg.lineWidth = wid((q0 + q1) / 2, i); tg.beginPath(); tg.moveTo(x0 * W * k, y0 * H * k); tg.lineTo(x1 * W * k, y1 * H * k); tg.stroke();
     }
     g.save(); g.setTransform(1, 0, 0, 1, 0, 0); g.drawImage(tmp, 0, 0); g.restore();
     return;
   }
   g.strokeStyle = g.fillStyle = st.color; g.lineCap = g.lineJoin = "round";
-  const wid = q => Math.max(0.6 * k, st.base * (0.2 + 1.6 * q) * W * k);
+  const wid = (q, i) => Math.max(0.6 * k, st.base * (0.2 + 1.6 * q) * W * k * (i == null ? 1 : tq(i)));
   if (pts.length === 1) { g.beginPath(); g.arc(pts[0][0] * W * k, pts[0][1] * H * k, wid(pts[0][2]) / 2, 0, 7); g.fill(); return; }
   for (let i = 1; i < pts.length; i++) {
     const [x0, y0, q0] = pts[i - 1], [x1, y1, q1] = pts[i];
-    g.lineWidth = wid((q0 + q1) / 2); g.beginPath(); g.moveTo(x0 * W * k, y0 * H * k); g.lineTo(x1 * W * k, y1 * H * k); g.stroke();
+    g.lineWidth = wid((q0 + q1) / 2, i); g.beginPath(); g.moveTo(x0 * W * k, y0 * H * k); g.lineTo(x1 * W * k, y1 * H * k); g.stroke();
   }
 }
 {
   container.addEventListener("pointerdown", e => {
     const p = R.toolPrefs.pen, tex = p?.tex && p.tex !== "liso" ? p.tex : null;
     if (R.tool !== "pen" || p?.straight || !R.viewer) return;
-    if (!tex && (e.pointerType !== "pen" || p?.pressure === false)) return;
+    if (!tex && !((p?.taper || 0) > 0) && (e.pointerType !== "pen" || p?.pressure === false)) return;
     if (PRESS.live) { PRESS.live.cancel(); return; } // segundo dedo: zoom, no trazo
     const pg = e.target.closest?.(".page[data-page-number]"); if (!pg) return;
     e.preventDefault(); e.stopImmediatePropagation();
     const pageIndex = +pg.dataset.pageNumber - 1, b = pg.getBoundingClientRect();
     const ptsW = R.viewer.getPageView(pageIndex)?.pdfPage?.view?.[2] || 595;
-    const st = { color: p.color, base: p.size / ptsW, pts: [], tex, seed: (Math.random() * 4e9) | 0 };
+    const st = { color: p.color, base: p.size / ptsW, pts: [], tex, seed: (Math.random() * 4e9) | 0, taper: (p.taper || 0) / 100 };
     const dpr = Math.min(3, devicePixelRatio || 1);
     const cv = el("canvas", { class: "graffiti-live" }); cv.width = Math.round(b.width * dpr); cv.height = Math.round(b.height * dpr); pg.append(cv);
     const g = cv.getContext("2d");
@@ -4663,20 +4839,40 @@ function pressPaint(g, st, W, H, k = 1) {
       const q = ev.pointerType === "pen" && p.pressure !== false && ev.pressure > 0 ? ev.pressure : 0.5;
       st.pts.push([(ev.clientX - b.left) / b.width, (ev.clientY - b.top) / b.height, q]);
     };
-    const redraw = () => { g.clearRect(0, 0, cv.width, cv.height); pressPaint(g, st, b.width, b.height, dpr); };
+    const redraw = () => { g.clearRect(0, 0, cv.width, cv.height); pressPaint(g, st.shapePts ? { ...st, pts: st.shapePts } : st, b.width, b.height, dpr); };
     add(e); redraw();
+    // forma perfecta también con el lápiz óptico: dejas el lápiz quieto y la forma se endereza
+    let still = 0, lastP = [e.clientX, e.clientY];
+    const armShape = () => {
+      clearTimeout(still); if (p.shapes === false) return;
+      still = setTimeout(() => {
+        const scr = st.pts.map(([x, y]) => [x * b.width, y * b.height]);
+        const sh = scr.length >= 6 && perfectShape(scr); if (!sh) return;
+        // la forma con puntos seguidos y la presión pareja del trazo
+        const q = st.pts.reduce((a, t) => a + t[2], 0) / st.pts.length, dense = [];
+        for (let j = 0; j < sh.pts.length; j++) {
+          const [x1, y1] = sh.pts[j]; if (!j) { dense.push([x1 / b.width, y1 / b.height, q]); continue; }
+          const [x0, y0] = sh.pts[j - 1], n = Math.max(1, Math.ceil(Math.hypot(x1 - x0, y1 - y0) / 2));
+          for (let t = 1; t <= n; t++) dense.push([(x0 + (x1 - x0) * t / n) / b.width, (y0 + (y1 - y0) * t / n) / b.height, q]);
+        }
+        st.shapePts = dense; st.shapeKind = sh.kind; redraw(); navigator.vibrate?.(15);
+      }, 550);
+    };
+    armShape();
     try { pg.setPointerCapture?.(e.pointerId); } catch {}
     const move = ev => {
       if (ev.pointerId !== e.pointerId) return; ev.preventDefault(); ev.stopImmediatePropagation();
       const list = ev.getCoalescedEvents?.();
       for (const c of list?.length ? list : [ev]) add(c);
+      if (Math.hypot(ev.clientX - lastP[0], ev.clientY - lastP[1]) > 5) { lastP = [ev.clientX, ev.clientY]; if (st.shapePts) { st.shapePts = null; st.shapeKind = null; } armShape(); }
       redraw();
     };
-    const unlisten = () => { removeEventListener("pointermove", move, true); removeEventListener("pointerup", up, true); removeEventListener("pointercancel", up, true); PRESS.live = null; };
+    const unlisten = () => { clearTimeout(still); removeEventListener("pointermove", move, true); removeEventListener("pointerup", up, true); removeEventListener("pointercancel", up, true); PRESS.live = null; };
     const up = ev => {
       if (ev.pointerId !== e.pointerId) return; ev.stopImmediatePropagation();
       unlisten();
       if (ev.type === "pointercancel" && st.pts.length < 3) { cv.remove(); return; }
+      if (st.shapePts) { st.pts = st.shapePts; const k = st.shapeKind; delete st.shapePts; delete st.shapeKind; toast(k[0].toUpperCase() + k.slice(1), 1200); }
       PRESS.chain = PRESS.chain.then(() => pressCommit(pageIndex, st, b.width / b.height)).catch(err => console.warn(err)).finally(() => cv.remove());
     };
     PRESS.live = { cancel: () => { unlisten(); cv.remove(); } };
@@ -4712,24 +4908,81 @@ async function pressCommit(pageIndex, st, aspect) {
 /* ---------- lupa de escritura (zoom box): un recuadro grande abajo donde escribes con letra chica ----------
    Muestra ampliado un pedazo de la hoja (el marco violeta). Lo que escribes ahí va a ese pedazo,
    más chico y prolijo. Cuando llegas al borde derecho, el marco avanza solo; al final del renglón baja. */
-const ZB = { on: false, page: 0, x: 0.08, y: 0.1, w: 0.34, lineX: 0.08, strokes: [], box: null, frame: null };
+const ZB = { on: false, page: 0, x: 0.08, y: 0.1, w: 0.3, lineX: 0.08, strokes: [], box: null, frame: null, snap: null, snapBusy: false, pos: null };
+const ZB_TOUCH = matchMedia("(pointer: coarse)").matches;
 function zoomBoxToggle(on = !ZB.on) {
   ZB.on = on;
-  if (!on) { ZB.box?.remove(); ZB.frame?.remove(); ZB.box = ZB.frame = null; $("#reader").classList.remove("zb-on"); return; }
+  if (!on) { ZB.box?.remove(); ZB.frame?.remove(); ZB.box = ZB.frame = null; ZB.snap = null; $("#reader").classList.remove("zb-on"); return; }
   if (!R.viewer) return;
   ZB.page = R.viewer.currentPageNumber - 1; ZB.strokes = [];
   const cv = el("canvas", { class: "zb-cv" });
   const btn = (t, l, fn) => el("button", { class: "icon-btn zb-b", "aria-label": l, title: l, onclick: e => { e.preventDefault(); fn(); } }, t);
-  ZB.box = el("div", { class: "zbox", role: "region", "aria-label": "Lupa de escritura" }, cv,
+  // recuadro cuadrado: se arrastra de la barra de arriba y se agranda desde el borde
+  const grip = el("div", { class: "zb-grip", "aria-label": "Mover la lupa" }, el("span", { class: "zb-handle" }));
+  const corner = el("div", { class: "zb-size", "aria-label": "Cambiar el tamaño de la lupa" });
+  ZB.box = el("div", { class: "zbox", role: "region", "aria-label": "Lupa de escritura" }, grip, cv,
     el("div", { class: "zb-bar" },
-      btn("←", "Mover a la izquierda", () => zbMove(-0.5, 0)), btn("→", "Mover a la derecha", () => zbMove(0.5, 0)),
-      btn("↑", "Subir", () => zbMove(0, -0.5)), btn("↓", "Bajar", () => zbMove(0, 0.5)),
       btn("↵", "Renglón nuevo", () => zbNewLine()),
       btn("−", "Ver más hoja", () => zbZoom(1.25)), btn("+", "Ver más grande", () => zbZoom(0.8)),
-      btn("✕", "Cerrar la lupa", () => zoomBoxToggle(false))));
+      btn("✕", "Cerrar la lupa", () => zoomBoxToggle(false))), corner);
   $("#reader").append(ZB.box); $("#reader").classList.add("zb-on");
-  zbDraw(); zbInput(cv);
-  toast("Escribe en el recuadro de abajo: va al marco violeta de la hoja", 3600);
+  if (!ZB.pos) { const s = Math.round(Math.min(380, innerWidth * 0.86, innerHeight * 0.42)); ZB.pos = { s, l: Math.round((innerWidth - s) / 2), t: Math.round(innerHeight - s - 150) }; }
+  zbPlace();
+  zbDrag(grip, (dx, dy, p0) => { ZB.pos.l = p0.l + dx; ZB.pos.t = p0.t + dy; zbPlace(); });
+  zbDrag(corner, (dx, dy, p0) => { ZB.pos.s = Math.max(180, Math.min(innerWidth - 16, innerHeight - 120, p0.s + Math.max(dx, dy))); zbPlace(); zbClamp(); zbDraw(); });
+  zbFrameDrag();
+  zbSnap(); zbDraw(); zbInput(cv);
+  toast(ZB_TOUCH ? "Escribe en la lupa. Con dos dedos la mueves por la hoja; desde la barra de arriba la llevas a otro lugar y desde la esquina la agrandas."
+    : "Escribe en la lupa. Con las flechas del teclado la mueves por la hoja; desde la barra de arriba la llevas a otro lugar y desde la esquina la agrandas.", 6500);
+}
+function zbPlace() {
+  const p = ZB.pos; if (!p || !ZB.box) return;
+  p.s = Math.max(180, Math.min(p.s, innerWidth - 16, innerHeight - 120));
+  p.l = Math.max(8, Math.min(innerWidth - p.s - 8, p.l)); p.t = Math.max(8, Math.min(innerHeight - p.s - 50, p.t));
+  Object.assign(ZB.box.style, { left: p.l + "px", top: p.t + "px", width: p.s + "px", height: p.s + 44 + "px", right: "auto", bottom: "auto" });
+}
+function zbDrag(node, fn) {
+  node.addEventListener("pointerdown", e => {
+    e.preventDefault(); e.stopPropagation(); node.setPointerCapture(e.pointerId);
+    const x0 = e.clientX, y0 = e.clientY, p0 = { ...ZB.pos };
+    const mv = ev => fn(ev.clientX - x0, ev.clientY - y0, p0);
+    const up = () => { node.removeEventListener("pointermove", mv); node.removeEventListener("pointerup", up); node.removeEventListener("pointercancel", up); };
+    node.addEventListener("pointermove", mv); node.addEventListener("pointerup", up); node.addEventListener("pointercancel", up);
+  });
+}
+// el marco violeta de la hoja también se arrastra para elegir qué parte se ve
+function zbFrameDrag() {
+  if (ZB.frameWired) return; ZB.frameWired = true;
+  document.addEventListener("pointerdown", e => {
+    if (!ZB.on || !e.target.closest?.(".zb-frame")) return;
+    e.preventDefault(); e.stopImmediatePropagation();
+    const g = zbGeom(); if (!g) return;
+    const x0 = e.clientX, y0 = e.clientY, zx = ZB.x, zy = ZB.y;
+    const mv = ev => { ev.preventDefault(); ev.stopImmediatePropagation(); ZB.x = zx + (ev.clientX - x0) / g.pr.width; ZB.y = zy + (ev.clientY - y0) / g.pr.height; ZB.lineX = ZB.x; zbClamp(); zbDraw(); };
+    const up = ev => { ev.stopImmediatePropagation(); removeEventListener("pointermove", mv, true); removeEventListener("pointerup", up, true); removeEventListener("pointercancel", up, true); };
+    addEventListener("pointermove", mv, true); addEventListener("pointerup", up, true); addEventListener("pointercancel", up, true);
+  }, true);
+}
+// en la compu, las flechas del teclado mueven la lupa (y no pasan de hoja)
+addEventListener("keydown", e => {
+  if (!ZB.on || typing() || !/^Arrow/.test(e.key)) return;
+  e.preventDefault(); e.stopImmediatePropagation();
+  const st = e.shiftKey ? 0.5 : 0.12;
+  zbMove(e.key === "ArrowLeft" ? -st : e.key === "ArrowRight" ? st : 0, e.key === "ArrowUp" ? -st : e.key === "ArrowDown" ? st : 0);
+}, true);
+addEventListener("resize", () => { if (ZB.on) { zbPlace(); zbSnap(); zbDraw(); } });
+/* copia de la hoja entera (con lo dibujado, las imágenes y lo escrito) en buena resolución:
+   la lupa la amplía, así se ve todo de verdad y no un recuadro blanco */
+function zbSnap() {
+  if (!ZB.on) return;
+  const pg = pageEl(ZB.page + 1); if (!pg) return;
+  const pr = pg.getBoundingClientRect(); if (!pr.width) return;
+  const k = Math.min(5, Math.max(2, 1.6 / ZB.w * Math.min(3, devicePixelRatio || 1) * 0.5));
+  const r = rasterize(pg, pr.width, pr.height, k);
+  const my = ZB.snapSeq = (ZB.snapSeq || 0) + 1;
+  // mientras se termina de copiar, se muestra lo que ya está (los dibujos llegan un instante después)
+  ZB.snap = { canvas: r.canvas, page: ZB.page, k };
+  r.ready.then(() => { if (ZB.snapSeq === my) requestAnimationFrame(zbDraw); });
 }
 function zbGeom() {
   const pg = pageEl(ZB.page + 1), cv = ZB.box?.querySelector(".zb-cv");
@@ -4742,22 +4995,24 @@ function zbGeom() {
 function zbClamp() { const g = zbGeom(); const h = g?.h || 0.1; ZB.x = Math.max(0, Math.min(1 - ZB.w, ZB.x)); ZB.y = Math.max(0, Math.min(1 - h, ZB.y)); }
 function zbMove(dx, dy) { const g = zbGeom(); ZB.x += dx * ZB.w; ZB.y += dy * (g?.h || 0.1); zbClamp(); zbDraw(); }
 function zbNewLine() { const g = zbGeom(); ZB.x = ZB.lineX; ZB.y += (g?.h || 0.1) * 0.85; zbClamp(); zbDraw(); }
-function zbZoom(f) { const cx = ZB.x + ZB.w / 2; ZB.w = Math.max(0.12, Math.min(0.8, ZB.w * f)); ZB.x = cx - ZB.w / 2; zbClamp(); zbDraw(); }
+function zbZoom(f) { const cx = ZB.x + ZB.w / 2; ZB.w = Math.max(0.08, Math.min(0.8, ZB.w * f)); ZB.x = cx - ZB.w / 2; zbClamp(); zbSnap(); zbDraw(); }
 function zbDraw() {
   if (!ZB.on) return;
-  if (R.viewer && R.viewer.currentPageNumber - 1 !== ZB.page) { ZB.page = R.viewer.currentPageNumber - 1; ZB.strokes = []; }
+  if (R.viewer && R.viewer.currentPageNumber - 1 !== ZB.page) { ZB.page = R.viewer.currentPageNumber - 1; ZB.strokes = []; zbSnap(); }
   const g = zbGeom(); if (!g) return;
   const { pg, pr, cr, h } = g, cv = ZB.box.querySelector(".zb-cv"), dpr = Math.min(3, devicePixelRatio || 1);
   cv.width = Math.round(cr.width * dpr); cv.height = Math.round(cr.height * dpr);
   const x = cv.getContext("2d");
   x.fillStyle = "#fff"; x.fillRect(0, 0, cv.width, cv.height);
-  // la hoja (y lo pegado encima) ampliada
-  const src = [pg.querySelector(".canvasWrapper canvas"), ...pg.querySelectorAll(".annotationEditorLayer canvas")].filter(Boolean);
-  for (const c of src) {
-    const r = c.getBoundingClientRect(); if (!r.width) continue;
-    const kx = cv.width / (ZB.w * pr.width), ky = cv.height / (h * pr.height);
-    const dx = (r.left - pr.left - ZB.x * pr.width) * kx, dy = (r.top - pr.top - ZB.y * pr.height) * ky;
-    try { x.drawImage(c, dx, dy, r.width * kx, r.height * ky); } catch {}
+  // la hoja con todo lo que tiene, ampliada
+  const sn = ZB.snap?.page === ZB.page ? ZB.snap.canvas : null;
+  if (sn) {
+    x.imageSmoothingQuality = "high";
+    x.drawImage(sn, ZB.x * sn.width, ZB.y * sn.height, ZB.w * sn.width, h * sn.height, 0, 0, cv.width, cv.height);
+  } else {
+    const base = pg.querySelector(".canvasWrapper canvas");
+    if (base) { const r = base.getBoundingClientRect(), kx = cv.width / (ZB.w * pr.width), ky = cv.height / (h * pr.height);
+      try { x.drawImage(base, (r.left - pr.left - ZB.x * pr.width) * kx, (r.top - pr.top - ZB.y * pr.height) * ky, r.width * kx, r.height * ky); } catch {} }
   }
   // los trazos hechos con la lupa
   x.save(); x.translate(-ZB.x / ZB.w * cv.width, -ZB.y / h * cv.height);
@@ -4767,23 +5022,43 @@ function zbDraw() {
   x.strokeStyle = "rgba(154,114,181,.35)"; x.setLineDash([6 * dpr, 6 * dpr]); x.lineWidth = dpr;
   x.beginPath(); x.moveTo(cv.width * 0.78, 0); x.lineTo(cv.width * 0.78, cv.height); x.stroke();
   // el marco sobre la hoja
-  if (!ZB.frame || ZB.frame.parentElement !== pg) { ZB.frame?.remove(); ZB.frame = el("div", { class: "zb-frame", "aria-hidden": "true" }); pg.append(ZB.frame); }
+  if (!ZB.frame || ZB.frame.parentElement !== pg) { ZB.frame?.remove(); ZB.frame = el("div", { class: "zb-frame", "aria-label": "Lo que se ve en la lupa. Arrástralo para moverlo." }); pg.append(ZB.frame); }
   Object.assign(ZB.frame.style, { left: ZB.x * 100 + "%", top: ZB.y * 100 + "%", width: ZB.w * 100 + "%", height: h * 100 + "%" });
 }
 function zbInput(cv) {
   let st = null, sm = null;
+  const fingers = new Map(); let pan = null;
+  const mid = () => { const v = [...fingers.values()]; return [(v[0][0] + v[1][0]) / 2, (v[0][1] + v[1][1]) / 2, Math.hypot(v[0][0] - v[1][0], v[0][1] - v[1][1])]; };
   const toPage = (ev, g) => [ZB.x + (ev.clientX - g.cr.left) / g.cr.width * ZB.w, ZB.y + (ev.clientY - g.cr.top) / g.cr.height * g.h];
   cv.addEventListener("pointerdown", e => {
+    if (e.pointerType !== "mouse") fingers.set(e.pointerId, [e.clientX, e.clientY]);
+    if (fingers.size === 2) {
+      // segundo dedo: lo que se empezó a escribir no cuenta y se pasa a mover la lupa
+      if (st) { const i = ZB.strokes.indexOf(st); if (i >= 0) ZB.strokes.splice(i, 1); st = null; }
+      const [mx, my, d] = mid(); pan = { mx, my, d, x: ZB.x, y: ZB.y, w: ZB.w };
+      try { cv.setPointerCapture(e.pointerId); } catch {}
+      zbDraw(); return;
+    }
+    if (pan) return;
     if (st) { st = null; zbDraw(); return; }
     const g = zbGeom(); if (!g) return;
     e.preventDefault(); cv.setPointerCapture(e.pointerId);
     const p = R.toolPrefs.pen, ptsW = R.viewer.getPageView(ZB.page)?.pdfPage?.view?.[2] || 595;
-    st = { color: p.color, base: p.size / ptsW, pts: [], tex: p.tex && p.tex !== "liso" ? p.tex : null, seed: (Math.random() * 4e9) | 0, id: e.pointerId };
+    st = { color: p.color, base: p.size / ptsW, pts: [], tex: p.tex && p.tex !== "liso" ? p.tex : null, seed: (Math.random() * 4e9) | 0, id: e.pointerId, taper: (p.taper || 0) / 100 };
     const [fx, fy] = toPage(e, g); sm = [fx, fy];
     st.pts.push([fx, fy, e.pointerType === "pen" && e.pressure > 0 ? e.pressure : 0.5]);
     ZB.strokes.push(st); zbDraw();
   });
   cv.addEventListener("pointermove", e => {
+    if (fingers.has(e.pointerId)) fingers.set(e.pointerId, [e.clientX, e.clientY]);
+    if (pan && fingers.size === 2) {
+      e.preventDefault();
+      const g = zbGeom(); if (!g) return;
+      const [mx, my, d] = mid(), f = pan.d && d ? pan.d / d : 1;
+      ZB.w = Math.max(0.08, Math.min(0.8, pan.w * f));
+      ZB.x = pan.x - (mx - pan.mx) / g.cr.width * ZB.w; ZB.y = pan.y - (my - pan.my) / g.cr.height * g.h;
+      ZB.lineX = ZB.x; zbClamp(); zbDraw(); return;
+    }
     if (!st || e.pointerId !== st.id) return;
     e.preventDefault();
     const g = zbGeom(); if (!g) return;
@@ -4795,13 +5070,15 @@ function zbInput(cv) {
     zbDraw();
   });
   const up = e => {
+    fingers.delete(e.pointerId);
+    if (pan) { if (fingers.size === 0) { pan = null; zbSnap(); } return; }
     if (!st || e.pointerId !== st.id) return;
     const done = st; st = null;
     if (done.pts.length < 2 && e.type === "pointercancel") { ZB.strokes.pop(); zbDraw(); return; }
     const g = zbGeom(), aspect = g ? g.pr.width / g.pr.height : 0.707, page = ZB.page;
     const copy = { ...done, pts: done.pts.slice() };
     PRESS.chain = PRESS.chain.then(() => pressCommit(page, copy, aspect)).catch(err => console.warn(err))
-      .finally(() => { const i = ZB.strokes.indexOf(done); if (i >= 0) ZB.strokes.splice(i, 1); requestAnimationFrame(zbDraw); });
+      .finally(() => { const i = ZB.strokes.indexOf(done); if (i >= 0) ZB.strokes.splice(i, 1); setTimeout(() => { zbSnap(); zbDraw(); }, 120); });
     // al llegar al borde derecho del recuadro, el marco avanza solo
     const lastX = (done.pts[done.pts.length - 1][0] - ZB.x) / ZB.w;
     if (lastX > 0.78) setTimeout(() => {
@@ -5183,6 +5460,13 @@ function erasePieces(pageIndex, path, rad) {
   }
   return out;
 }
+function endInkSessions() {
+  try { for (const pg of document.querySelectorAll("#viewer .page")) R.ui?.getLayer?.(+pg.dataset.pageNumber - 1)?.endDrawingSession?.(); } catch (err) { console.warn(err); }
+  try { R.ui?.currentLayer?.endDrawingSession?.(); } catch {}
+  // al cerrarse, PDF.js deja el trazo elegido (con su recuadro azul): no hace falta
+  const calm = () => { try { R.ui?.unselectAll?.(); } catch {} };
+  calm(); requestAnimationFrame(calm); setTimeout(calm, 60);
+}
 async function applyErase(pageIndex, path, rad) {
   const pieces = erasePieces(pageIndex, path, rad); if (!pieces.length) return false;
   return swapInk(pageIndex, pieces);
@@ -5212,11 +5496,18 @@ container.addEventListener("pointerdown", e => {
   e.stopPropagation(); e.preventDefault();
   const pageIndex = +pageDiv.dataset.pageNumber - 1, pv = R.viewer.getPageView(pageIndex);
   const vp = pv?.viewport; if (!vp) return;
+  // lo recién dibujado todavía no es un trazo hecho (PDF.js lo junta en una "sesión"): se cierra para poder borrarlo ya
+  endInkSessions();
   const box = pageDiv.getBoundingClientRect(), k = box.width / vp.width;
   const rad = R.erase.size, radPx = rad * vp.scale * k;
-  const cv = el("canvas", { class: "erase-trail" }); cv.width = box.width; cv.height = box.height;
-  pageDiv.append(cv); const g = cv.getContext("2d");
-  g.strokeStyle = g.fillStyle = "rgba(120,120,140,.35)"; g.lineCap = g.lineJoin = "round"; g.lineWidth = radPx * 2;
+  // se ve borrado al instante: el rastro se pinta con la hoja limpia de abajo (sin los trazos ni las imágenes)
+  const dpr = Math.min(3, devicePixelRatio || 1);
+  const cv = el("canvas", { class: "erase-trail" }); cv.width = Math.round(box.width * dpr); cv.height = Math.round(box.height * dpr);
+  pageDiv.append(cv); const g = cv.getContext("2d"); g.scale(dpr, dpr);
+  const base = pageDiv.querySelector(".canvasWrapper canvas");
+  let paint = "rgba(255,255,255,1)";
+  try { if (base?.width) { const pat = g.createPattern(base, "no-repeat"); pat.setTransform(new DOMMatrix().scale(box.width / base.width, box.height / base.height)); paint = pat; } } catch {}
+  g.strokeStyle = g.fillStyle = paint; g.lineCap = g.lineJoin = "round"; g.lineWidth = radPx * 2;
   const path = [], screen = [];
   const at = ev => { const x = ev.clientX - box.left, y = ev.clientY - box.top; screen.push([x, y]); path.push(vp.convertToPdfPoint(x / k, y / k));
     g.beginPath(); if (screen.length === 1) { g.arc(x, y, radPx, 0, 7); g.fill(); } else { const [a, b] = screen[screen.length - 2]; g.moveTo(a, b); g.lineTo(x, y); g.stroke(); } };
@@ -5229,11 +5520,11 @@ container.addEventListener("pointerdown", e => {
     ev.stopPropagation(); // que el trazo de abajo no quede seleccionado
     addEventListener("click", eat, { capture: true, once: true }); setTimeout(() => removeEventListener("click", eat, true), 400);
     removeEventListener("pointermove", move, true); removeEventListener("pointerup", up, true); removeEventListener("pointercancel", up, true);
-    // la marca gris del borrador se saca enseguida: si algo fallaba después, quedaba pegada en la hoja
-    cv.remove(); document.querySelectorAll(".erase-trail").forEach(n => n.remove());
+    // lo borrado se sigue viendo borrado mientras se guarda; después se saca el rastro
     let ok = false, ok2 = false;
     try { ok = await applyErase(pageIndex, path, rad); } catch (err) { console.warn(err); }
     try { ok2 = await eraseStampParts(pageIndex, pageDiv, screen, radPx); } catch (err) { console.warn(err); }
+    requestAnimationFrame(() => cv.remove());
     if (ok || ok2) return;
     // un toque sobre una nota, imagen o resaltado lo borra entero, como siempre
     const [x0, y0] = screen[0], [x1, y1] = screen[screen.length - 1];
@@ -5320,19 +5611,51 @@ async function placeImageFile(f0) {
 }
 /* imagen: de los archivos, buscada en internet o pegada (la que copiaste de otra página) */
 async function pasteImage() {
+  // primero se intenta leer directo; en el celu casi nunca se puede, así que se abre un recuadro para pegar
   try {
-    for (const it of await navigator.clipboard.read()) {
+    if (navigator.clipboard?.read) for (const it of await navigator.clipboard.read()) {
       const type = it.types.find(t => t.startsWith("image/"));
       if (type) { const b = await it.getType(type); await placeImageFile(new File([b], "pegada." + (type.split("/")[1] || "png"), { type })); return; }
     }
-    toast("No hay ninguna imagen copiada. Copia una imagen y vuelve a probar.", 4000);
-  } catch { toast("No pude leer lo copiado. En la compu también puedes tocar la hoja y apretar Ctrl + V.", 4500); }
+  } catch {}
+  pasteBox();
+}
+/* recuadro para pegar: se mantiene apretado y se elige Pegar (en la compu, Ctrl + V) */
+function pasteBox() {
+  const box = el("div", { class: "paste-box", contenteditable: "true", inputmode: "none", "aria-label": "Pega la imagen aquí" });
+  const take = async f => { closeSheet(); await placeImageFile(f); };
+  const fromUrl = async src => {
+    try {
+      const b = await (await fetch(src)).blob();
+      if (b.type.startsWith("image/")) return take(new File([b], "pegada." + (b.type.split("/")[1] || "png"), { type: b.type }));
+    } catch {}
+    toast("No pude traer esa imagen. Prueba guardándola y subiéndola desde tus archivos.", 4500);
+  };
+  box.addEventListener("paste", e => {
+    e.preventDefault(); e.stopPropagation();
+    const dt = e.clipboardData;
+    const f = [...(dt?.files || [])].find(x => x.type.startsWith("image/"))
+      || [...(dt?.items || [])].filter(i => i.kind === "file" && i.type.startsWith("image/")).map(i => i.getAsFile()).find(Boolean);
+    if (f) return take(f);
+    const html = dt?.getData("text/html") || "", m = html.match(/<img[^>]+src=["']([^"']+)["']/i);
+    const txt = (dt?.getData("text/plain") || "").trim();
+    const src = m?.[1] || (/^(https?:|data:image\/)/.test(txt) ? txt : "");
+    if (src) return fromUrl(src);
+    toast("Lo copiado no es una imagen", 3000);
+  });
+  // si el teclado mete la imagen como contenido, también se toma
+  box.addEventListener("input", () => { const img = box.querySelector("img"); box.textContent = ""; if (img?.src) fromUrl(img.src); });
+  openSheet("Pegar imagen", [
+    el("p", { class: "muted", text: matchMedia("(hover: hover)").matches ? "Toca el recuadro y aprieta Ctrl + V." : "Mantén apretado el recuadro y toca Pegar." }),
+    box,
+  ]);
+  setTimeout(() => box.focus(), 120);
 }
 function imageMenu() {
   openSheet("Imagen", [
     menuItem("i-image", "De mis archivos", () => $("#imageInput").click(), { sub: "Una foto o imagen de tu dispositivo" }),
     menuItem("i-search", "Buscar en internet", () => imageSearchSheet({ el, openSheet, closeSheet, toast, busy, pick: placeImageFile }), { sub: "Tocas una y va a la hoja, sin descargarla" }),
-    navigator.clipboard?.read ? menuItem("i-image", "Pegar imagen copiada", () => pasteImage(), { sub: "La que copiaste de otra página o app" }) : null,
+    menuItem("i-image", "Pegar imagen copiada", () => pasteImage(), { sub: "La que copiaste de otra página o app" }),
   ]);
 }
 /* Ctrl + V con una imagen copiada la pone en la hoja abierta */
@@ -5435,7 +5758,195 @@ async function fillSlot(pageIndex, slot, g, btn) {
   toast(replaced ? "Foto cambiada" : "Foto lista. Para cambiarla, tócala de nuevo.", 3200);
 }
 /* ---------- agregar: foto, stickers, formas y texto con tipografía ---------- */
-$("#selectBtn").onclick = () => { if (!R.viewer) return; MS.on ? stopMultiSelect() : startMultiSelect(); };
+$("#selectBtn").onclick = () => {
+  if (!R.viewer) return;
+  if (VX.skipClick) { VX.skipClick = false; return; }
+  if (VX.on) { stopVertexEdit(); return; }
+  MS.on ? stopMultiSelect() : startMultiSelect();
+};
+/* mantener apretado Seleccionar: aparece "Selección de vértices" */
+{
+  let t = 0;
+  const b = $("#selectBtn");
+  b.addEventListener("pointerdown", () => { clearTimeout(t); t = setTimeout(() => { VX.skipClick = true; vertexMenu(b); }, 500); });
+  for (const ev of ["pointerup", "pointerleave", "pointercancel"]) b.addEventListener(ev, () => clearTimeout(t));
+  b.addEventListener("contextmenu", e => e.preventDefault());
+}
+function vertexMenu(btn) {
+  document.querySelector(".vx-pop")?.remove();
+  const r = btn.getBoundingClientRect();
+  const pop = el("div", { class: "vx-pop", style: `left:${Math.max(8, r.left + r.width / 2 - 110)}px;bottom:${innerHeight - r.top + 8}px` },
+    el("button", { onclick: () => { pop.remove(); if (VX.on) stopVertexEdit(); startMultiSelect(); } }, icon("i-select"), el("span", { text: "Seleccionar" })),
+    el("button", { onclick: () => { pop.remove(); startVertexEdit(); } }, icon("i-pen"), el("span", { text: "Selección de vértices" })));
+  document.body.append(pop);
+  setTimeout(() => addEventListener("pointerdown", function off(e) { if (!pop.contains(e.target)) { pop.remove(); removeEventListener("pointerdown", off, true); } }, true), 0);
+}
+/* ---------- selección de vértices (como en Illustrator): tocas un trazo, aparecen sus puntos
+   y los arrastras; los puntos de al lado acompañan suave, así la línea no se quiebra ---------- */
+const VX = { on: false, skipClick: false, overlay: null, pill: null, cur: null, drag: null };
+async function startVertexEdit() {
+  if (!R.viewer) return;
+  if (MS.on) await stopMultiSelect();
+  await setTool("type"); await setMode(ED.INK); await setMode(ED.STAMP); await setMode(ED.INK);
+  VX.on = true;
+  document.querySelectorAll(".tool[data-tool]").forEach(b => b.setAttribute("aria-pressed", "false"));
+  $("#selectBtn").setAttribute("aria-pressed", "true");
+  const cr = container.getBoundingClientRect();
+  VX.overlay = el("div", { class: "msel-overlay vx-overlay", style: `left:${cr.left}px;top:${cr.top}px;width:${cr.width}px;height:${cr.height}px` });
+  // grosor del trazo elegido
+  VX.thick = el("input", { type: "range", min: "0.5", max: "40", step: "0.5", "aria-label": "Grosor del trazo" });
+  VX.thick.oninput = () => { const c = VX.cur; if (!c) return; c.width = +VX.thick.value * c.g.vp.scale * c.g.k; vxShow(); };
+  VX.thick.onchange = () => vxSetThickness(+VX.thick.value);
+  VX.thickRow = el("label", { class: "vx-thick", hidden: true }, el("small", { text: "Grosor" }), VX.thick);
+  VX.pill = el("div", { class: "zoom-pill msel-pill", role: "group", "aria-label": "Vértices" },
+    el("span", { class: "wo-hint", text: "Toca un trazo y arrastra sus puntos" }), VX.thickRow,
+    el("button", { class: "zp-fit msel-done", onclick: stopVertexEdit, text: "Listo" }));
+  $("#reader").append(VX.overlay, VX.pill);
+  VX.overlay.addEventListener("pointerdown", vxDown);
+  VX.overlay.addEventListener("pointermove", vxMove);
+  VX.overlay.addEventListener("pointerup", vxUp);
+  VX.overlay.addEventListener("pointercancel", vxUp);
+  VX.overlay.addEventListener("wheel", e => { container.scrollTop += e.deltaY; vxShow(); }, { passive: true });
+}
+async function stopVertexEdit() {
+  if (!VX.on) return;
+  VX.on = false; vxClear();
+  VX.overlay?.remove(); VX.pill?.remove(); VX.overlay = VX.pill = null;
+  $("#selectBtn").setAttribute("aria-pressed", "false");
+  await setTool("type");
+}
+function vxClear() { if (VX.cur?.ed?.div) VX.cur.ed.div.style.visibility = ""; VX.cur = null; VX.overlay?.querySelector(".vx-svg")?.remove(); if (VX.thickRow) VX.thickRow.hidden = true; }
+async function vxSetThickness(v) {
+  const c = VX.cur; if (!c) return;
+  const { vp, k, data, pageIndex } = c.g;
+  const points = c.lines.map(line => Float32Array.from(line.flatMap(([x, y]) => vp.convertToPdfPoint(x / k, y / k))));
+  const ok = await swapInk(pageIndex, [{ ed: c.ed, data: { ...data, thickness: v, id: undefined, isCopy: false, annotationElementId: undefined, paths: { lines: null, points } } }]);
+  if (!ok) { toast("No se pudo cambiar el grosor"); return; }
+  const eds = [...(R.ui.getEditors(pageIndex) || [])].filter(x => x.constructor?._type === "ink"), ed = eds[eds.length - 1];
+  if (VX.cur?.ed?.div) VX.cur.ed.div.style.visibility = "";
+  const g = ed && vxGeom(ed, pageIndex);
+  if (g) { VX.cur = { ...c, ed, g, lines: g.lines.map(l => l.map(p => p.slice())), width: (g.data.thickness || v) * g.vp.scale * g.k }; ed.div.style.visibility = "hidden"; vxShow(); }
+  else vxClear();
+}
+// trazos en pantalla: cada línea del trazo como lista de puntos [x, y] relativos a la hoja
+function vxGeom(ed, pageIndex) {
+  const pv = R.viewer.getPageView(pageIndex), vp = pv?.viewport, pg = pv?.div; if (!vp || !pg) return null;
+  let data; try { data = ed.serialize(true); } catch { return null; }
+  const pts = data?.paths?.points; if (!pts?.length) return null;
+  const box = pg.getBoundingClientRect(), k = box.width / vp.width;
+  const lines = pts.map(arr => { const out = []; for (let i = 0; i + 1 < arr.length; i += 2) { const [x, y] = vp.convertToViewportPoint(arr[i], arr[i + 1]); out.push([x * k, y * k]); } return out; });
+  return { data, lines, box, k, vp, pageIndex };
+}
+function vxFind(x, y) {
+  for (const pg of document.querySelectorAll("#viewer .page")) {
+    const b = pg.getBoundingClientRect(); if (x < b.left || x > b.right || y < b.top || y > b.bottom) continue;
+    const i = +pg.dataset.pageNumber - 1;
+    let best = null;
+    for (const ed of R.ui?.getEditors?.(i) || []) {
+      if (ed.constructor?._type !== "ink" || !ed.div?.isConnected) continue;
+      const g = vxGeom(ed, i); if (!g) continue;
+      for (const [li, line] of g.lines.entries()) for (const [px, py] of line) {
+        const d = Math.hypot(px + b.left - x, py + b.top - y);
+        if (d < 22 && (!best || d < best.d)) best = { d, ed, g, li };
+      }
+    }
+    return best;
+  }
+  return null;
+}
+// puntos para agarrar: uno cada tanto a lo largo del trazo, y siempre las puntas y las esquinas
+function vxHandles(line) {
+  const out = [0]; let acc = 0;
+  for (let i = 1; i < line.length; i++) {
+    acc += Math.hypot(line[i][0] - line[i - 1][0], line[i][1] - line[i - 1][1]);
+    const corner = i < line.length - 1 && (() => {
+      const a1 = Math.atan2(line[i][1] - line[i - 1][1], line[i][0] - line[i - 1][0]), a2 = Math.atan2(line[i + 1][1] - line[i][1], line[i + 1][0] - line[i][0]);
+      let t = Math.abs(a2 - a1); if (t > Math.PI) t = 2 * Math.PI - t; return t > 0.9; })();
+    if (acc > 26 || corner) { out.push(i); acc = 0; }
+  }
+  if (out[out.length - 1] !== line.length - 1) out.push(line.length - 1);
+  return out;
+}
+function vxShow() {
+  const c = VX.cur; if (!c) return;
+  VX.overlay.querySelector(".vx-svg")?.remove();
+  const o = VX.overlay.getBoundingClientRect(), b = c.ed.parent?.div?.closest(".page")?.getBoundingClientRect() || c.g.box;
+  const ns = "http://www.w3.org/2000/svg", svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("class", "vx-svg"); Object.assign(svg.style, { left: b.left - o.left + "px", top: b.top - o.top + "px", width: b.width + "px", height: b.height + "px" });
+  const s = b.width / c.g.box.width;
+  for (const line of c.lines) {
+    const pth = document.createElementNS(ns, "polyline");
+    pth.setAttribute("points", line.map(([x, y]) => `${x * s},${y * s}`).join(" "));
+    pth.setAttribute("class", "vx-path"); pth.style.strokeWidth = Math.max(1, c.width * s) + "px"; pth.style.stroke = c.color;
+    svg.append(pth);
+  }
+  c.lines.forEach((line, li) => vxDup(c, li) ? null : vxHandles(line).forEach(i => {
+    const h = document.createElementNS(ns, "rect"), [x, y] = line[i];
+    h.setAttribute("x", x * s - 5); h.setAttribute("y", y * s - 5); h.setAttribute("width", 10); h.setAttribute("height", 10);
+    h.setAttribute("class", "vx-h" + (VX.drag && VX.drag.li === li && VX.drag.i === i ? " on" : ""));
+    svg.append(h);
+  }));
+  VX.overlay.append(svg);
+}
+// PDF.js a veces guarda la misma línea dos veces: se muestra una sola y se mueven juntas
+function vxDup(c, li) {
+  const a = c.g.lines[li];
+  return c.g.lines.slice(0, li).some(b => Math.hypot(a[0][0] - b[0][0], a[0][1] - b[0][1]) < 1 && Math.hypot(a[a.length - 1][0] - b[b.length - 1][0], a[a.length - 1][1] - b[b.length - 1][1]) < 1);
+}
+function vxDown(e) {
+  VX.overlay.setPointerCapture(e.pointerId);
+  const c = VX.cur;
+  if (c) {
+    // ¿un punto del trazo elegido?
+    const b = c.ed.parent?.div?.closest(".page")?.getBoundingClientRect() || c.g.box, s = b.width / c.g.box.width;
+    let hit = null;
+    c.lines.forEach((line, li) => vxDup(c, li) ? null : vxHandles(line).forEach(i => { const d = Math.hypot(line[i][0] * s + b.left - e.clientX, line[i][1] * s + b.top - e.clientY); if (d < 18 && (!hit || d < hit.d)) hit = { d, li, i }; }));
+    if (hit) { VX.drag = { ...hit, x: e.clientX, y: e.clientY, s, orig: c.lines.map(l => l.map(p => p.slice())) }; vxShow(); return; }
+  }
+  const f = vxFind(e.clientX, e.clientY);
+  vxClear();
+  if (!f) return;
+  const p0 = R.toolPrefs.pen;
+  VX.cur = { ed: f.ed, g: f.g, lines: f.g.lines.map(l => l.map(p => p.slice())), color: f.g.data.color ? `rgb(${f.g.data.color.join(",")})` : p0.color,
+    width: (f.g.data.thickness || p0.size) * f.g.vp.scale * f.g.k };
+  f.ed.div.style.visibility = "hidden";
+  if (VX.thickRow) { VX.thickRow.hidden = false; VX.thick.value = String(f.g.data.thickness || p0.size); }
+  vxShow();
+}
+function vxMove(e) {
+  const d = VX.drag, c = VX.cur; if (!d || !c) return;
+  const dx = (e.clientX - d.x) / d.s, dy = (e.clientY - d.y) / d.s;
+  // los puntos cercanos acompañan con menos fuerza (como arrastrar un ancla con sus manejadores)
+  const line = d.orig[d.li], R0 = 34;
+  let acc = 0; const dist = line.map(() => 0);
+  for (let i = d.i + 1; i < line.length; i++) { acc += Math.hypot(line[i][0] - line[i - 1][0], line[i][1] - line[i - 1][1]); dist[i] = acc; }
+  acc = 0; for (let i = d.i - 1; i >= 0; i--) { acc += Math.hypot(line[i][0] - line[i + 1][0], line[i][1] - line[i + 1][1]); dist[i] = acc; }
+  const wOf = i => dist[i] < R0 ? (1 + Math.cos(Math.PI * dist[i] / R0)) / 2 : 0;
+  c.lines[d.li] = line.map(([x, y], i) => { const w = wOf(i); return [x + dx * w, y + dy * w]; });
+  // las copias de la misma línea acompañan: cada punto toma el peso del punto más cercano
+  const same = (a, b) => Math.hypot(a[0][0] - b[0][0], a[0][1] - b[0][1]) < 1 && Math.hypot(a[a.length - 1][0] - b[b.length - 1][0], a[a.length - 1][1] - b[b.length - 1][1]) < 1;
+  d.orig.forEach((other, li) => {
+    if (li === d.li || !same(line, other)) return;
+    c.lines[li] = other.map(([x, y]) => { let bi = 0, bd = Infinity; line.forEach(([px, py], i) => { const q = (px - x) ** 2 + (py - y) ** 2; if (q < bd) { bd = q; bi = i; } }); const w = wOf(bi); return [x + dx * w, y + dy * w]; });
+  });
+  vxShow();
+}
+async function vxUp() {
+  const d = VX.drag, c = VX.cur; VX.drag = null;
+  if (!d || !c) return;
+  const moved = c.lines[d.li].some((p, i) => Math.abs(p[0] - d.orig[d.li][i][0]) + Math.abs(p[1] - d.orig[d.li][i][1]) > 0.5);
+  if (!moved) { vxShow(); return; }
+  const { vp, k, data, pageIndex } = c.g;
+  const points = c.lines.map(line => Float32Array.from(line.flatMap(([x, y]) => vp.convertToPdfPoint(x / k, y / k))));
+  const ok = await swapInk(pageIndex, [{ ed: c.ed, data: { ...data, id: undefined, isCopy: false, annotationElementId: undefined, paths: { lines: null, points } } }]);
+  if (!ok) { toast("No se pudo mover ese punto"); return; }
+  // el trazo nuevo queda elegido para seguir moviendo puntos
+  const eds = [...(R.ui.getEditors(pageIndex) || [])].filter(x => x.constructor?._type === "ink");
+  const ed = eds[eds.length - 1];
+  if (VX.cur?.ed?.div) VX.cur.ed.div.style.visibility = "";
+  if (ed) { const g = vxGeom(ed, pageIndex); if (g) { VX.cur = { ...c, ed, g, lines: g.lines.map(l => l.map(p => p.slice())) }; ed.div.style.visibility = "hidden"; vxShow(); return; } }
+  vxClear();
+}
 $("#insertBtn").onclick = () => { if (R.viewer) { if (MS.on) stopMultiSelect(); addMenu(); } };
 /** Elige un archivo .ttf/.otf/.woff, lo suma a las letras y devuelve la letra nueva (o null). */
 function pickMyFont() {
@@ -5601,6 +6112,28 @@ async function fillFrame(mark) {
 /* ---------- mis plantillas: una hoja tuya guardada para volver a agregarla ----------
    Se guarda tal cual (con lo dibujado y escrito) y aparece en Agregar hojas. */
 let MY_TPL = []; store.getPref("myTemplates", []).then(v => { MY_TPL = Array.isArray(v) ? v : []; });
+// los PDF que insertas pueden quedar también como plantillas (se recuerda la elección)
+let KEEP_TPL = false; store.getPref("keepPdfTpl", false).then(v => { KEEP_TPL = !!v; });
+function keepTplRow() {
+  const i = el("input", { type: "checkbox" }); i.checked = KEEP_TPL;
+  i.onchange = () => { KEEP_TPL = i.checked; store.setPref("keepPdfTpl", KEEP_TPL); };
+  return el("label", { class: "check-row" }, i, el("span", { text: "Guardar los PDF que inserte en Mis plantillas" }));
+}
+/** Guarda un PDF entero como plantilla (todas sus hojas se agregan juntas). */
+async function addTemplateFromPdf(bytes, name) {
+  if (MY_TPL.some(t => t.src === name && t.size === bytes.length)) return; // ya estaba
+  const id = store.newId();
+  await store.putFile("tpl:" + id, bytes.slice());
+  const t = pdfjsLib.getDocument({ ...DOC_OPTS, data: bytes.slice() });
+  let thumb = "", pages = 1;
+  try { const doc = await t.promise; pages = doc.numPages; thumb = await renderThumb(await doc.getPage(1), 220); } finally { t.destroy(); }
+  MY_TPL = [...MY_TPL, { id, name: (name || "Mi plantilla").replace(/\.pdf$/i, "").slice(0, 40), thumb, src: name, size: bytes.length, ...(pages > 1 ? { pages } : {}) }];
+  await store.setPref("myTemplates", MY_TPL);
+}
+async function keepPdfsAsTemplates(files) {
+  if (!KEEP_TPL || !files?.length) return;
+  for (const f of files) { try { await addTemplateFromPdf(new Uint8Array(await f.arrayBuffer()), f.name); } catch (e) { console.warn(e); } }
+}
 async function saveAsTemplate(n) {
   const name = await ask("Guardar como plantilla", { label: "Nombre de la plantilla", value: "Mi plantilla " + (MY_TPL.length + 1), ok: "Guardar" });
   if (!name) return;
@@ -5627,8 +6160,17 @@ function myTemplatesSheet(back) {
       if (!await confirmBox(`¿Borrar "${t.name}"?`, "Las hojas que ya agregaste con ella quedan.", "Borrar", true)) { myTemplatesSheet(back); return; }
       MY_TPL = MY_TPL.filter(x => x.id !== t.id); await store.setPref("myTemplates", MY_TPL); await store.deleteFile("tpl:" + t.id).catch(() => {});
       myTemplatesSheet(back); } }, icon("i-trash"))))
-    : [el("p", { class: "muted", text: "Todavía no guardaste plantillas. En una hoja, toca ⋯ y Guardar como plantilla." })];
-  openSheet("Mis plantillas", [...body(), back ? el("div", { class: "row end" }, el("button", { class: "btn ghost small", text: "Volver", onclick: back })) : null]);
+    : [el("p", { class: "muted", text: "Todavía no guardaste plantillas. En una hoja, toca ⋯ y Guardar como plantilla, o sube un PDF." })];
+  const up = el("input", { type: "file", accept: "application/pdf,.pdf", multiple: true, hidden: true });
+  up.onchange = async () => {
+    const files = [...up.files]; if (!files.length) return;
+    busy(true, "Guardando la plantilla…");
+    try { for (const f of files) await addTemplateFromPdf(new Uint8Array(await f.arrayBuffer()), f.name); toast(files.length === 1 ? "Plantilla guardada" : files.length + " plantillas guardadas"); }
+    catch (e) { console.error(e); toast("No se pudo: " + e.message, 4000); }
+    finally { busy(false); myTemplatesSheet(back); }
+  };
+  openSheet("Mis plantillas", [...body(), el("button", { class: "btn ghost small", onclick: () => up.click() }, icon("i-file"), "Subir un PDF como plantilla"), up,
+    back ? el("div", { class: "row end" }, el("button", { class: "btn ghost small", text: "Volver", onclick: back })) : null]);
 }
 
 /* ---------- bloques: el dibujo de una plantilla para sumar a cualquier hoja ----------
@@ -6070,7 +6612,9 @@ function moveDrag(cx, cy) {
    con los bordes y centros de lo demás que hay en la hoja y con las guías de la regla */
 function smartSnap(d, nx, ny) {
   const ed = d.ed, w = ed.width, h = ed.height, tolX = 6 / d.pw, tolY = 6 / d.ph;
-  const cX = [0.5], cY = [0.5];
+  if (R.meta?.smart === false) { drawSmartGuides(null); return [nx, ny]; }
+  const cX = [0, 0.5, 1], cY = [0, 0.5, 1];
+  const lay = layoutLines(ed.pageIndex); if (lay) { cX.push(...lay.xs); cY.push(...lay.ys); }
   for (const o of R.ui?.getEditors?.(ed.pageIndex) || []) {
     if (o === ed || !o.width || o.isEmpty?.()) continue;
     cX.push(o.x, o.x + o.width / 2, o.x + o.width); cY.push(o.y, o.y + o.height / 2, o.y + o.height);
@@ -6553,6 +7097,7 @@ $("#moreBtn").onclick = () => {
     menuItem("i-export", "Exportar", () => exportSheet(), { sub: "PDF, compartir, imprimir o como imagen" }),
     menuItem("i-side", "Hojas", () => sheetsMenu(), { sub: "Ordenar, separar, unir, portada y sangrado" }),
     menuItem("i-palette", "Apariencia", () => looksMenu(), { sub: "Color, modo noche, papel y casillas para tipear" }),
+    menuItem("i-side", "Reglas, guías y márgenes", () => guidesSheet(), { sub: guidesSub() }),
     menuItem("i-type", "Leer en voz alta", () => readAloud(), { sub: "Lee desde esta hoja y sigue con las demás" }),
     (R.meta.cards || []).length ? menuItem("i-card", "Repasar tarjetas", () => reviewCards(), { sub: `${R.meta.cards.length} tarjeta${R.meta.cards.length === 1 ? "" : "s"} en este cuaderno` }) : null,
     menuItem("i-search", "Traducir", () => translatePage(), { sub: "Lo que marcaste o lo que escribiste en esta hoja" }),
@@ -6598,9 +7143,7 @@ function looksMenu() {
     menuItem("i-palette", v.warm ? "Papel blanco" : "Papel cálido", () => setView({ warm: !v.warm }), { sub: v.warm ? "Vuelve al blanco de siempre" : "Un tono crema que cansa menos la vista" }),
     menuItem("i-type", v.showFields ? "Ocultar las casillas para tipear" : "Mostrar las casillas para tipear", () => setView({ showFields: !v.showFields }),
       { sub: v.showFields ? "La agenda se ve más limpia" : "Marca en lila dónde puedes escribir" }),
-    menuItem("i-side", RULER.on ? "Ocultar la regla" : "Ver la regla", () => { closeSheet(); setRulers(!RULER.on); },
-      { sub: RULER.on ? "Arrastra desde la regla para sacar guías" : "Arriba y al costado de la hoja, con guías para alinear" }),
-    menuItem("i-side", "Medida de la regla", () => rulerUnitSheet(), { sub: RULER_UNITS.find(u => u[0] === RULER.unit)[1] }),
+    menuItem("i-side", "Reglas, guías y márgenes", () => guidesSheet(), { sub: guidesSub() }),
   ]);
 }
 /* ---------- regla y guías ----------
@@ -6608,17 +7151,89 @@ function looksMenu() {
    regla sale una guía; se mueve desde su marquita en la regla y se borra llevándola afuera.
    Las guías son del cuaderno (valen para todas las hojas) y lo que se mueve se pega a ellas. */
 const RULER_UNITS = [["cm", "Centímetros", 72 / 2.54, 1, 10], ["mm", "Milímetros", 72 / 25.4, 10, 5], ["in", "Pulgadas", 72, 1, 8], ["px", "Píxeles", 72 / 96, 100, 10]];
-const RULER = { on: false, unit: "cm" };
-store.getPref("ruler", null).then(v => { if (v) Object.assign(RULER, v); if (RULER.on) requestAnimationFrame(drawAllRulers); });
-async function setRulers(on) { RULER.on = on; await store.setPref("ruler", { ...RULER }); drawAllRulers(); }
+const RULER = { on: false, unit: "cm", globalOn: null };
+store.getPref("ruler", null).then(v => { if (v) { RULER.unit = v.unit || "cm"; RULER.globalOn = !!v.on; } });
+async function setRulers(on) {
+  RULER.on = on;
+  if (R.meta) { R.meta.ruler = on; await store.putDoc(R.meta); }
+  await store.setPref("ruler", { unit: RULER.unit, on: RULER.globalOn ?? false });
+  drawAllRulers();
+}
 function rulerUnitSheet() {
   openSheet("Medida de la regla", RULER_UNITS.map(([k, t]) => menuItem("i-side", t, async () => {
-    RULER.unit = k; if (!RULER.on) RULER.on = true; await store.setPref("ruler", { ...RULER }); closeSheet(); drawAllRulers();
+    RULER.unit = k; closeSheet(); await setRulers(true);
   }, { on: RULER.unit === k })));
 }
 function drawAllRulers() {
-  document.querySelectorAll("#viewer .page[data-page-number]").forEach(p => drawRuler(p));
+  document.querySelectorAll("#viewer .page[data-page-number]").forEach(p => { drawRuler(p); drawLayout(p); });
 }
+/* ---------- márgenes, columnas y filas de la hoja (como en InDesign) ----------
+   Se guardan en puntos en cada cuaderno y se ven como líneas de color que no salen al exportar.
+   Las hojas de la derecha tienen el margen interior a la izquierda (del lado del lomo). */
+const CM = 72 / 2.54, LAYOUT0 = { on: false, top: 1.5 * CM, bottom: 1.5 * CM, inside: 1.5 * CM, outside: 1.5 * CM, cols: 1, colGap: 0.5 * CM, rows: 1, rowGap: 0.5 * CM };
+const layoutOf = () => ({ ...LAYOUT0, ...(R.meta?.layout || {}) });
+function layoutLines(pageIndex) {
+  const L = layoutOf(); if (!L.on || !R.viewer) return null;
+  const view = R.viewer.getPageView(pageIndex)?.pdfPage?.view; if (!view) return null;
+  const W = view[2] - view[0], H = view[3] - view[1], right = (pageIndex + 1) % 2 === 1;
+  const l = (right ? L.inside : L.outside) / W, r = 1 - (right ? L.outside : L.inside) / W, t = L.top / H, b = 1 - L.bottom / H;
+  const xs = [l, r], ys = [t, b], cols = [], rows = [];
+  const cg = L.colGap / W, rg = L.rowGap / H, cw = (r - l - cg * (L.cols - 1)) / L.cols, rh = (b - t - rg * (L.rows - 1)) / L.rows;
+  for (let i = 0; i < L.cols; i++) { const x0 = l + i * (cw + cg); cols.push([x0, x0 + cw]); if (i) xs.push(x0); if (i < L.cols - 1) xs.push(x0 + cw); }
+  for (let i = 0; i < L.rows; i++) { const y0 = t + i * (rh + rg); rows.push([y0, y0 + rh]); if (i) ys.push(y0); if (i < L.rows - 1) ys.push(y0 + rh); }
+  return { l, r, t, b, xs, ys, cols, rows };
+}
+function drawLayout(pageDiv) {
+  pageDiv.querySelector(":scope > .layout-grid")?.remove();
+  const g = layoutLines(+pageDiv.dataset.pageNumber - 1); if (!g) return;
+  const NS = "http://www.w3.org/2000/svg", svg = document.createElementNS(NS, "svg");
+  svg.setAttribute("class", "layout-grid"); svg.setAttribute("viewBox", "0 0 1 1"); svg.setAttribute("preserveAspectRatio", "none");
+  const ln = (x1, y1, x2, y2, cls) => { const e = document.createElementNS(NS, "line"); Object.entries({ x1, y1, x2, y2 }).forEach(([k, v]) => e.setAttribute(k, v)); e.setAttribute("class", cls); svg.append(e); };
+  for (const [x0, x1] of g.cols) if (g.cols.length > 1) { ln(x0, g.t, x0, g.b, "lg-col"); ln(x1, g.t, x1, g.b, "lg-col"); }
+  for (const [y0, y1] of g.rows) if (g.rows.length > 1) { ln(g.l, y0, g.r, y0, "lg-row"); ln(g.l, y1, g.r, y1, "lg-row"); }
+  ln(g.l, g.t, g.r, g.t, "lg-m"); ln(g.l, g.b, g.r, g.b, "lg-m"); ln(g.l, g.t, g.l, g.b, "lg-m"); ln(g.r, g.t, g.r, g.b, "lg-m");
+  pageDiv.append(svg);
+}
+const guidesSub = () => [RULER.on ? "Regla en " + RULER_UNITS.find(u => u[0] === RULER.unit)[1].toLowerCase() : "Sin regla",
+  layoutOf().on ? "con márgenes" : null, R.meta?.smart === false ? "sin guías inteligentes" : null].filter(Boolean).join(", ");
+/** Hoja de reglas, guías y márgenes de este cuaderno. */
+function guidesSheet() {
+  const L = layoutOf(), [, unitName, ptPer] = RULER_UNITS.find(u => u[0] === RULER.unit);
+  const toU = pt => Math.round(pt / ptPer * 100) / 100, toPt = v => Math.max(0, +v || 0) * ptPer;
+  const num = (v, step = "0.1") => el("input", { type: "number", min: "0", step, value: String(v), inputmode: "decimal" });
+  const chk = (on, txt) => { const i = el("input", { type: "checkbox" }); i.checked = on; return [i, el("label", { class: "check-row" }, i, el("span", { text: txt }))]; };
+  const [rulerI, rulerRow] = chk(RULER.on, "Ver la regla arriba y al costado");
+  const [smartI, smartRow] = chk(R.meta?.smart !== false, "Guías inteligentes al mover o insertar algo");
+  const [layI, layRow] = chk(L.on, "Márgenes, columnas y filas en las hojas");
+  const unitChips = el("div", { class: "chips" }, ...RULER_UNITS.map(([k, t]) => el("button", { class: "chip", "aria-pressed": String(k === RULER.unit), text: t,
+    onclick: async () => { RULER.unit = k; await store.setPref("ruler", { unit: k, on: RULER.globalOn ?? false }); save(); guidesSheet(); } })));
+  const f = { top: num(toU(L.top)), bottom: num(toU(L.bottom)), inside: num(toU(L.inside)), outside: num(toU(L.outside)),
+    cols: num(L.cols, "1"), colGap: num(toU(L.colGap)), rows: num(L.rows, "1"), rowGap: num(toU(L.rowGap)) };
+  const cell = (label, inp) => el("label", { class: "lg-cell" }, el("span", { text: label }), inp);
+  const grid = el("div", { class: "lg-form" },
+    el("div", { class: "cover-sub" }, "Márgenes (" + unitName.toLowerCase() + ")"),
+    el("div", { class: "lg-row4" }, cell("Arriba", f.top), cell("Abajo", f.bottom), cell("Interior", f.inside), cell("Exterior", f.outside)),
+    el("div", { class: "cover-sub" }, "Columnas"),
+    el("div", { class: "lg-row4" }, cell("Cantidad", f.cols), cell("Medianil", f.colGap)),
+    el("div", { class: "cover-sub" }, "Filas"),
+    el("div", { class: "lg-row4" }, cell("Cantidad", f.rows), cell("Medianil", f.rowGap)));
+  const save = async () => {
+    if (!R.meta) return;
+    R.meta.layout = { on: layI.checked, top: toPt(f.top.value), bottom: toPt(f.bottom.value), inside: toPt(f.inside.value), outside: toPt(f.outside.value),
+      cols: Math.max(1, Math.min(24, Math.round(+f.cols.value || 1))), colGap: toPt(f.colGap.value), rows: Math.max(1, Math.min(24, Math.round(+f.rows.value || 1))), rowGap: toPt(f.rowGap.value) };
+    R.meta.smart = smartI.checked;
+    grid.classList.toggle("off", !layI.checked);
+    RULER.on = rulerI.checked; R.meta.ruler = RULER.on;
+    await store.putDoc(R.meta); drawAllRulers();
+  };
+  for (const i of [rulerI, smartI, layI, ...Object.values(f)]) i.addEventListener("input", save);
+  grid.classList.toggle("off", !L.on);
+  openSheet("Reglas, guías y márgenes", [rulerRow, el("div", { class: "cover-sub" }, "Medida"), unitChips, smartRow, layRow, grid,
+    el("p", { class: "muted small-hint", text: "Arrastra desde la regla para sacar una guía; para borrarla, llévala de vuelta a la regla. Las líneas no salen al exportar ni al imprimir." }),
+    (R.meta?.guides || []).length ? el("button", { class: "btn ghost small", onclick: async () => { clearedGuides = R.meta.guides; R.meta.guides = []; await store.putDoc(R.meta); drawAllRulers(); guidesSheet(); } }, "Borrar las guías")
+      : clearedGuides?.length ? el("button", { class: "btn ghost small", onclick: async () => { R.meta.guides = clearedGuides; clearedGuides = null; await store.putDoc(R.meta); drawAllRulers(); guidesSheet(); } }, "Volver a poner las guías") : null]);
+}
+let clearedGuides = null;
 function drawRuler(pageDiv) {
   pageDiv.querySelectorAll(":scope > .ruler, :scope > .ruler-guide").forEach(n => n.remove());
   if (!RULER.on || !R.viewer) return;
@@ -7396,6 +8011,7 @@ function addPagesSheet(where = "after") {
     } }, "Agregar")),
     group("También puedes agregar",
       other("i-file", "Páginas de otro PDF", "Por ejemplo hojas extra de tu agenda", () => $("#insertPdfInput").click()),
+      keepTplRow(),
       other("i-image", "Imágenes como hojas", "Una o varias a la vez. Si es una, la puedes recortar", () => $("#imagePageInput").click()),
       menuItem("i-book", `Copia en blanco de la página ${n}`, () => copyTimes(n, "duplicateBlank"), { sub: "Para seguir escribiendo en la misma plantilla" })),
   ]);
@@ -7492,7 +8108,8 @@ $("#insertPdfInput").onchange = async e => {
   const f = e.target.files[0]; e.target.value = ""; if (!f || !R.viewer) return;
   const other = new Uint8Array(await f.arrayBuffer());
   const at = insertAfter ?? R.viewer.currentPageNumber - 1; insertAfter = null;
-  runPageOp("insertPdf", [other], at + 2, res => `${res.count} página${res.count === 1 ? "" : "s"} insertada${res.count === 1 ? "" : "s"}`, at);
+  runPageOp("insertPdf", [other], at + 2, res => `${res.count} página${res.count === 1 ? "" : "s"} insertada${res.count === 1 ? "" : "s"}` + (KEEP_TPL ? ". También quedó en Mis plantillas" : ""), at);
+  keepPdfsAsTemplates([f]);
 };
 /* una imagen se pasa a PNG o JPG (lo que entiende el PDF); las grandes se achican a 2480 px */
 async function pageImage(f0) {

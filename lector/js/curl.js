@@ -56,10 +56,6 @@ export function makeCurl({ front, under, rect, corner = "bottom", host = documen
   if (backPage) {
     // el dorso es la hoja siguiente: se espeja de antemano para que, doblada, se lea derecha
     const bp = mk("curl-backpage", back); bp.append(pv(backPage));
-  } else {
-    const ghost = front.cloneNode(true);
-    copyState(front, ghost);
-    const gh = mk("curl-ghost", back); gh.append(pv(ghost));
   }
   const fshade = mk("curl-fshade", back);
   host.append(root);
@@ -157,6 +153,41 @@ function copyState(from, to) {
   });
 }
 /* copia de una hoja del visor, con lo que tiene dibujado y escrito */
+/* contratapa por dentro, como una tapa de verdad: del color de la contratapa, con el borde donde
+   la tela se dobla hacia adentro y la bisagra junto al lomo (a la izquierda) */
+export function drawInnerCover(g, w, h, col) {
+  const u = Math.min(w, h);
+  g.fillStyle = col || "#fff"; g.fillRect(0, 0, w, h);
+  if (!col) return;
+  // sombra del lomo
+  let gr = g.createLinearGradient(0, 0, w * 0.035, 0);
+  gr.addColorStop(0, "rgba(0,0,0,.22)"); gr.addColorStop(1, "rgba(0,0,0,0)");
+  g.fillStyle = gr; g.fillRect(0, 0, w * 0.035, h);
+  // bisagra: una canaleta que baja junto al lomo
+  const hx = w * 0.055, hw = w * 0.03;
+  gr = g.createLinearGradient(hx - hw / 2, 0, hx + hw / 2, 0);
+  gr.addColorStop(0, "rgba(0,0,0,0)"); gr.addColorStop(0.42, "rgba(0,0,0,.16)"); gr.addColorStop(0.55, "rgba(255,255,255,.10)"); gr.addColorStop(1, "rgba(0,0,0,0)");
+  g.fillStyle = gr; g.fillRect(hx - hw / 2, 0, hw, h);
+  // borde de la tela doblada hacia adentro
+  const t = u * 0.05, lw = Math.max(1, u * 0.004);
+  g.lineWidth = lw;
+  g.strokeStyle = "rgba(0,0,0,.18)"; g.strokeRect(t, t, w - 2 * t, h - 2 * t);
+  g.strokeStyle = "rgba(255,255,255,.12)"; g.strokeRect(t + lw, t + lw, w - 2 * t - 2 * lw, h - 2 * t - 2 * lw);
+  // la parte de adentro, apenas más clara
+  g.fillStyle = "rgba(255,255,255,.035)"; g.fillRect(t + lw, t + lw, w - 2 * t - 2 * lw, h - 2 * t - 2 * lw);
+}
+// color promedio de una hoja (para pintar la contratapa por dentro)
+export function avgColor(src) {
+  try {
+    const c = document.createElement("canvas"); c.width = c.height = 8;
+    const g = c.getContext("2d", { willReadFrequently: true }); g.drawImage(src, 0, 0, 8, 8);
+    const d = g.getImageData(0, 0, 8, 8).data; let r = 0, gg = 0, b = 0;
+    for (let i = 0; i < d.length; i += 4) { r += d[i]; gg += d[i + 1]; b += d[i + 2]; }
+    const n = d.length / 4, hx = v => Math.round(v / n).toString(16).padStart(2, "0");
+    return "#" + hx(r) + hx(gg) + hx(b);
+  } catch { return null; }
+}
+
 export function snapPage(pageDiv) {
   const snap = pageDiv.cloneNode(true);
   snap._src = pageDiv;
@@ -180,12 +211,12 @@ export function snapPage(pageDiv) {
    La hoja se pasa a un lienzo una sola vez y en cada cuadro se dibuja en franjas finas:
    la parte plana, la parte enrollada (con sombra según el ángulo) y el dorso que vuelve
    plano del otro lado. Arriba y abajo se ve curva porque lo levantado queda más cerca. */
-function rasterize(el, W, H, k) {
+export function rasterize(el, W, H, k) {
   const c = document.createElement("canvas");
   c.width = Math.max(1, Math.round(W * k)); c.height = Math.max(1, Math.round(H * k));
   const ctx = c.getContext("2d");
   ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, c.width, c.height);
-  if (el._white) return { canvas: c, ready: Promise.resolve() }; // la contratapa por dentro: lisa y blanca
+  if (el._white) { drawInnerCover(ctx, c.width, c.height, el._innerCol); return { canvas: c, ready: Promise.resolve() }; } // la contratapa por dentro
   const real = el._src && el._src.isConnected && el._src.getBoundingClientRect().width > 0 ? el._src : el;
   const pr = real.getBoundingClientRect();
   if (!pr.width) return { canvas: c, ready: Promise.resolve() };
@@ -194,12 +225,12 @@ function rasterize(el, W, H, k) {
   const jobs = [];
   const items = real.querySelectorAll("canvas, svg.draw, .annotationLayer input, .annotationLayer textarea");
   for (const n of items) {
-    if (n.closest(".resizers, .editToolbar, .photo-slots")) continue;
+    if (n.closest(".resizers, .editToolbar, .photo-slots, .ruler, .layout-grid")) continue; // las reglas y guías no son parte de la hoja
     const r = n.getBoundingClientRect(); if (r.width < 1 || r.height < 1) continue;
     const cs = getComputedStyle(n); if (cs.visibility === "hidden" || cs.display === "none") continue;
     const [x, y, w, h] = at(r);
     if (n.tagName === "CANVAS") { try { ctx.drawImage(n, x, y, w, h); } catch {} continue; }
-    if (n.tagName.toLowerCase() === "svg") {
+    if (n.localName === "svg" || n.tagName.toLowerCase().endsWith("svg")) { // PDF.js lo crea como <svg:svg>
       // lo dibujado con el lápiz: se copia con sus estilos y se pinta cuando termina de cargar
       const cl = n.cloneNode(true);
       const a = [n, ...n.querySelectorAll("*")], b = [cl, ...cl.querySelectorAll("*")];
@@ -216,7 +247,12 @@ function rasterize(el, W, H, k) {
         img.onload = () => { ctx.save(); ctx.globalAlpha = op; if (blend === "multiply") ctx.globalCompositeOperation = "multiply"; try { ctx.drawImage(img, x, y, w, h); } catch {} ctx.restore(); res(); };
         img.onerror = res;
       }));
-      img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(new XMLSerializer().serializeToString(cl));
+      // PDF.js arma sus dibujos como <svg:svg>: así serializado, lo de adentro quedaba sin el espacio de SVG
+      // y la imagen salía vacía (en la lupa y en la hoja que se curva no se veían los trazos)
+      let xml = new XMLSerializer().serializeToString(cl);
+      xml = xml.replace(/^<svg:svg\b/, "<svg").replace(/<\/svg:svg>$/, "</svg>").replace(/\sxmlns:svg="[^"]*"/, "");
+      if (!/^<svg[^>]*\sxmlns="/.test(xml)) xml = xml.replace(/^<svg\b/, '<svg xmlns="http://www.w3.org/2000/svg"');
+      img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(xml);
       continue;
     }
     // lo tipeado en los campos
@@ -263,10 +299,10 @@ function makeCylinder({ root, box, fr, flap, castBox, front, backPage, W, H, rec
   let backImg;
   if (backPage) backImg = rasterize(backPage, W, H, k);
   else {
-    // sin hoja de atrás: papel con la hoja de adelante apenas transparentada, al revés
+    // sin hoja de atrás: papel liso (sin la hoja de adelante transparentada, que se veía como una mancha al levantarla)
     const b = document.createElement("canvas"); b.width = fA.canvas.width; b.height = fA.canvas.height;
     const bc = b.getContext("2d"); bc.fillStyle = "#fbfaf7"; bc.fillRect(0, 0, b.width, b.height);
-    backImg = { canvas: b, ready: fA.ready.then(() => { bc.save(); bc.globalAlpha = 0.1; bc.translate(b.width, 0); bc.scale(-1, 1); bc.drawImage(fA.canvas, 0, 0); bc.restore(); }) };
+    backImg = { canvas: b, ready: fA.ready };
   }
   // las copias de la hoja quedan debajo, sin verse: lo que se ve es el lienzo
   fr.style.visibility = "hidden"; flap.style.display = "none"; castBox.style.display = "none";
