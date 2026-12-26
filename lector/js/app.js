@@ -1525,6 +1525,7 @@ async function newNotebookSheet() {
           const res = await pageOp("insertPdf", bytes, new Uint8Array(await f.arrayBuffer()), total - 1);
           bytes = res.bytes; total += res.count || 0;
         }
+        await keepPdfsAsTemplates(pdfs);
         // contratapa, como última hoja
         let back = null;
         if (backChk.checked && backPicker) {
@@ -1581,7 +1582,7 @@ function pdfSources({ papers, count, countLabel, getStyle, hintCycle, hintAppend
     sync();
   };
   pdfInput.onchange = () => { for (const f of pdfInput.files) pdfs.push(f); pdfInput.value = ""; render(); };
-  const node = el("div", { class: "field" }, "Hojas de otro PDF", pdfList, pdfBtn, pdfInput, onlyRow);
+  const node = el("div", { class: "field" }, "Hojas de otro PDF", pdfList, pdfBtn, pdfInput, onlyRow, keepTplRow());
   return { node, pdfs, onlyPdf, fillHint, sync, bytesList: () => Promise.all(pdfs.map(async f => new Uint8Array(await f.arrayBuffer()))) };
 }
 const paperClass = s => "paper " + s.replace(/-lapiz$/, "") + (s.endsWith("-lapiz") ? " lapiz" : "");
@@ -1880,6 +1881,7 @@ async function coverAndPagesSheet(libId = null) {
         const res = await pageOp("insertPdf", bytes, new Uint8Array(await f.arrayBuffer()), have - 1);
         bytes = res.bytes; have += res.count || 0;
       }
+      await keepPdfsAsTemplates(pdf.pdfs);
       // red de seguridad: si quedaron menos hojas de las que tienen que quedar, no se guarda nada
       const check = await pageOp("pageCount", bytes); bytes = check.bytes;
       if (check.count < total - allowed) throw new Error(`iban a quedar ${check.count} de ${total} hojas, así que no guardé nada`);
@@ -6089,6 +6091,28 @@ async function fillFrame(mark) {
 /* ---------- mis plantillas: una hoja tuya guardada para volver a agregarla ----------
    Se guarda tal cual (con lo dibujado y escrito) y aparece en Agregar hojas. */
 let MY_TPL = []; store.getPref("myTemplates", []).then(v => { MY_TPL = Array.isArray(v) ? v : []; });
+// los PDF que insertas pueden quedar también como plantillas (se recuerda la elección)
+let KEEP_TPL = false; store.getPref("keepPdfTpl", false).then(v => { KEEP_TPL = !!v; });
+function keepTplRow() {
+  const i = el("input", { type: "checkbox" }); i.checked = KEEP_TPL;
+  i.onchange = () => { KEEP_TPL = i.checked; store.setPref("keepPdfTpl", KEEP_TPL); };
+  return el("label", { class: "check-row" }, i, el("span", { text: "Guardar los PDF que inserte en Mis plantillas" }));
+}
+/** Guarda un PDF entero como plantilla (todas sus hojas se agregan juntas). */
+async function addTemplateFromPdf(bytes, name) {
+  if (MY_TPL.some(t => t.src === name && t.size === bytes.length)) return; // ya estaba
+  const id = store.newId();
+  await store.putFile("tpl:" + id, bytes.slice());
+  const t = pdfjsLib.getDocument({ ...DOC_OPTS, data: bytes.slice() });
+  let thumb = "", pages = 1;
+  try { const doc = await t.promise; pages = doc.numPages; thumb = await renderThumb(await doc.getPage(1), 220); } finally { t.destroy(); }
+  MY_TPL = [...MY_TPL, { id, name: (name || "Mi plantilla").replace(/\.pdf$/i, "").slice(0, 40), thumb, src: name, size: bytes.length, ...(pages > 1 ? { pages } : {}) }];
+  await store.setPref("myTemplates", MY_TPL);
+}
+async function keepPdfsAsTemplates(files) {
+  if (!KEEP_TPL || !files?.length) return;
+  for (const f of files) { try { await addTemplateFromPdf(new Uint8Array(await f.arrayBuffer()), f.name); } catch (e) { console.warn(e); } }
+}
 async function saveAsTemplate(n) {
   const name = await ask("Guardar como plantilla", { label: "Nombre de la plantilla", value: "Mi plantilla " + (MY_TPL.length + 1), ok: "Guardar" });
   if (!name) return;
@@ -6115,8 +6139,17 @@ function myTemplatesSheet(back) {
       if (!await confirmBox(`¿Borrar "${t.name}"?`, "Las hojas que ya agregaste con ella quedan.", "Borrar", true)) { myTemplatesSheet(back); return; }
       MY_TPL = MY_TPL.filter(x => x.id !== t.id); await store.setPref("myTemplates", MY_TPL); await store.deleteFile("tpl:" + t.id).catch(() => {});
       myTemplatesSheet(back); } }, icon("i-trash"))))
-    : [el("p", { class: "muted", text: "Todavía no guardaste plantillas. En una hoja, toca ⋯ y Guardar como plantilla." })];
-  openSheet("Mis plantillas", [...body(), back ? el("div", { class: "row end" }, el("button", { class: "btn ghost small", text: "Volver", onclick: back })) : null]);
+    : [el("p", { class: "muted", text: "Todavía no guardaste plantillas. En una hoja, toca ⋯ y Guardar como plantilla, o sube un PDF." })];
+  const up = el("input", { type: "file", accept: "application/pdf,.pdf", multiple: true, hidden: true });
+  up.onchange = async () => {
+    const files = [...up.files]; if (!files.length) return;
+    busy(true, "Guardando la plantilla…");
+    try { for (const f of files) await addTemplateFromPdf(new Uint8Array(await f.arrayBuffer()), f.name); toast(files.length === 1 ? "Plantilla guardada" : files.length + " plantillas guardadas"); }
+    catch (e) { console.error(e); toast("No se pudo: " + e.message, 4000); }
+    finally { busy(false); myTemplatesSheet(back); }
+  };
+  openSheet("Mis plantillas", [...body(), el("button", { class: "btn ghost small", onclick: () => up.click() }, icon("i-file"), "Subir un PDF como plantilla"), up,
+    back ? el("div", { class: "row end" }, el("button", { class: "btn ghost small", text: "Volver", onclick: back })) : null]);
 }
 
 /* ---------- bloques: el dibujo de una plantilla para sumar a cualquier hoja ----------
@@ -7957,6 +7990,7 @@ function addPagesSheet(where = "after") {
     } }, "Agregar")),
     group("También puedes agregar",
       other("i-file", "Páginas de otro PDF", "Por ejemplo hojas extra de tu agenda", () => $("#insertPdfInput").click()),
+      keepTplRow(),
       other("i-image", "Imágenes como hojas", "Una o varias a la vez. Si es una, la puedes recortar", () => $("#imagePageInput").click()),
       menuItem("i-book", `Copia en blanco de la página ${n}`, () => copyTimes(n, "duplicateBlank"), { sub: "Para seguir escribiendo en la misma plantilla" })),
   ]);
@@ -8053,7 +8087,8 @@ $("#insertPdfInput").onchange = async e => {
   const f = e.target.files[0]; e.target.value = ""; if (!f || !R.viewer) return;
   const other = new Uint8Array(await f.arrayBuffer());
   const at = insertAfter ?? R.viewer.currentPageNumber - 1; insertAfter = null;
-  runPageOp("insertPdf", [other], at + 2, res => `${res.count} página${res.count === 1 ? "" : "s"} insertada${res.count === 1 ? "" : "s"}`, at);
+  runPageOp("insertPdf", [other], at + 2, res => `${res.count} página${res.count === 1 ? "" : "s"} insertada${res.count === 1 ? "" : "s"}` + (KEEP_TPL ? ". También quedó en Mis plantillas" : ""), at);
+  keepPdfsAsTemplates([f]);
 };
 /* una imagen se pasa a PNG o JPG (lo que entiende el PDF); las grandes se achican a 2480 px */
 async function pageImage(f0) {
