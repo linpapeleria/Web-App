@@ -56,10 +56,6 @@ export function makeCurl({ front, under, rect, corner = "bottom", host = documen
   if (backPage) {
     // el dorso es la hoja siguiente: se espeja de antemano para que, doblada, se lea derecha
     const bp = mk("curl-backpage", back); bp.append(pv(backPage));
-  } else {
-    const ghost = front.cloneNode(true);
-    copyState(front, ghost);
-    const gh = mk("curl-ghost", back); gh.append(pv(ghost));
   }
   const fshade = mk("curl-fshade", back);
   host.append(root);
@@ -303,10 +299,10 @@ function makeCylinder({ root, box, fr, flap, castBox, front, backPage, W, H, rec
   let backImg;
   if (backPage) backImg = rasterize(backPage, W, H, k);
   else {
-    // sin hoja de atrás: papel con la hoja de adelante apenas transparentada, al revés
+    // sin hoja de atrás: papel liso (sin la hoja de adelante transparentada, que se veía como una mancha al levantarla)
     const b = document.createElement("canvas"); b.width = fA.canvas.width; b.height = fA.canvas.height;
     const bc = b.getContext("2d"); bc.fillStyle = "#fbfaf7"; bc.fillRect(0, 0, b.width, b.height);
-    backImg = { canvas: b, ready: fA.ready.then(() => { bc.save(); bc.globalAlpha = 0.1; bc.translate(b.width, 0); bc.scale(-1, 1); bc.drawImage(fA.canvas, 0, 0); bc.restore(); }) };
+    backImg = { canvas: b, ready: fA.ready };
   }
   // las copias de la hoja quedan debajo, sin verse: lo que se ve es el lienzo
   fr.style.visibility = "hidden"; flap.style.display = "none"; castBox.style.display = "none";
@@ -358,8 +354,9 @@ function makeCylinder({ root, box, fr, flap, castBox, front, backPage, W, H, rec
           if (dk > 0.005) { ctx.fillStyle = `rgba(30,22,16,${dk.toFixed(3)})`; ctx.fillRect(ox + dx, dy, dw, hh); }
         } else {
           ctx.drawImage(bs, Math.max(0, W - s2) * kb, 0, (s2 - sv) * kb, bs.height, ox + dx, dy, dw, hh);
-          const dk = 0.3 * Math.sin(am);
+          const dk = 0.3 * Math.sin(am), hi = 0.12 * Math.max(0, Math.sin((am - Math.PI / 2) * 2));
           if (dk > 0.005) { ctx.fillStyle = `rgba(30,22,16,${dk.toFixed(3)})`; ctx.fillRect(ox + dx, dy, dw, hh); }
+          if (hi > 0.005) { ctx.fillStyle = `rgba(255,255,255,${hi.toFixed(3)})`; ctx.fillRect(ox + dx, dy, dw, hh); }
         }
       }
       prev = nx;
@@ -409,7 +406,9 @@ function makeCylinder({ root, box, fr, flap, castBox, front, backPage, W, H, rec
         const u1 = W - (xf + st.a2), kb = bs.width / W;
         ctx.drawImage(bs, Math.max(0, u1) * kb, 0, (st.a2 - st.a) * kb, bs.height, ox + dx, dy, dw, hh);
         const dk = st.t <= Math.PI ? 0.32 * Math.sin(st.t) : 0;
+        const hi = st.t <= Math.PI ? 0.18 * Math.max(0, Math.sin((st.t - Math.PI / 2) * 2)) : 0;
         if (dk > 0.005) { ctx.fillStyle = `rgba(30,22,16,${dk.toFixed(3)})`; ctx.fillRect(ox + dx, dy, dw, hh); }
+        if (hi > 0.005) { ctx.fillStyle = `rgba(255,255,255,${hi.toFixed(3)})`; ctx.fillRect(ox + dx, dy, dw, hh); }
       }
     };
     for (const st of strips) if (!st.backSide) paint(st);

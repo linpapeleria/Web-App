@@ -143,7 +143,9 @@ export function FlipBook(canvas, pages, opts) {
           ctx.drawImage(bi, Math.max(0, W - (xf + st.q2)) * kb, 0, (st.q2 - st.q) * kb, bh, spine + dx, dy, dw, hh);
         } else { ctx.fillStyle = "#fbfaf7"; ctx.fillRect(spine + dx, dy, dw, hh); }
         const dk = st.t <= Math.PI ? 0.32 * Math.sin(st.t) : 0;
+        const hi = st.t <= Math.PI ? 0.18 * Math.max(0, Math.sin((st.t - Math.PI / 2) * 2)) : 0;
         if (dk > 0.005) { ctx.fillStyle = `rgba(30,22,16,${dk.toFixed(3)})`; ctx.fillRect(spine + dx, dy, dw, hh); }
+        if (hi > 0.005) { ctx.fillStyle = `rgba(255,255,255,${hi.toFixed(3)})`; ctx.fillRect(spine + dx, dy, dw, hh); }
         ctx.restore();
       }
     };
@@ -195,8 +197,9 @@ export function FlipBook(canvas, pages, opts) {
             const bw = bi.naturalWidth || bi.width, bh = bi.naturalHeight || bi.height, kb = bw / W;
             ctx.drawImage(bi, Math.max(0, W - s2) * kb, 0, (s2 - sv) * kb, bh, spine + dx, dy, dw, hh);
           } else { ctx.fillStyle = "#fbfaf7"; ctx.fillRect(spine + dx, dy, dw, hh); }
-          const dk = 0.3 * Math.sin(am);
+          const dk = 0.3 * Math.sin(am), hi = 0.12 * Math.max(0, Math.sin((am - Math.PI / 2) * 2));
           if (dk > 0.005) { ctx.fillStyle = `rgba(30,22,16,${dk.toFixed(3)})`; ctx.fillRect(spine + dx, dy, dw, hh); }
+          if (hi > 0.005) { ctx.fillStyle = `rgba(255,255,255,${hi.toFixed(3)})`; ctx.fillRect(spine + dx, dy, dw, hh); }
         }
       }
       prev = nx;
