@@ -3,7 +3,7 @@
 import * as pdfjsLib from "../vendor/pdfjs/pdf.min.mjs";
 import { createBackup, restoreBackup } from "./backup.js";
 import { editPhoto, shapePath } from "./photo.js";
-import { makeCurl, snapPage, drawInnerCover, avgColor } from "./curl.js";
+import { makeCurl, snapPage, drawInnerCover, avgColor, rasterize } from "./curl.js";
 import { FlipBook, flipbookHtml } from "./flipbook.js";
 import { scanSheet } from "./escanear.js";
 import { openLiquid } from "./liquido.js";
@@ -4763,24 +4763,81 @@ async function pressCommit(pageIndex, st, aspect) {
 /* ---------- lupa de escritura (zoom box): un recuadro grande abajo donde escribes con letra chica ----------
    Muestra ampliado un pedazo de la hoja (el marco violeta). Lo que escribes ahí va a ese pedazo,
    más chico y prolijo. Cuando llegas al borde derecho, el marco avanza solo; al final del renglón baja. */
-const ZB = { on: false, page: 0, x: 0.08, y: 0.1, w: 0.34, lineX: 0.08, strokes: [], box: null, frame: null };
+const ZB = { on: false, page: 0, x: 0.08, y: 0.1, w: 0.3, lineX: 0.08, strokes: [], box: null, frame: null, snap: null, snapBusy: false, pos: null };
+const ZB_TOUCH = matchMedia("(pointer: coarse)").matches;
 function zoomBoxToggle(on = !ZB.on) {
   ZB.on = on;
-  if (!on) { ZB.box?.remove(); ZB.frame?.remove(); ZB.box = ZB.frame = null; $("#reader").classList.remove("zb-on"); return; }
+  if (!on) { ZB.box?.remove(); ZB.frame?.remove(); ZB.box = ZB.frame = null; ZB.snap = null; $("#reader").classList.remove("zb-on"); return; }
   if (!R.viewer) return;
   ZB.page = R.viewer.currentPageNumber - 1; ZB.strokes = [];
   const cv = el("canvas", { class: "zb-cv" });
   const btn = (t, l, fn) => el("button", { class: "icon-btn zb-b", "aria-label": l, title: l, onclick: e => { e.preventDefault(); fn(); } }, t);
-  ZB.box = el("div", { class: "zbox", role: "region", "aria-label": "Lupa de escritura" }, cv,
+  // recuadro cuadrado: se arrastra de la barra de arriba y se agranda desde el borde
+  const grip = el("div", { class: "zb-grip", "aria-label": "Mover la lupa" }, el("span", { class: "zb-handle" }));
+  const corner = el("div", { class: "zb-size", "aria-label": "Cambiar el tamaño de la lupa" });
+  ZB.box = el("div", { class: "zbox", role: "region", "aria-label": "Lupa de escritura" }, grip, cv,
     el("div", { class: "zb-bar" },
-      btn("←", "Mover a la izquierda", () => zbMove(-0.5, 0)), btn("→", "Mover a la derecha", () => zbMove(0.5, 0)),
-      btn("↑", "Subir", () => zbMove(0, -0.5)), btn("↓", "Bajar", () => zbMove(0, 0.5)),
       btn("↵", "Renglón nuevo", () => zbNewLine()),
       btn("−", "Ver más hoja", () => zbZoom(1.25)), btn("+", "Ver más grande", () => zbZoom(0.8)),
-      btn("✕", "Cerrar la lupa", () => zoomBoxToggle(false))));
+      btn("✕", "Cerrar la lupa", () => zoomBoxToggle(false))), corner);
   $("#reader").append(ZB.box); $("#reader").classList.add("zb-on");
-  zbDraw(); zbInput(cv);
-  toast("Escribe en el recuadro de abajo: va al marco violeta de la hoja", 3600);
+  if (!ZB.pos) { const s = Math.round(Math.min(380, innerWidth * 0.86, innerHeight * 0.42)); ZB.pos = { s, l: Math.round((innerWidth - s) / 2), t: Math.round(innerHeight - s - 150) }; }
+  zbPlace();
+  zbDrag(grip, (dx, dy, p0) => { ZB.pos.l = p0.l + dx; ZB.pos.t = p0.t + dy; zbPlace(); });
+  zbDrag(corner, (dx, dy, p0) => { ZB.pos.s = Math.max(180, Math.min(innerWidth - 16, innerHeight - 120, p0.s + Math.max(dx, dy))); zbPlace(); zbClamp(); zbDraw(); });
+  zbFrameDrag();
+  zbSnap(); zbDraw(); zbInput(cv);
+  toast(ZB_TOUCH ? "Escribe en la lupa. Con dos dedos la mueves por la hoja; desde la barra de arriba la llevas a otro lugar y desde la esquina la agrandas."
+    : "Escribe en la lupa. Con las flechas del teclado la mueves por la hoja; desde la barra de arriba la llevas a otro lugar y desde la esquina la agrandas.", 6500);
+}
+function zbPlace() {
+  const p = ZB.pos; if (!p || !ZB.box) return;
+  p.s = Math.max(180, Math.min(p.s, innerWidth - 16, innerHeight - 120));
+  p.l = Math.max(8, Math.min(innerWidth - p.s - 8, p.l)); p.t = Math.max(8, Math.min(innerHeight - p.s - 50, p.t));
+  Object.assign(ZB.box.style, { left: p.l + "px", top: p.t + "px", width: p.s + "px", height: p.s + 44 + "px", right: "auto", bottom: "auto" });
+}
+function zbDrag(node, fn) {
+  node.addEventListener("pointerdown", e => {
+    e.preventDefault(); e.stopPropagation(); node.setPointerCapture(e.pointerId);
+    const x0 = e.clientX, y0 = e.clientY, p0 = { ...ZB.pos };
+    const mv = ev => fn(ev.clientX - x0, ev.clientY - y0, p0);
+    const up = () => { node.removeEventListener("pointermove", mv); node.removeEventListener("pointerup", up); node.removeEventListener("pointercancel", up); };
+    node.addEventListener("pointermove", mv); node.addEventListener("pointerup", up); node.addEventListener("pointercancel", up);
+  });
+}
+// el marco violeta de la hoja también se arrastra para elegir qué parte se ve
+function zbFrameDrag() {
+  if (ZB.frameWired) return; ZB.frameWired = true;
+  document.addEventListener("pointerdown", e => {
+    if (!ZB.on || !e.target.closest?.(".zb-frame")) return;
+    e.preventDefault(); e.stopImmediatePropagation();
+    const g = zbGeom(); if (!g) return;
+    const x0 = e.clientX, y0 = e.clientY, zx = ZB.x, zy = ZB.y;
+    const mv = ev => { ev.preventDefault(); ev.stopImmediatePropagation(); ZB.x = zx + (ev.clientX - x0) / g.pr.width; ZB.y = zy + (ev.clientY - y0) / g.pr.height; ZB.lineX = ZB.x; zbClamp(); zbDraw(); };
+    const up = ev => { ev.stopImmediatePropagation(); removeEventListener("pointermove", mv, true); removeEventListener("pointerup", up, true); removeEventListener("pointercancel", up, true); };
+    addEventListener("pointermove", mv, true); addEventListener("pointerup", up, true); addEventListener("pointercancel", up, true);
+  }, true);
+}
+// en la compu, las flechas del teclado mueven la lupa (y no pasan de hoja)
+addEventListener("keydown", e => {
+  if (!ZB.on || typing() || !/^Arrow/.test(e.key)) return;
+  e.preventDefault(); e.stopImmediatePropagation();
+  const st = e.shiftKey ? 0.5 : 0.12;
+  zbMove(e.key === "ArrowLeft" ? -st : e.key === "ArrowRight" ? st : 0, e.key === "ArrowUp" ? -st : e.key === "ArrowDown" ? st : 0);
+}, true);
+addEventListener("resize", () => { if (ZB.on) { zbPlace(); zbSnap(); zbDraw(); } });
+/* copia de la hoja entera (con lo dibujado, las imágenes y lo escrito) en buena resolución:
+   la lupa la amplía, así se ve todo de verdad y no un recuadro blanco */
+function zbSnap() {
+  if (!ZB.on) return;
+  const pg = pageEl(ZB.page + 1); if (!pg) return;
+  const pr = pg.getBoundingClientRect(); if (!pr.width) return;
+  const k = Math.min(5, Math.max(2, 1.6 / ZB.w * Math.min(3, devicePixelRatio || 1) * 0.5));
+  const r = rasterize(pg, pr.width, pr.height, k);
+  const my = ZB.snapSeq = (ZB.snapSeq || 0) + 1;
+  // mientras se termina de copiar, se muestra lo que ya está (los dibujos llegan un instante después)
+  ZB.snap = { canvas: r.canvas, page: ZB.page, k };
+  r.ready.then(() => { if (ZB.snapSeq === my) requestAnimationFrame(zbDraw); });
 }
 function zbGeom() {
   const pg = pageEl(ZB.page + 1), cv = ZB.box?.querySelector(".zb-cv");
@@ -4793,22 +4850,24 @@ function zbGeom() {
 function zbClamp() { const g = zbGeom(); const h = g?.h || 0.1; ZB.x = Math.max(0, Math.min(1 - ZB.w, ZB.x)); ZB.y = Math.max(0, Math.min(1 - h, ZB.y)); }
 function zbMove(dx, dy) { const g = zbGeom(); ZB.x += dx * ZB.w; ZB.y += dy * (g?.h || 0.1); zbClamp(); zbDraw(); }
 function zbNewLine() { const g = zbGeom(); ZB.x = ZB.lineX; ZB.y += (g?.h || 0.1) * 0.85; zbClamp(); zbDraw(); }
-function zbZoom(f) { const cx = ZB.x + ZB.w / 2; ZB.w = Math.max(0.12, Math.min(0.8, ZB.w * f)); ZB.x = cx - ZB.w / 2; zbClamp(); zbDraw(); }
+function zbZoom(f) { const cx = ZB.x + ZB.w / 2; ZB.w = Math.max(0.08, Math.min(0.8, ZB.w * f)); ZB.x = cx - ZB.w / 2; zbClamp(); zbSnap(); zbDraw(); }
 function zbDraw() {
   if (!ZB.on) return;
-  if (R.viewer && R.viewer.currentPageNumber - 1 !== ZB.page) { ZB.page = R.viewer.currentPageNumber - 1; ZB.strokes = []; }
+  if (R.viewer && R.viewer.currentPageNumber - 1 !== ZB.page) { ZB.page = R.viewer.currentPageNumber - 1; ZB.strokes = []; zbSnap(); }
   const g = zbGeom(); if (!g) return;
   const { pg, pr, cr, h } = g, cv = ZB.box.querySelector(".zb-cv"), dpr = Math.min(3, devicePixelRatio || 1);
   cv.width = Math.round(cr.width * dpr); cv.height = Math.round(cr.height * dpr);
   const x = cv.getContext("2d");
   x.fillStyle = "#fff"; x.fillRect(0, 0, cv.width, cv.height);
-  // la hoja (y lo pegado encima) ampliada
-  const src = [pg.querySelector(".canvasWrapper canvas"), ...pg.querySelectorAll(".annotationEditorLayer canvas")].filter(Boolean);
-  for (const c of src) {
-    const r = c.getBoundingClientRect(); if (!r.width) continue;
-    const kx = cv.width / (ZB.w * pr.width), ky = cv.height / (h * pr.height);
-    const dx = (r.left - pr.left - ZB.x * pr.width) * kx, dy = (r.top - pr.top - ZB.y * pr.height) * ky;
-    try { x.drawImage(c, dx, dy, r.width * kx, r.height * ky); } catch {}
+  // la hoja con todo lo que tiene, ampliada
+  const sn = ZB.snap?.page === ZB.page ? ZB.snap.canvas : null;
+  if (sn) {
+    x.imageSmoothingQuality = "high";
+    x.drawImage(sn, ZB.x * sn.width, ZB.y * sn.height, ZB.w * sn.width, h * sn.height, 0, 0, cv.width, cv.height);
+  } else {
+    const base = pg.querySelector(".canvasWrapper canvas");
+    if (base) { const r = base.getBoundingClientRect(), kx = cv.width / (ZB.w * pr.width), ky = cv.height / (h * pr.height);
+      try { x.drawImage(base, (r.left - pr.left - ZB.x * pr.width) * kx, (r.top - pr.top - ZB.y * pr.height) * ky, r.width * kx, r.height * ky); } catch {} }
   }
   // los trazos hechos con la lupa
   x.save(); x.translate(-ZB.x / ZB.w * cv.width, -ZB.y / h * cv.height);
@@ -4818,13 +4877,24 @@ function zbDraw() {
   x.strokeStyle = "rgba(154,114,181,.35)"; x.setLineDash([6 * dpr, 6 * dpr]); x.lineWidth = dpr;
   x.beginPath(); x.moveTo(cv.width * 0.78, 0); x.lineTo(cv.width * 0.78, cv.height); x.stroke();
   // el marco sobre la hoja
-  if (!ZB.frame || ZB.frame.parentElement !== pg) { ZB.frame?.remove(); ZB.frame = el("div", { class: "zb-frame", "aria-hidden": "true" }); pg.append(ZB.frame); }
+  if (!ZB.frame || ZB.frame.parentElement !== pg) { ZB.frame?.remove(); ZB.frame = el("div", { class: "zb-frame", "aria-label": "Lo que se ve en la lupa. Arrástralo para moverlo." }); pg.append(ZB.frame); }
   Object.assign(ZB.frame.style, { left: ZB.x * 100 + "%", top: ZB.y * 100 + "%", width: ZB.w * 100 + "%", height: h * 100 + "%" });
 }
 function zbInput(cv) {
   let st = null, sm = null;
+  const fingers = new Map(); let pan = null;
+  const mid = () => { const v = [...fingers.values()]; return [(v[0][0] + v[1][0]) / 2, (v[0][1] + v[1][1]) / 2, Math.hypot(v[0][0] - v[1][0], v[0][1] - v[1][1])]; };
   const toPage = (ev, g) => [ZB.x + (ev.clientX - g.cr.left) / g.cr.width * ZB.w, ZB.y + (ev.clientY - g.cr.top) / g.cr.height * g.h];
   cv.addEventListener("pointerdown", e => {
+    if (e.pointerType !== "mouse") fingers.set(e.pointerId, [e.clientX, e.clientY]);
+    if (fingers.size === 2) {
+      // segundo dedo: lo que se empezó a escribir no cuenta y se pasa a mover la lupa
+      if (st) { const i = ZB.strokes.indexOf(st); if (i >= 0) ZB.strokes.splice(i, 1); st = null; }
+      const [mx, my, d] = mid(); pan = { mx, my, d, x: ZB.x, y: ZB.y, w: ZB.w };
+      try { cv.setPointerCapture(e.pointerId); } catch {}
+      zbDraw(); return;
+    }
+    if (pan) return;
     if (st) { st = null; zbDraw(); return; }
     const g = zbGeom(); if (!g) return;
     e.preventDefault(); cv.setPointerCapture(e.pointerId);
@@ -4835,6 +4905,15 @@ function zbInput(cv) {
     ZB.strokes.push(st); zbDraw();
   });
   cv.addEventListener("pointermove", e => {
+    if (fingers.has(e.pointerId)) fingers.set(e.pointerId, [e.clientX, e.clientY]);
+    if (pan && fingers.size === 2) {
+      e.preventDefault();
+      const g = zbGeom(); if (!g) return;
+      const [mx, my, d] = mid(), f = pan.d && d ? pan.d / d : 1;
+      ZB.w = Math.max(0.08, Math.min(0.8, pan.w * f));
+      ZB.x = pan.x - (mx - pan.mx) / g.cr.width * ZB.w; ZB.y = pan.y - (my - pan.my) / g.cr.height * g.h;
+      ZB.lineX = ZB.x; zbClamp(); zbDraw(); return;
+    }
     if (!st || e.pointerId !== st.id) return;
     e.preventDefault();
     const g = zbGeom(); if (!g) return;
@@ -4846,13 +4925,15 @@ function zbInput(cv) {
     zbDraw();
   });
   const up = e => {
+    fingers.delete(e.pointerId);
+    if (pan) { if (fingers.size === 0) { pan = null; zbSnap(); } return; }
     if (!st || e.pointerId !== st.id) return;
     const done = st; st = null;
     if (done.pts.length < 2 && e.type === "pointercancel") { ZB.strokes.pop(); zbDraw(); return; }
     const g = zbGeom(), aspect = g ? g.pr.width / g.pr.height : 0.707, page = ZB.page;
     const copy = { ...done, pts: done.pts.slice() };
     PRESS.chain = PRESS.chain.then(() => pressCommit(page, copy, aspect)).catch(err => console.warn(err))
-      .finally(() => { const i = ZB.strokes.indexOf(done); if (i >= 0) ZB.strokes.splice(i, 1); requestAnimationFrame(zbDraw); });
+      .finally(() => { const i = ZB.strokes.indexOf(done); if (i >= 0) ZB.strokes.splice(i, 1); setTimeout(() => { zbSnap(); zbDraw(); }, 120); });
     // al llegar al borde derecho del recuadro, el marco avanza solo
     const lastX = (done.pts[done.pts.length - 1][0] - ZB.x) / ZB.w;
     if (lastX > 0.78) setTimeout(() => {

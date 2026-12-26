@@ -215,7 +215,7 @@ export function snapPage(pageDiv) {
    La hoja se pasa a un lienzo una sola vez y en cada cuadro se dibuja en franjas finas:
    la parte plana, la parte enrollada (con sombra según el ángulo) y el dorso que vuelve
    plano del otro lado. Arriba y abajo se ve curva porque lo levantado queda más cerca. */
-function rasterize(el, W, H, k) {
+export function rasterize(el, W, H, k) {
   const c = document.createElement("canvas");
   c.width = Math.max(1, Math.round(W * k)); c.height = Math.max(1, Math.round(H * k));
   const ctx = c.getContext("2d");
@@ -234,7 +234,7 @@ function rasterize(el, W, H, k) {
     const cs = getComputedStyle(n); if (cs.visibility === "hidden" || cs.display === "none") continue;
     const [x, y, w, h] = at(r);
     if (n.tagName === "CANVAS") { try { ctx.drawImage(n, x, y, w, h); } catch {} continue; }
-    if (n.tagName.toLowerCase() === "svg") {
+    if (n.localName === "svg" || n.tagName.toLowerCase().endsWith("svg")) { // PDF.js lo crea como <svg:svg>
       // lo dibujado con el lápiz: se copia con sus estilos y se pinta cuando termina de cargar
       const cl = n.cloneNode(true);
       const a = [n, ...n.querySelectorAll("*")], b = [cl, ...cl.querySelectorAll("*")];
@@ -251,7 +251,12 @@ function rasterize(el, W, H, k) {
         img.onload = () => { ctx.save(); ctx.globalAlpha = op; if (blend === "multiply") ctx.globalCompositeOperation = "multiply"; try { ctx.drawImage(img, x, y, w, h); } catch {} ctx.restore(); res(); };
         img.onerror = res;
       }));
-      img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(new XMLSerializer().serializeToString(cl));
+      // PDF.js arma sus dibujos como <svg:svg>: así serializado, lo de adentro quedaba sin el espacio de SVG
+      // y la imagen salía vacía (en la lupa y en la hoja que se curva no se veían los trazos)
+      let xml = new XMLSerializer().serializeToString(cl);
+      xml = xml.replace(/^<svg:svg\b/, "<svg").replace(/<\/svg:svg>$/, "</svg>").replace(/\sxmlns:svg="[^"]*"/, "");
+      if (!/^<svg[^>]*\sxmlns="/.test(xml)) xml = xml.replace(/^<svg\b/, '<svg xmlns="http://www.w3.org/2000/svg"');
+      img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(xml);
       continue;
     }
     // lo tipeado en los campos
