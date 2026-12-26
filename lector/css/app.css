@@ -948,3 +948,6 @@ body:has(.cz-overlay) .co-overlay{z-index:400}
 .zb-handle{width:42px;height:5px;border-radius:3px;background:rgba(154,114,181,.55)}
 .zb-size{position:absolute;right:0;bottom:0;width:26px;height:26px;cursor:nwse-resize;touch-action:none;background:linear-gradient(135deg,transparent 50%,rgba(154,114,181,.7) 50%);border-bottom-right-radius:14px}
 .brush-ico{width:20px;height:20px;object-fit:contain;margin-right:4px;background:#fff;border-radius:5px}
+
+.vx-thick{display:inline-flex;align-items:center;gap:6px;margin:0 6px}
+.vx-thick input{width:110px}

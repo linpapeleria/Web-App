@@ -5790,8 +5790,13 @@ async function startVertexEdit() {
   $("#selectBtn").setAttribute("aria-pressed", "true");
   const cr = container.getBoundingClientRect();
   VX.overlay = el("div", { class: "msel-overlay vx-overlay", style: `left:${cr.left}px;top:${cr.top}px;width:${cr.width}px;height:${cr.height}px` });
+  // grosor del trazo elegido
+  VX.thick = el("input", { type: "range", min: "0.5", max: "40", step: "0.5", "aria-label": "Grosor del trazo" });
+  VX.thick.oninput = () => { const c = VX.cur; if (!c) return; c.width = +VX.thick.value * c.g.vp.scale * c.g.k; vxShow(); };
+  VX.thick.onchange = () => vxSetThickness(+VX.thick.value);
+  VX.thickRow = el("label", { class: "vx-thick", hidden: true }, el("small", { text: "Grosor" }), VX.thick);
   VX.pill = el("div", { class: "zoom-pill msel-pill", role: "group", "aria-label": "Vértices" },
-    el("span", { class: "wo-hint", text: "Toca un trazo y arrastra sus puntos" }),
+    el("span", { class: "wo-hint", text: "Toca un trazo y arrastra sus puntos" }), VX.thickRow,
     el("button", { class: "zp-fit msel-done", onclick: stopVertexEdit, text: "Listo" }));
   $("#reader").append(VX.overlay, VX.pill);
   VX.overlay.addEventListener("pointerdown", vxDown);
@@ -5807,7 +5812,19 @@ async function stopVertexEdit() {
   $("#selectBtn").setAttribute("aria-pressed", "false");
   await setTool("type");
 }
-function vxClear() { if (VX.cur?.ed?.div) VX.cur.ed.div.style.visibility = ""; VX.cur = null; VX.overlay?.querySelector(".vx-svg")?.remove(); }
+function vxClear() { if (VX.cur?.ed?.div) VX.cur.ed.div.style.visibility = ""; VX.cur = null; VX.overlay?.querySelector(".vx-svg")?.remove(); if (VX.thickRow) VX.thickRow.hidden = true; }
+async function vxSetThickness(v) {
+  const c = VX.cur; if (!c) return;
+  const { vp, k, data, pageIndex } = c.g;
+  const points = c.lines.map(line => Float32Array.from(line.flatMap(([x, y]) => vp.convertToPdfPoint(x / k, y / k))));
+  const ok = await swapInk(pageIndex, [{ ed: c.ed, data: { ...data, thickness: v, id: undefined, isCopy: false, annotationElementId: undefined, paths: { lines: null, points } } }]);
+  if (!ok) { toast("No se pudo cambiar el grosor"); return; }
+  const eds = [...(R.ui.getEditors(pageIndex) || [])].filter(x => x.constructor?._type === "ink"), ed = eds[eds.length - 1];
+  if (VX.cur?.ed?.div) VX.cur.ed.div.style.visibility = "";
+  const g = ed && vxGeom(ed, pageIndex);
+  if (g) { VX.cur = { ...c, ed, g, lines: g.lines.map(l => l.map(p => p.slice())), width: (g.data.thickness || v) * g.vp.scale * g.k }; ed.div.style.visibility = "hidden"; vxShow(); }
+  else vxClear();
+}
 // trazos en pantalla: cada línea del trazo como lista de puntos [x, y] relativos a la hoja
 function vxGeom(ed, pageIndex) {
   const pv = R.viewer.getPageView(pageIndex), vp = pv?.viewport, pg = pv?.div; if (!vp || !pg) return null;
@@ -5890,6 +5907,7 @@ function vxDown(e) {
   VX.cur = { ed: f.ed, g: f.g, lines: f.g.lines.map(l => l.map(p => p.slice())), color: f.g.data.color ? `rgb(${f.g.data.color.join(",")})` : p0.color,
     width: (f.g.data.thickness || p0.size) * f.g.vp.scale * f.g.k };
   f.ed.div.style.visibility = "hidden";
+  if (VX.thickRow) { VX.thickRow.hidden = false; VX.thick.value = String(f.g.data.thickness || p0.size); }
   vxShow();
 }
 function vxMove(e) {
