@@ -2796,7 +2796,7 @@ let flipping = false;
 R.flat = false; store.getPref("flatPages", false).then(v => { R.flat = !!v; });
 /* cómo pasa la hoja en Revista o libro: se arquea desde el lomo (como una tapa blanda), se enrolla
    desde el borde o se dobla desde la esquina */
-// las hojas se doblan desde la esquina; la tapa y la contratapa se curvan enteras (como en Play Libros)
+// las hojas y la portada se doblan desde la esquina; la contratapa se curva entera (como en Play Libros)
 const curlOpts = (cover = false) => ({ curve: !!cover, arc: false });
 const curlMode = () => !R.flat && R.view.scroll === 3 && (spreadEff() === 0 || spreadEff() === 2) && !matchMedia("(prefers-reduced-motion: reduce)").matches;
 /* modo revista o libro: página por página a doble página, con la portada y la contraportada solas
@@ -2923,7 +2923,7 @@ async function beginSpreadCurl(dir, corner) {
   const c = makeCurl({ front: snap(leaf), backPage: snap(backP),
     under: snap(dir > 0 ? tgtR : curR), underLeft: snap(dir > 0 ? curL : tgtL),
     rect: right, corner, host: $("#reader"), bounds: container.getBoundingClientRect(), spread: true,
-    ...curlOpts(leaf === 1 || leaf === v.pagesCount || backP === v.pagesCount) });
+    ...curlOpts(leaf === v.pagesCount || backP === v.pagesCount) });
   if (dir < 0) c.set(c.open);
   const viewer = $("#viewer");
   viewer.style.visibility = "hidden";
@@ -3021,8 +3021,8 @@ async function beginCurl(dir, corner) {
   if (!ok || !td || v.currentPageNumber !== n) { flipping = false; return null; }
   const host = $("#reader"), bounds = container.getBoundingClientRect();
   const c = dir > 0
-    ? makeCurl({ front: snapFace(pd, n), under: snapFace(td, target), rect: r, corner, host, bounds, ...curlOpts(n === 1) })
-    : makeCurl({ front: snapFace(td, target), under: null, rect: r, corner, host, bounds, ...curlOpts(target === 1) });
+    ? makeCurl({ front: snapFace(pd, n), under: snapFace(td, target), rect: r, corner, host, bounds, ...curlOpts(false) })
+    : makeCurl({ front: snapFace(td, target), under: null, rect: r, corner, host, bounds, ...curlOpts(false) });
   if (dir < 0) c.set(c.open);
   return { c, dir, n, target };
 }
