@@ -1,8 +1,8 @@
 {
   "name": "campos-todo-en-uno",
-  "productName": "Campos Todo en Uno",
+  "productName": "PDF Todo en Uno",
   "version": "1.0.0",
-  "description": "Campos Todo en Uno, de Lin Papelería Digital",
+  "description": "PDF Todo en Uno, de Lin Papelería Digital",
   "author": "Lin Papelería Digital",
   "license": "UNLICENSED",
   "private": true,
@@ -17,14 +17,14 @@
   },
   "build": {
     "appId": "com.linpapeleria.campos",
-    "productName": "Campos Todo en Uno",
+    "productName": "PDF Todo en Uno",
     "copyright": "Lin Papelería Digital",
     "directories": { "output": "dist", "buildResources": "build" },
     "files": ["main.js", "www/**/*"],
     "win": {
       "target": [{ "target": "nsis", "arch": ["x64"] }],
       "icon": "build/icon.ico",
-      "artifactName": "Campos-Todo-en-Uno-Instalador.${ext}"
+      "artifactName": "PDF-Todo-en-Uno-Instalador.${ext}"
     },
     "nsis": {
       "oneClick": false,
@@ -32,7 +32,7 @@
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
-      "shortcutName": "Campos Todo en Uno",
+      "shortcutName": "PDF Todo en Uno",
       "installerIcon": "build/icon.ico",
       "uninstallerIcon": "build/icon.ico",
       "language": "3082"

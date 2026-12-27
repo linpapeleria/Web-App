@@ -1,6 +1,6 @@
 {
-  "name": "Campos Todo en Uno",
-  "short_name": "Campos",
+  "name": "PDF Todo en Uno",
+  "short_name": "PDF",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
