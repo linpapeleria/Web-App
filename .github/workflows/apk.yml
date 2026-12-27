@@ -3,21 +3,9 @@
 # El del Cuaderno también queda como .apk suelto, con link directo:
 # https://github.com/linpapeleria/Web-App/releases/download/cuaderno-apk/Cuaderno-Todo-en-Uno.apk
 name: Armar los .apk
+# se arma solo a pedido (Lin prueba primero la web y aprueba): Actions > Run workflow
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths:
-      - "lector/**"
-      - "editor/**"
-      - "letras/**"
-      - "dibujo/**"
-      - "campos/**"
-      - "index.html"
-      - "icons/**"
-      - "apps-android/**"
-      - "!apps-android/teclado/**"
-      - ".github/workflows/apk.yml"
 permissions:
   contents: write
 jobs:
