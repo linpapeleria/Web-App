@@ -1,4 +1,4 @@
-# Arma los .apk de prueba (Cuaderno Todo en Uno, App web Todo en Uno, Editor Todo en Uno, Letras Todo en Uno, Dibujo Todo en Uno y Campos Todo en Uno) cada vez
+# Arma los .apk de prueba (Cuaderno Todo en Uno, App web Todo en Uno, Editor Todo en Uno, Letras Todo en Uno, Dibujo Todo en Uno y PDF Todo en Uno) cada vez
 # que cambian las apps. Se bajan desde la pestaña Actions > la última ejecución > Artifacts.
 # El del Cuaderno también queda como .apk suelto, con link directo:
 # https://github.com/linpapeleria/Web-App/releases/download/cuaderno-apk/Cuaderno-Todo-en-Uno.apk
@@ -38,7 +38,7 @@ jobs:
           - app: dibujo
             nombre: Dibujo-Todo-en-Uno
           - app: campos
-            nombre: Campos-Todo-en-Uno
+            nombre: PDF-Todo-en-Uno
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

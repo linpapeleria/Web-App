@@ -1,4 +1,4 @@
-// Campos Todo en Uno · campos para tipear, casillas, fotos y links en tus PDF. Sin IA.
+// PDF Todo en Uno · campos para tipear, casillas, fotos y links en tus PDF. Sin IA.
 import * as pdfjsLib from "../vendor/pdfjs/pdf.min.mjs";
 import { leerModelo, nuevoId } from "./leer.js";
 import { guardarPDF, normalizarURL } from "./guardar.js";
@@ -66,7 +66,7 @@ async function mostrar() {
 async function pInicio() {
   const recientes = await datos.lista().catch(() => []);
   app.innerHTML = `<section class="pantalla inicio">
-    <header class="inicio-cab"><img src="icons/icono-192.png" alt=""><div><h1>Campos Todo en Uno</h1><div class="mano">Lin Papelería Digital</div></div></header>
+    <header class="inicio-cab"><img src="icons/icono-192.png" alt=""><div><h1>PDF Todo en Uno</h1><div class="mano">Lin Papelería Digital</div></div></header>
     <button class="abrir" id="abrir"><span>${svgIco('<path d="M12 4v12M6 10l6-6 6 6"/><path d="M4 20h16"/>')}</span><b>Abrir un PDF</b><small>O soltalo acá</small></button>
     <div class="que">
       <div class="que-i rosa">${svgIco('<rect x="3" y="7" width="18" height="10" rx="2"/><path d="M7 10v4"/>')}<b>Poner campos</b><small>Texto, casillas, listas y fotos</small></div>

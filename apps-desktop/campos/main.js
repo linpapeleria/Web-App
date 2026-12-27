@@ -1,4 +1,4 @@
-// Campos Todo en Uno para Windows: la misma app de la web, guardada adentro del programa.
+// PDF Todo en Uno para Windows: la misma app de la web, guardada adentro del programa.
 // Se sirve con la dirección app://campos/ para que funcione igual que en el navegador y sin internet.
 const { app, BrowserWindow, protocol, net, shell, Menu, session } = require("electron");
 const path = require("node:path");
@@ -26,7 +26,7 @@ else {
     Menu.setApplicationMenu(null);
     win = new BrowserWindow({
       width: 1280, height: 860, minWidth: 420, minHeight: 560,
-      title: "Campos Todo en Uno", backgroundColor: "#FAF6F2",
+      title: "PDF Todo en Uno", backgroundColor: "#FAF6F2",
       icon: path.join(WWW, "icons", "icono-512.png"),
       webPreferences: { contextIsolation: true, sandbox: true },
     });

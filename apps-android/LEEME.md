@@ -6,7 +6,7 @@ Las apps de Android que envuelven lo que ya está publicado en la web:
 - **editor/**: Editor Todo en Uno (la carpeta `editor/`). Además recibe links y archivos desde "Compartir" (por ejemplo un producto de MercadoLibre).
 - **letras/**: Letras Todo en Uno (la carpeta `letras/`), para armar tus tipografías.
 - **dibujo/**: Dibujo Todo en Uno (la carpeta `dibujo/`), para aprender a dibujar mirando.
-- **campos/**: Campos Todo en Uno (la carpeta `campos/`), para poner campos, casillas, fotos y links en los PDF.
+- **campos/**: PDF Todo en Uno (la carpeta `campos/`), para poner campos, casillas, fotos y links en los PDF.
 - **agenda/**: App web Todo en Uno (el `index.html` de la raíz, con el Cuaderno adentro para que "Ir a la agenda" funcione sin internet).
 - **teclado/**: Teclado Todo en Uno, un teclado de Android propio (código nativo, no usa la web). Su .apk lo arma "Armar el teclado" en Actions.
 
