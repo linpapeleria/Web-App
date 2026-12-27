@@ -2796,7 +2796,7 @@ let flipping = false;
 R.flat = false; store.getPref("flatPages", false).then(v => { R.flat = !!v; });
 /* cómo pasa la hoja en Revista o libro: se arquea desde el lomo (como una tapa blanda), se enrolla
    desde el borde o se dobla desde la esquina */
-// las hojas y la portada se doblan desde la esquina; la contratapa se curva entera (como en Play Libros)
+// todas las hojas, también la portada y la contratapa, se doblan desde la esquina
 const curlOpts = (cover = false) => ({ curve: !!cover, arc: false });
 const curlMode = () => !R.flat && R.view.scroll === 3 && (spreadEff() === 0 || spreadEff() === 2) && !matchMedia("(prefers-reduced-motion: reduce)").matches;
 /* modo revista o libro: página por página a doble página, con la portada y la contraportada solas
@@ -2860,7 +2860,7 @@ async function beginCloseCurl(dir, corner) {
   const right = { left: spine, top, width: W, height: H, right: spine + W, bottom: top + H };
   if (dir < 0) $("#viewer").style.visibility = ""; // al reabrir: con el visor oculto, la copia salía en blanco
   const c = makeCurl({ front: snapFace(back, N), backPage: snapPage(back), under: null, underLeft: evenEnd ? snapFace(left, N) : snapPage(left),
-    rect: right, corner, host: $("#reader"), bounds: container.getBoundingClientRect(), spread: true, ...curlOpts(true) });
+    rect: right, corner, host: $("#reader"), bounds: container.getBoundingClientRect(), spread: true, ...curlOpts(false) });
   const viewer = $("#viewer");
   if (dir < 0) { c.set(c.open); hideClosedBack(true); await slide(c.root, W / 2, 0); }
   else if (evenEnd) await slide(c.root, W / 2, 0); // la última hoja se corre a la izquierda del lomo
@@ -2886,7 +2886,7 @@ async function beginCloseSingle(dir, corner) {
   const host = $("#reader"), bounds = container.getBoundingClientRect();
   if (dir < 0) $("#viewer").style.visibility = ""; // al reabrir: con el visor oculto, la copia salía en blanco
   const c = makeCurl({ front: snapFace(back, N), backPage: snapPage(back), under: null, underLeft: null,
-    rect, corner, host, bounds, spread: true, ...curlOpts(true) });
+    rect, corner, host, bounds, spread: true, ...curlOpts(false) });
   const viewer = $("#viewer");
   viewer.style.visibility = "hidden";
   if (dir < 0) { c.set(c.open); hideClosedBack(true); await slide(c.root, W, 0); }
@@ -2923,7 +2923,7 @@ async function beginSpreadCurl(dir, corner) {
   const c = makeCurl({ front: snap(leaf), backPage: snap(backP),
     under: snap(dir > 0 ? tgtR : curR), underLeft: snap(dir > 0 ? curL : tgtL),
     rect: right, corner, host: $("#reader"), bounds: container.getBoundingClientRect(), spread: true,
-    ...curlOpts(leaf === v.pagesCount || backP === v.pagesCount) });
+    ...curlOpts(false) });
   if (dir < 0) c.set(c.open);
   const viewer = $("#viewer");
   viewer.style.visibility = "hidden";
