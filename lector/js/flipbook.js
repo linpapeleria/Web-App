@@ -38,6 +38,18 @@ export function FlipBook(canvas, pages, opts) {
     return c;
   };
   const WHITE = inner ? innerOf(pages[n - 1]) : null;
+  // el dorso de una hoja sin hoja de atrás tiene el mismo color de papel (se toma de una esquina)
+  const paperCache = new Map();
+  const paperOf = src => {
+    if (!src) return "#fbfaf7";
+    if (paperCache.has(src)) return paperCache.get(src);
+    let col = "#fbfaf7";
+    try { const w = src.naturalWidth || src.width, h = src.naturalHeight || src.height;
+      const t = typeof document !== "undefined" ? document.createElement("canvas") : new OffscreenCanvas(1, 1); t.width = t.height = 1;
+      const tg = t.getContext("2d"); tg.drawImage(src, Math.max(1, w * 0.012), Math.max(1, h * 0.008), 2, 2, 0, 0, 1, 1);
+      const d = tg.getImageData(0, 0, 1, 1).data; if (d[3] > 200) col = `rgb(${d[0]},${d[1]},${d[2]})`; } catch (e) {}
+    paperCache.set(src, col); return col;
+  };
   // vistas: la portada sola a la derecha, después de a dos, y la última sola si sobra
   // (página por página: una hoja por vista)
   const spreads = opts.single ? pages.map((_, i) => [null, i]) : [[null, 0]];
@@ -141,7 +153,7 @@ export function FlipBook(canvas, pages, opts) {
         if (bi) {
           const bw = bi.naturalWidth || bi.width, bh = bi.naturalHeight || bi.height, kb = bw / W;
           ctx.drawImage(bi, Math.max(0, W - (xf + st.q2)) * kb, 0, (st.q2 - st.q) * kb, bh, spine + dx, dy, dw, hh);
-        } else { ctx.fillStyle = "#fbfaf7"; ctx.fillRect(spine + dx, dy, dw, hh); }
+        } else { ctx.fillStyle = paperOf(fi); ctx.fillRect(spine + dx, dy, dw, hh); }
         const dk = st.t <= Math.PI ? 0.32 * Math.sin(st.t) : 0;
         const hi = st.t <= Math.PI ? 0.18 * Math.max(0, Math.sin((st.t - Math.PI / 2) * 2)) : 0;
         if (dk > 0.005) { ctx.fillStyle = `rgba(30,22,16,${dk.toFixed(3)})`; ctx.fillRect(spine + dx, dy, dw, hh); }
@@ -196,7 +208,7 @@ export function FlipBook(canvas, pages, opts) {
           if (bi) {
             const bw = bi.naturalWidth || bi.width, bh = bi.naturalHeight || bi.height, kb = bw / W;
             ctx.drawImage(bi, Math.max(0, W - s2) * kb, 0, (s2 - sv) * kb, bh, spine + dx, dy, dw, hh);
-          } else { ctx.fillStyle = "#fbfaf7"; ctx.fillRect(spine + dx, dy, dw, hh); }
+          } else { ctx.fillStyle = paperOf(fi); ctx.fillRect(spine + dx, dy, dw, hh); }
           const dk = 0.3 * Math.sin(am), hi = 0.12 * Math.max(0, Math.sin((am - Math.PI / 2) * 2));
           if (dk > 0.005) { ctx.fillStyle = `rgba(30,22,16,${dk.toFixed(3)})`; ctx.fillRect(spine + dx, dy, dw, hh); }
           if (hi > 0.005) { ctx.fillStyle = `rgba(255,255,255,${hi.toFixed(3)})`; ctx.fillRect(spine + dx, dy, dw, hh); }
