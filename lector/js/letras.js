@@ -51,11 +51,24 @@ export async function addMyFont(file) {
   syncDecoFonts();
   return "mine:" + f.id;
 }
+/** Quita una letra subida y la devuelve, para poder volver a ponerla. */
 export async function removeMyFont(id) {
-  mine = mine.filter(f => f.id !== id);
+  const f = mine.find(x => x.id === id);
+  mine = mine.filter(x => x.id !== id);
+  await store.setPref("myFonts", mine);
+  syncDecoFonts();
+  return f || null;
+}
+/** Vuelve a poner una letra quitada, en el mismo lugar y con la misma clave. */
+export async function restoreMyFont(f, at = mine.length) {
+  if (!f || mine.some(x => x.id === f.id)) return;
+  await register(f).catch(() => {});
+  mine.splice(Math.min(at, mine.length), 0, f);
   await store.setPref("myFonts", mine);
   syncDecoFonts();
 }
+export const myFonts = () => mine.slice();
+export const myFontFamily = id => famOf(id);
 /** Todas las letras para tipear: la del PDF, las de la app y las subidas. */
 export function typeFonts() {
   return [{ key: "", name: "La del PDF" }, ...TYPE_FONTS,
