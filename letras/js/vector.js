@@ -327,3 +327,61 @@ export function borrarConTrazo(fs, pts, R = 2) {
   const nuevas = agruparEnFormas(trazar(binarioDeLienzo(cv), cv.width, cv.height, { escala: 1 / R, dx: reg.x0, dy: reg.y0, tolerancia: 0.7 * R, areaMin: 6 * R * R }));
   return quedan.concat(nuevas);
 }
+
+/* ---------- construcción de vectores ---------- */
+
+/** Aplica fn(x, y) → [x, y] a cada punto y manija. */
+export function transformarFormas(fs, fn) {
+  for (const f of fs) for (const c of f.contornos) for (const p of c) {
+    for (const [a, b] of [["x", "y"], ["ix", "iy"], ["ox", "oy"]]) { const [nx, ny] = fn(p[a], p[b]); p[a] = nx; p[b] = ny; }
+  }
+}
+/** Da vuelta el sentido de un contorno (así un espejo no se vuelve hueco). */
+export function invertirContorno(c) {
+  c.reverse();
+  for (const p of c) { [p.ix, p.ox] = [p.ox, p.ix]; [p.iy, p.oy] = [p.oy, p.iy]; }
+  return c;
+}
+export function girarFormas(fs, ang, cx, cy) {
+  const co = Math.cos(ang), si = Math.sin(ang);
+  transformarFormas(fs, (x, y) => [cx + (x - cx) * co - (y - cy) * si, cy + (x - cx) * si + (y - cy) * co]);
+}
+export function voltearFormas(fs, horizontal) {
+  const k = cajaFormas(fs); if (!k) return;
+  const cx = (k.x0 + k.x1) / 2, cy = (k.y0 + k.y1) / 2;
+  transformarFormas(fs, (x, y) => horizontal ? [2 * cx - x, y] : [x, 2 * cy - y]);
+  for (const f of fs) for (const c of f.contornos) invertirContorno(c);
+}
+const nodo = (x, y) => ({ x, y, ix: x, iy: y, ox: x, oy: y, punta: true });
+/** Forma nueva de un solo contorno, con el sentido de un borde de afuera. */
+export function formaDeContorno(c) {
+  if (areaContorno(c) < 0) invertirContorno(c);
+  return { id: nuevoId(), contornos: [c] };
+}
+/** Formas base: rect, elipse, triangulo o linea (con grosor g), de a → b. */
+export function formaBase(tipo, a, b, g = 60) {
+  const x0 = Math.min(a.x, b.x), x1 = Math.max(a.x, b.x), y0 = Math.min(a.y, b.y), y1 = Math.max(a.y, b.y);
+  if (tipo === "rect") return formaDeContorno([nodo(x0, y0), nodo(x1, y0), nodo(x1, y1), nodo(x0, y1)]);
+  if (tipo === "triangulo") return formaDeContorno([nodo((x0 + x1) / 2, y0), nodo(x1, y1), nodo(x0, y1)]);
+  if (tipo === "elipse") {
+    const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, rx = (x1 - x0) / 2, ry = (y1 - y0) / 2, k = 0.5523;
+    const p = (x, y, hx, hy) => ({ x, y, ix: x - hx, iy: y - hy, ox: x + hx, oy: y + hy, punta: false });
+    return formaDeContorno([p(cx, cy - ry, rx * k, 0), p(cx + rx, cy, 0, ry * k), p(cx, cy + ry, -rx * k, 0), p(cx - rx, cy, 0, -ry * k)]);
+  }
+  // línea: un rectángulo largo con el grosor del lápiz
+  const dx = b.x - a.x, dy = b.y - a.y, L = Math.hypot(dx, dy) || 1, nx = -dy / L * g / 2, ny = dx / L * g / 2;
+  return formaDeContorno([nodo(a.x + nx, a.y + ny), nodo(b.x + nx, b.y + ny), nodo(b.x - nx, b.y - ny), nodo(a.x - nx, a.y - ny)]);
+}
+function rehacerConImagen(fs, pintar, R = 2) {
+  const k = cajaFormas(fs); if (!k) return [];
+  const pad = 4, reg = { x0: Math.floor(k.x0) - pad, y0: Math.floor(k.y0) - pad, x1: Math.ceil(k.x1) + pad, y1: Math.ceil(k.y1) + pad };
+  const cv = rasterizar(fs, reg, R);
+  if (pintar) { const ctx = cv.getContext("2d"); pintar(ctx); }
+  return agruparEnFormas(trazar(binarioDeLienzo(cv), cv.width, cv.height, { escala: 1 / R, dx: reg.x0, dy: reg.y0, tolerancia: 0.7 * R, areaMin: 6 * R * R }));
+}
+/** Une varias partes en una sola (donde se pisan, quedan pegadas). */
+export const unirFormas = (fs) => rehacerConImagen(fs);
+/** Le saca a las partes base la forma de corte. */
+export function restarFormas(base, corte) {
+  return rehacerConImagen(base, (ctx) => { ctx.globalCompositeOperation = "destination-out"; ctx.fill(new Path2D(formasAD(corte)), "nonzero"); });
+}

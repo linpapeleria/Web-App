@@ -1,5 +1,5 @@
 // La hoja donde se dibuja cada letra: lápiz con presión, borrador, mover y editar puntos.
-import { CAJA, BASE, MAYUS, MINUS, formasAD, cajaFormas, copiarFormas, moverFormas, pintarTrazo, trazoAFormas, borrarConTrazo, tramoCercano, partirTramo, retrazar } from "./vector.js";
+import { CAJA, BASE, MAYUS, MINUS, formasAD, cajaFormas, copiarFormas, moverFormas, pintarTrazo, trazoAFormas, borrarConTrazo, tramoCercano, partirTramo, retrazar, girarFormas, voltearFormas, formaBase, formaDeContorno, unirFormas, restarFormas } from "./vector.js";
 
 const M = 110; // margen alrededor del cuadro, en unidades
 const COL = { papel: "#FFFFFF", fuera: "#F4EFF3", guia: "#B8C6E0", base: "#8FA3C8", tinta: "#2F2A36", fantasma: "rgba(154,114,181,.18)", sel: "#9A72B5", ancho: "rgba(154,114,181,.45)" };
@@ -9,7 +9,7 @@ export class Lienzo {
     this.cv = cv; this.ctx = cv.getContext("2d");
     this.op = op;
     this.herr = "lapiz"; this.grosor = 60; this.presion = true; this.curva = 1; this.suavizado = 0.45; this.conDedo = true;
-    this.vioLapiz = false;
+    this.vioLapiz = false; this.tipoForma = "rect"; this.pluma = null; this.varias = false;
     this.sel = []; this.nodo = null;
     this.trazo = null; this.accion = null;
     this.atras = []; this.adelante = [];
@@ -19,18 +19,20 @@ export class Lienzo {
     new ResizeObserver(() => this.medir()).observe(cv.parentElement);
   }
 
-  abrir(fuente, ch, medidas) {
+  abrir(fuente, ch, medidas, hist) {
     this.fuente = fuente; this.ch = ch; this.g = fuente.glifos[ch] ||= { formas: [], izq: 0, der: 0 };
     this.medidas = medidas;
-    this.sel = []; this.nodo = null; this.atras = []; this.adelante = [];
+    // lo que se puede deshacer queda guardado por letra mientras la app esté abierta
+    this.sel = []; this.nodo = null; this.pluma = null; this.atras = hist?.atras || []; this.adelante = hist?.adelante || [];
     this.invalidar(); this.avisar();
   }
   set fondo(ch) { this._fondo = ch; this.invalidar(); }
   get fondo() { return this._fondo; }
 
   medir() {
-    const caja = this.cv.parentElement.getBoundingClientRect();
-    const lado = Math.max(120, Math.floor(Math.min(caja.width, caja.height)));
+    const pe = this.cv.parentElement, cs = getComputedStyle(pe), caja = pe.getBoundingClientRect();
+    const w = caja.width - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight), h = caja.height - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom);
+    const lado = Math.max(120, Math.floor(Math.min(w, h)));
     const dpr = window.devicePixelRatio || 1;
     this.cv.style.width = this.cv.style.height = lado + "px";
     this.cv.width = this.cv.height = Math.round(lado * dpr);
@@ -92,11 +94,34 @@ export class Lienzo {
     x.fillStyle = COL.tinta;
     if (this.g.formas.length) x.fill(new Path2D(formasAD(this.g.formas)), "nonzero");
     if (this.trazo) { x.fillStyle = this.trazo.modo === "borrador" ? "rgba(255,255,255,.85)" : COL.tinta; pintarTrazo(x, this.trazo.pts); }
+    if (this.vista) { x.fillStyle = "rgba(47,42,54,.55)"; x.fill(new Path2D(formasAD([this.vista])), "nonzero"); }
+    if (this.marco) {
+      const m = this.marco; x.strokeStyle = COL.sel; x.lineWidth = px; x.setLineDash([4 * px, 4 * px]); x.fillStyle = "rgba(154,114,181,.08)";
+      x.fillRect(Math.min(m.a.x, m.b.x), Math.min(m.a.y, m.b.y), Math.abs(m.b.x - m.a.x), Math.abs(m.b.y - m.a.y));
+      x.strokeRect(Math.min(m.a.x, m.b.x), Math.min(m.a.y, m.b.y), Math.abs(m.b.x - m.a.x), Math.abs(m.b.y - m.a.y)); x.setLineDash([]);
+    }
     if (this.herr === "mover" && this.sel.length) {
       const k = cajaFormas(this.sel); if (k) {
         x.strokeStyle = COL.sel; x.lineWidth = 1.5 * px; x.setLineDash([6 * px, 5 * px]); x.strokeRect(k.x0, k.y0, k.x1 - k.x0, k.y1 - k.y0); x.setLineDash([]);
         const h = 9 * px; x.fillStyle = "#fff"; x.lineWidth = 2 * px; x.beginPath(); x.rect(k.x1 - h, k.y1 - h, 2 * h, 2 * h); x.fill(); x.stroke();
+        // manija para girar, arriba al medio
+        const g = this.manijaGiro(k); x.beginPath(); x.moveTo(g.x, k.y0); x.lineTo(g.x, g.y); x.stroke();
+        x.beginPath(); x.arc(g.x, g.y, 8 * px, 0, Math.PI * 2); x.fill(); x.stroke();
       }
+    }
+    if (this.herr === "pluma" && this.pluma?.pts.length) {
+      const c = this.pluma.pts;
+      x.strokeStyle = COL.sel; x.lineWidth = 2 * px;
+      if (c.length > 1) {
+        let d = `M${c[0].x} ${c[0].y}`;
+        for (let i = 1; i < c.length; i++) d += `C${c[i - 1].ox} ${c[i - 1].oy} ${c[i].ix} ${c[i].iy} ${c[i].x} ${c[i].y}`;
+        x.stroke(new Path2D(d));
+      }
+      c.forEach((n, i) => {
+        if (!n.punta) { x.lineWidth = px; x.beginPath(); x.moveTo(n.ix, n.iy); x.lineTo(n.ox, n.oy); x.stroke(); }
+        x.fillStyle = i === 0 ? COL.sel : "#fff"; x.lineWidth = 1.5 * px; const r = (i === 0 ? 7 : 5) * px;
+        x.beginPath(); x.rect(n.x - r, n.y - r, 2 * r, 2 * r); x.fill(); x.stroke();
+      });
     }
     if (this.herr === "puntos" && this.sel[0]) {
       const f = this.sel[0];
@@ -115,13 +140,15 @@ export class Lienzo {
   }
 
   /* ---------- deshacer ---------- */
-  guardarPaso() { this.atras.push(JSON.stringify(this.g.formas)); if (this.atras.length > 60) this.atras.shift(); this.adelante = []; }
-  deshacer() { if (!this.atras.length) return; this.adelante.push(JSON.stringify(this.g.formas)); this.g.formas = JSON.parse(this.atras.pop()); this.sel = []; this.nodo = null; this.cambio(); }
+  guardarPaso() { this.atras.push(JSON.stringify(this.g.formas)); if (this.atras.length > 80) this.atras.shift(); this.adelante.length = 0; }
+  deshacer() {
+    if (this.pluma?.pts.length) { this.pluma.pts.pop(); this.dibujar(); this.avisar(); return; }
+    if (!this.atras.length) return; this.adelante.push(JSON.stringify(this.g.formas)); this.g.formas = JSON.parse(this.atras.pop()); this.sel = []; this.nodo = null; this.cambio(); }
   rehacer() { if (!this.adelante.length) return; this.atras.push(JSON.stringify(this.g.formas)); this.g.formas = JSON.parse(this.adelante.pop()); this.sel = []; this.nodo = null; this.cambio(); }
   cambio() { this.dibujar(); this.op.alCambiar?.(); this.avisar(); }
-  avisar() { this.op.alSeleccion?.({ herr: this.herr, sel: this.sel.length, nodo: this.nodo && this.sel[0]?.contornos[this.nodo.ci]?.[this.nodo.i], puedeAtras: this.atras.length > 0, puedeAdelante: this.adelante.length > 0 }); }
+  avisar() { this.op.alSeleccion?.({ herr: this.herr, sel: this.sel.length, nodo: this.nodo && this.sel[0]?.contornos[this.nodo.ci]?.[this.nodo.i], pluma: this.pluma?.pts.length || 0, puedeAtras: this.atras.length > 0 || this.pluma?.pts.length > 0, puedeAdelante: this.adelante.length > 0 }); }
 
-  usar(h) { this.herr = h; if (h !== "puntos") this.nodo = null; if (h === "puntos" && this.sel.length > 1) this.sel = [this.sel[0]]; if (h === "lapiz" || h === "borrador") this.sel = []; this.dibujar(); this.avisar(); }
+  usar(h) { if (this.herr === "pluma" && h !== "pluma") this.cerrarPluma(); this.herr = h; this.vista = null; this.marco = null; if (h !== "puntos") this.nodo = null; if (h === "puntos" && this.sel.length > 1) this.sel = [this.sel[0]]; if (h === "lapiz" || h === "borrador") this.sel = []; this.dibujar(); this.avisar(); }
 
   /* ---------- puntero ---------- */
   pointerdown(e) {
@@ -138,6 +165,8 @@ export class Lienzo {
     if (dibuja) { this.trazo = { id: e.pointerId, pts: [], ult: null, pen: e.pointerType === "pen", conPresion: false, modo: goma ? "borrador" : this.herr === "borrador" ? "borrador" : "lapiz" }; this.sumar(e); this.dibujar(); return; }
     if (this.herr === "mover") return this.bajarMover(p, e);
     if (this.herr === "puntos") return this.bajarPuntos(p, e);
+    if (this.herr === "pluma") return this.bajarPluma(p, e);
+    if (this.herr === "formas") return this.bajarFormas(p, e);
   }
   pointermove(e) {
     if (this.trazo && e.pointerId === this.trazo.id) { const evs = e.getCoalescedEvents ? e.getCoalescedEvents() : [e]; for (const ev of (evs.length ? evs : [e])) this.sumar(ev); this.dibujar(); return; }
@@ -154,9 +183,15 @@ export class Lienzo {
       } else this.dibujar();
       return;
     }
-    if (this.accion && e.pointerId === this.accion.id) { const a = this.accion; this.accion = null; if (a.movio) { this.op.alCambiar?.(); } this.dibujar(); this.avisar(); }
+    if (this.accion && e.pointerId === this.accion.id) { const a = this.accion; this.accion = null; a.soltar?.(); if (a.movio) { this.op.alCambiar?.(); } this.dibujar(); this.avisar(); }
   }
-  pointercancel(e) { if (this.trazo?.id === e.pointerId) { this.trazo = null; this.dibujar(); } if (this.accion?.id === e.pointerId) this.accion = null; }
+  pointercancel(e) { if (this.trazo?.id === e.pointerId) { this.trazo = null; this.dibujar(); } if (this.accion?.id === e.pointerId) { this.accion = null; this.vista = null; this.marco = null; this.dibujar(); } }
+  /** Si la app se cierra a mitad de un trazo, lo que ya dibujaste queda. */
+  terminarTrazo() {
+    if (this.pluma?.pts.length >= 3) this.cerrarPluma();
+    const t = this.trazo; if (!t) return; this.trazo = null;
+    if (t.pts.length) { this.guardarPaso(); if (t.modo === "lapiz") this.g.formas.push(...trazoAFormas(t.pts)); else this.g.formas = borrarConTrazo(this.g.formas, t.pts); this.cambio(); }
+  }
 
   /** Radio del trazo según la presión. Con lápiz (o con una tableta que llega como mouse pero manda presión) cambia; si no, es parejo. */
   radio(t, pr) {
@@ -195,8 +230,25 @@ export class Lienzo {
     return null;
   }
 
+  manijaGiro(k) { return { x: (k.x0 + k.x1) / 2, y: k.y0 - 34 / this.s * this.dpr }; }
   bajarMover(p, e) {
     const k = this.sel.length && cajaFormas(this.sel);
+    if (k) {
+      const g = this.manijaGiro(k);
+      if (Math.hypot(p.x - g.x, p.y - g.y) < this.radioToque * 1.3) {
+        const antes = copiarFormas(this.sel), cx = (k.x0 + k.x1) / 2, cy = (k.y0 + k.y1) / 2, a0 = Math.atan2(p.y - cy, p.x - cx);
+        let paso = false;
+        this.accion = { id: e.pointerId, mover: (q) => {
+          if (!paso) { this.guardarPaso(); paso = true; }
+          let a = Math.atan2(q.y - cy, q.x - cx) - a0;
+          if (e.shiftKey) a = Math.round(a / (Math.PI / 12)) * (Math.PI / 12); // de a 15°
+          const nuevo = copiarFormas(antes); girarFormas(nuevo, a, cx, cy);
+          this.sel.forEach((fm, i) => { fm.contornos = nuevo[i].contornos; });
+          this.accion.movio = true;
+        } };
+        return;
+      }
+    }
     if (k && Math.hypot(p.x - k.x1, p.y - k.y1) < this.radioToque * 1.3) {
       const antes = copiarFormas(this.sel), d0 = Math.hypot(k.x1 - k.x0, k.y1 - k.y0) || 1;
       let paso = false;
@@ -209,9 +261,25 @@ export class Lienzo {
       } };
       return;
     }
-    const f = this.formaEn(p);
-    if (!f) { this.sel = []; this.dibujar(); this.avisar(); return; }
-    if (!this.sel.includes(f)) this.sel = [f];
+    const f = this.formaEn(p), sumar = e.shiftKey || this.varias;
+    if (!f) {
+      // arrastrar sobre lo vacío elige todo lo que toca el recuadro
+      if (!sumar) this.sel = [];
+      const previas = [...this.sel];
+      this.marco = { a: p, b: p };
+      this.accion = { id: e.pointerId, mover: (q) => { this.marco.b = q; }, soltar: () => {
+        const m = this.marco; this.marco = null;
+        const x0 = Math.min(m.a.x, m.b.x), x1 = Math.max(m.a.x, m.b.x), y0 = Math.min(m.a.y, m.b.y), y1 = Math.max(m.a.y, m.b.y);
+        if (x1 - x0 < 4 && y1 - y0 < 4) return;
+        const dentro = this.g.formas.filter((fm) => { const c = cajaFormas([fm]); return c && !(c.x1 < x0 || c.x0 > x1 || c.y1 < y0 || c.y0 > y1); });
+        this.sel = [...new Set(previas.concat(dentro))];
+      } };
+      this.dibujar(); this.avisar(); return;
+    }
+    if (sumar) {
+      if (this.sel.includes(f)) { this.sel = this.sel.filter((x) => x !== f); this.dibujar(); this.avisar(); return; }
+      this.sel = this.sel.concat(f);
+    } else if (!this.sel.includes(f)) this.sel = [f];
     let ult = p, paso = false;
     this.accion = { id: e.pointerId, mover: (q) => {
       if (!paso) { this.guardarPaso(); paso = true; }
@@ -303,6 +371,61 @@ export class Lienzo {
     if (!fs?.length) return; this.guardarPaso();
     const nuevas = copiarFormas(fs); this.g.formas = this.g.formas.concat(nuevas);
     this.herr = "mover"; this.sel = nuevas; this.nodo = null; this.cambio();
+  }
+  /* ---------- pluma: tocá para poner puntos, arrastrá para hacer curva ---------- */
+  bajarPluma(p, e) {
+    const pl = this.pluma ||= { pts: [] };
+    const R = this.radioToque;
+    if (pl.pts.length >= 3 && Math.hypot(p.x - pl.pts[0].x, p.y - pl.pts[0].y) < R) { this.cerrarPluma(); return; }
+    const n = { x: p.x, y: p.y, ix: p.x, iy: p.y, ox: p.x, oy: p.y, punta: true };
+    pl.pts.push(n);
+    this.accion = { id: e.pointerId, mover: (q) => {
+      if (Math.hypot(q.x - n.x, q.y - n.y) < R * 0.4) { Object.assign(n, { ix: n.x, iy: n.y, ox: n.x, oy: n.y, punta: true }); return; }
+      Object.assign(n, { ox: q.x, oy: q.y, ix: 2 * n.x - q.x, iy: 2 * n.y - q.y, punta: false });
+    } };
+    this.dibujar(); this.avisar();
+  }
+  cerrarPluma() {
+    const pl = this.pluma; this.pluma = null;
+    if (!pl || pl.pts.length < 3) { this.dibujar(); this.avisar(); return; }
+    this.guardarPaso(); const f = formaDeContorno(pl.pts); this.g.formas.push(f); this.cambio();
+  }
+  cancelarPluma() { this.pluma = null; this.dibujar(); this.avisar(); }
+
+  /* ---------- formas base ---------- */
+  bajarFormas(p, e) {
+    const a = p; let fin = null;
+    this.accion = { id: e.pointerId, mover: (q) => {
+      let b = q;
+      if (e.shiftKey && this.tipoForma !== "linea") { const l = Math.max(Math.abs(q.x - a.x), Math.abs(q.y - a.y)); b = { x: a.x + Math.sign(q.x - a.x || 1) * l, y: a.y + Math.sign(q.y - a.y || 1) * l }; }
+      this.vista = formaBase(this.tipoForma, a, b, this.grosor); fin = b;
+    }, soltar: () => {
+      const f = this.vista, b = fin; this.vista = null;
+      if (!f || !b || Math.hypot(b.x - a.x, b.y - a.y) < 8) return;
+      this.guardarPaso(); this.g.formas.push(f); this.cambio();
+    } };
+  }
+
+  /* ---------- con lo elegido ---------- */
+  cortar() { const c = this.copiar(); if (c) { if (this.sel.length) this.borrarSeleccion(); else this.borrarTodo(); } return c; }
+  duplicar() {
+    if (!this.sel.length) return; this.guardarPaso();
+    const nuevas = copiarFormas(this.sel); moverFormas(nuevas, 40, 40);
+    this.g.formas = this.g.formas.concat(nuevas); this.sel = nuevas; this.cambio();
+  }
+  voltear(horizontal) { if (!this.sel.length) return; this.guardarPaso(); voltearFormas(this.sel, horizontal); this.cambio(); }
+  girar90() { const k = cajaFormas(this.sel); if (!k) return; this.guardarPaso(); girarFormas(this.sel, Math.PI / 2, (k.x0 + k.x1) / 2, (k.y0 + k.y1) / 2); this.cambio(); }
+  unir() {
+    if (this.sel.length < 2) return; this.guardarPaso();
+    const nuevas = unirFormas(this.sel);
+    this.g.formas = this.g.formas.filter((f) => !this.sel.includes(f)).concat(nuevas); this.sel = nuevas; this.cambio();
+  }
+  /** La última parte elegida recorta a las otras. */
+  restar() {
+    if (this.sel.length < 2) return; this.guardarPaso();
+    const corte = this.sel[this.sel.length - 1], base = this.sel.slice(0, -1);
+    const nuevas = restarFormas(base, [corte]);
+    this.g.formas = this.g.formas.filter((f) => !this.sel.includes(f)).concat(nuevas); this.sel = nuevas; this.cambio();
   }
   borrarTodo() { if (!this.g.formas.length) return; this.guardarPaso(); this.g.formas = []; this.sel = []; this.nodo = null; this.cambio(); }
   ponerFormas(fs, reemplazar = true) { this.guardarPaso(); this.g.formas = reemplazar ? fs : this.g.formas.concat(fs); this.sel = []; this.nodo = null; this.cambio(); }

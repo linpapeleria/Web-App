@@ -45,13 +45,13 @@ async function tx(modo, fn) {
 }
 export const listar = async () => ((await tx("readonly", (s) => s.getAll())) || []).sort((a, b) => b.cambiada - a.cambiada);
 export const leer = (id) => tx("readonly", (s) => s.get(id));
-export const guardar = (f) => { f.cambiada = Date.now(); return tx("readwrite", (s) => s.put(f)); };
+export const guardar = async (f) => { f.cambiada = Date.now(); const r = await tx("readwrite", (s) => s.put(f)); dispatchEvent(new CustomEvent("letras-guardado")); return r; };
 export const borrar = (id) => tx("readwrite", (s) => s.delete(id));
 
 let _t = null, _pend = null;
 /** Guarda un ratito después del último cambio. */
 export function guardarLuego(f) {
   _pend = f; clearTimeout(_t);
-  _t = setTimeout(() => { const g = _pend; _pend = null; if (g) guardar(g); }, 400);
+  _t = setTimeout(() => { const g = _pend; _pend = null; if (g) guardar(g); }, 200);
 }
 export async function guardarYa() { clearTimeout(_t); if (_pend) { const g = _pend; _pend = null; await guardar(g); } }
