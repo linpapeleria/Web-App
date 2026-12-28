@@ -15,7 +15,7 @@ import { qrCanvas, readQr, scanQrCamera } from "./enlaces.js";
 import { FRAMES, frameCanvas, frameFile, readFrameMark, frameSlot } from "./marcos.js";
 import { applyAccent, colorDialog, colorWheel, wheelButton, pickColor, normHex, ACCENT_PRESETS } from "./theme.js";
 import * as store from "./store.js";
-import { loadMyFonts, addMyFont, removeMyFont, typeFonts, typeFont, typeFontBytes } from "./letras.js";
+import { loadMyFonts, addMyFont, removeMyFont, restoreMyFont, myFonts, myFontFamily, typeFonts, typeFont, typeFontBytes } from "./letras.js";
 import * as sync from "./sync.js";
 import { outlineTitles, hasSection, findSectionPage } from "./secciones.js";
 
@@ -2128,7 +2128,8 @@ $("#libMenuBtn").onclick = () => openSheet("Opciones", [
     menuItem("i-star", "Tema automático", () => setTheme(null), { on: !document.documentElement.dataset.theme }),
     menuItem("i-star", "Tema claro", () => setTheme("light"), { on: document.documentElement.dataset.theme === "light" }),
     menuItem("i-star", "Tema oscuro", () => setTheme("dark"), { on: document.documentElement.dataset.theme === "dark" }),
-    menuItem("i-palette", "Color de la interfaz", () => openColorDialog(), { sub: "El de la app. Cada cuaderno puede tener el suyo" })),
+    menuItem("i-palette", "Color de la interfaz", () => openColorDialog(), { sub: "El de la app. Cada cuaderno puede tener el suyo" }),
+    menuItem("i-type", "Mis letras", () => myFontsSheet(), { sub: "Las tipografías que subiste: verlas y borrarlas" })),
   group("Pantalla",
     nativeOrient() ? menuItem("i-v-girar", "Biblioteca siempre en vertical", async () => {
       R.libVertical = !R.libVertical; await store.setPref("libVertical", R.libVertical); curOrient = null; applyOrientation(null);
@@ -5964,10 +5965,33 @@ function pickMyFont() {
 function upFontChip(mk, pick) {
   const b = el("button", { class: "chip chip-up", type: "button", onclick: async () => {
     const f = await pickMyFont(); if (!f) return;
-    b.before(mk(f)); pick?.(f);
+    row.before(mk(f)); pick?.(f);
   } }, "+ Subir letra");
-  return b;
+  // "Mis letras": para borrar las que subiste (la fila se rearma al cerrar)
+  const row = el("span", { class: "chip-up-wrap", style: "display:contents" }, b,
+    el("button", { class: "chip chip-up", type: "button", onclick: () => myFontsSheet({ onChange: (kind, f) => {
+      const parent = row.parentElement; if (!parent) return;
+      if (kind === "gone") { for (const c of [...parent.children]) if (c !== row && (c.dataset?.k === f.name || c.textContent === f.name)) c.remove(); }
+      else { const ff = FONTS.find(x => x.name === f.name && x.mine); if (ff) row.before(mk(ff)); }
+    } }) }, "Mis letras"));
+  return row;
 }
+/** Las letras que subiste: se ven con su forma, se borran con la ✕ y se vuelven a poner. */
+function myFontsSheet({ onChange, back } = {}) {
+  const list = myFonts();
+  const body = list.length ? list.map((f, i) => el("div", { class: "tpl-row font-row" },
+    el("span", { class: "font-sample", style: `font-family:"${myFontFamily(f.id)}";font-size:20px`, text: f.name }),
+    el("button", { class: "icon-btn", "aria-label": "Borrar " + f.name, onclick: async () => {
+      const gone = await removeMyFont(f.id); if (gone) lastFont = { f: gone, i };
+      if (gone) onChange?.("gone", gone); myFontsSheet({ onChange, back });
+    } }, icon("i-trash"))))
+    : [el("p", { class: "muted", text: "Todavía no subiste letras." })];
+  openSheet("Mis letras", [...body,
+    lastFont ? el("button", { class: "btn ghost small", onclick: async () => { const { f, i } = lastFont; lastFont = null; await restoreMyFont(f, i); onChange?.("back", f); myFontsSheet({ onChange, back }); } }, "Volver a poner " + lastFont.f.name) : null,
+    el("p", { class: "muted small-hint", text: "Lo que ya escribiste con una letra borrada queda como está en el PDF. En la portada, el título pasa a la letra de siempre." }),
+    back ? el("div", { class: "row end" }, el("button", { class: "btn ghost small", text: "Volver", onclick: back })) : null]);
+}
+let lastFont = null;
 const DECO_CTX = { openSheet, closeSheet, el, toast, colorWheel, store, downloadBlob, icon: n => icon(n), upFontChip,
   addImage: (f, o) => f && addStamp(f, "Muévelo o agrándalo. Toca Tipear para terminar. Después: mantenlo apretado para moverlo.", o?.width),
   searchImages: q => imageSearchSheet({ el, openSheet, closeSheet, toast, busy, pick: f => DECO_CTX.addImage(f) }, q, "sinfondo"),
@@ -8721,8 +8745,9 @@ function typeFontSheet() {
       } }, el("span", { text: f.name }), ...(f.mine ? [el("span", { class: "chip-x", role: "button", "aria-label": "Quitar " + f.name, text: "✕" })] : []))));
   };
   async function forgetFont(f) {
-    if (!await confirmBox(`¿Quitar la letra "${f.name}"?`, "Los cuadernos que ya la usan la conservan.", "Quitar")) return;
-    await removeMyFont(f.id); paint();
+    if (!await confirmBox(`¿Borrar la letra "${f.name}"?`, "Lo que ya escribiste con ella queda como está. La puedes volver a poner desde Mis letras.", "Borrar", true)) { typeFontSheet(); return; }
+    const i = myFonts().findIndex(x => x.id === f.id), gone = await removeMyFont(f.id); if (gone) lastFont = { f: gone, i };
+    typeFontSheet();
   }
   fileIn.onchange = async () => {
     const file = fileIn.files?.[0]; fileIn.value = ""; if (!file) return;
@@ -8733,7 +8758,8 @@ function typeFontSheet() {
   openSheet("Letra al tipear", [
     el("p", { class: "muted", text: "Lo que escribas en los campos de este cuaderno sale con esta letra." }),
     chips,
-    el("div", { class: "row" }, el("button", { class: "btn ghost small", onclick: () => fileIn.click() }, icon("i-plus"), "Subir una letra tuya")),
+    el("div", { class: "row" }, el("button", { class: "btn ghost small", onclick: () => fileIn.click() }, icon("i-plus"), "Subir una letra tuya"),
+      el("button", { class: "btn ghost small", onclick: () => myFontsSheet({ back: typeFontSheet }) }, "Mis letras")),
     el("p", { class: "muted small-hint", text: "Archivos .ttf, .otf o .woff." }),
     fileIn,
   ]);
