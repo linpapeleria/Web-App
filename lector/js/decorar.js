@@ -3,9 +3,9 @@
 
 export const DECO_COLORS = ["#6B4D84", "#9A72B5", "#E06C5A", "#E3C157", "#6E9E6A", "#4F8DBF", "#2F2A36", "#FFFFFF"];
 export const FONTS = [
+  { name: "DM Sans", css: '500 {s}px "DM Sans", system-ui, sans-serif' },
   { name: "Fraunces", css: '600 {s}px "Fraunces", Georgia, serif' },
   { name: "Playfair", css: '700 {s}px "Playfair Display", Georgia, serif' },
-  { name: "DM Sans", css: '500 {s}px "DM Sans", system-ui, sans-serif' },
   { name: "Caveat", css: '700 {s}px "Caveat", cursive' },
   { name: "Patrick Hand", css: '400 {s}px "Patrick Hand", cursive' },
   { name: "Dancing", css: '700 {s}px "Dancing Script", cursive' },

@@ -5,9 +5,9 @@ import { FONTS } from "./decorar.js";
 const W = "vendor/fonts/woff/";
 // cada una con su archivo .woff, que es el que se mete en el PDF (el .woff2 no se puede recortar)
 export const TYPE_FONTS = [
+  { key: "DM Sans", name: "DM Sans", family: "DM Sans", weight: 500, file: W + "dm-sans-latin-500-normal.woff" },
   { key: "Fraunces", name: "Fraunces", family: "Fraunces", weight: 600, file: W + "fraunces-latin-600-normal.woff" },
   { key: "Playfair", name: "Playfair", family: "Playfair Display", weight: 700, file: W + "playfair-display-latin-700-normal.woff" },
-  { key: "DM Sans", name: "DM Sans", family: "DM Sans", weight: 500, file: W + "dm-sans-latin-500-normal.woff" },
   { key: "Caveat", name: "Caveat", family: "Caveat", weight: 700, file: W + "caveat-latin-700-normal.woff" },
   { key: "Patrick Hand", name: "Patrick Hand", family: "Patrick Hand", weight: 400, file: W + "patrick-hand-latin-400-normal.woff" },
   { key: "Dancing", name: "Dancing", family: "Dancing Script", weight: 700, file: W + "dancing-script-latin-700-normal.woff" },
