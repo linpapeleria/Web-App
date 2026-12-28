@@ -39,9 +39,20 @@ export function hojas(fuente, tam = opcionesDe(fuente).tam, juego = opcionesDe(f
 // guías dentro del cuadro, como fracción del lado (igual que en la app: 1000 unidades)
 export const GUIAS = [{ y: 0.1, tipo: "mayus" }, { y: 0.3, tipo: "minus" }, { y: 0.8, tipo: "base" }];
 
+/** Pasa un color de pantalla a CMYK, sin perfil (el negro queda solo en K). */
+export function rgbACmyk(r, g, b) {
+  const k = 1 - Math.max(r, g, b);
+  if (k >= 0.999) return [0, 0, 0, 1];
+  return [(1 - r - k) / (1 - k), (1 - g - k) / (1 - k), (1 - b - k) / (1 - k), k];
+}
+/** Devuelve la función de color de pdf-lib: en RGB o, para imprenta, en CMYK. */
+export function colorPDF(lib, enCmyk) {
+  return (r, g, b) => enCmyk ? lib.cmyk(...rgbACmyk(r, g, b)) : lib.rgb(r, g, b);
+}
+
 export async function pdfPlantilla(fuente, opciones = {}) {
   const op = { ...opcionesDe(fuente), ...opciones };
-  const { PDFDocument, StandardFonts, rgb } = await import("../vendor/pdf-lib.esm.min.js");
+  const lib = await import("../vendor/pdf-lib.esm.min.js"), { PDFDocument, StandardFonts } = lib, rgb = colorPDF(lib, op.cmyk);
   const doc = await PDFDocument.create();
   doc.setTitle(`Plantilla · ${fuente.nombre}`); doc.setCreator("Letras Todo en Uno");
   const helv = await doc.embedFont(StandardFonts.Helvetica), negrita = await doc.embedFont(StandardFonts.HelveticaBold);

@@ -139,3 +139,5 @@ input[type=range] { accent-color: var(--morado); }
 .guardado.ver { opacity: 1; }
 .chico.peq { padding: 7px 10px; }
 @media (max-width: 600px) { .guardado .txt { display: none; } .guardado { margin-right: 0; font-size: 15px; } }
+.casilla { display: flex; align-items: center; gap: 8px; font-size: 14px; margin: 10px 0 4px; cursor: pointer; }
+.casilla input { width: 18px; height: 18px; accent-color: var(--morado); }

@@ -2,7 +2,7 @@
 import { GRUPOS, fuenteNueva, letrasDe, tiene, listar, leer, guardar, guardarLuego, guardarYa, borrar, nombreArchivo, ponerAlDia } from "./datos.js";
 import { formasAD, cajaFormas, BASE, MAYUS, MINUS, nuevoId } from "./vector.js";
 import { Lienzo } from "./lienzo.js";
-import { hojas, pdfPlantilla, opcionesDe, TAMANOS, JUEGOS } from "./plantilla.js";
+import { hojas, pdfPlantilla, opcionesDe, TAMANOS, JUEGOS, colorPDF } from "./plantilla.js";
 import { cargarImagen, buscarMarcas, leerCuadros } from "./escaneo.js";
 import { armarOTF, svgLetra, leerSVG, zipSVG, armarTildes, copiaJSON, leerCopia, medidas } from "./fuente.js";
 import { NATIVO, guardarArchivo } from "./nativo.js";
@@ -175,6 +175,7 @@ $("#bPlantilla").onclick = () => {
     elegir("Cuadros", [["normal", "Normales"], ["grande", "Grandes"]], op.tam, (v) => { op.tam = v; actualizar(); }),
     elegir("Grilla", [["cuadricula", "Cuadriculada"], ["guias", "Solo guías"]], op.grilla, (v) => { op.grilla = v; actualizar(); }),
     elegir("Letra de muestra en gris", [["imprenta", "Sans"], ["serif", "Serif"], ["no", "Sin muestra"]], op.muestra, (v) => { op.muestra = v; actualizar(); }),
+    el("label", { class: "casilla" }, el("input", { type: "checkbox", ...(op.cmyk ? { checked: "" } : {}), onchange: (e) => { op.cmyk = e.target.checked; actualizar(); } }), "Colores en CMYK (para imprenta)"),
     el("div", { class: "pie" }, el("button", { class: "btn", onclick: cerrarVentana }, "Cerrar"), el("button", { class: "btn principal", onclick: async (e) => {
       e.target.disabled = true; e.target.textContent = "Armando…";
       try { const pdf = await pdfPlantilla(F, op); const que = [op.juego !== "todo" ? JUEGOS[op.juego].nombre.toLowerCase() : "", { imprenta: "sans", serif: "serif" }[op.muestra] || ""].filter(Boolean).join(" "); await guardarArchivo(pdf, `Plantilla ${F.nombre}${que ? " " + que : ""}.pdf`); cerrarVentana(); pintarFuente(); }
@@ -317,11 +318,12 @@ $("#terminar").onclick = async () => {
 $("#bBajar").onclick = () => menu("Bajar", [
   ["Fuente (.otf)", bajarOTF, { sub: "Para el Cuaderno, el Teclado, Canva, Word o la compu" }],
   ["Todas las letras en SVG", async () => { if (!letrasDe(F).some((ch) => tiene(F, ch))) return avisar("Todavía no hay letras dibujadas"); await guardarArchivo(zipSVG(F), `${F.nombre} SVG.zip`); }, { sub: "Un archivo por letra, en un .zip" }],
+  ["Colores en CMYK (para imprenta)", () => { const op = opcionesDe(F); op.cmyk = !op.cmyk; F.plantilla = op; guardarLuego(F); avisar(op.cmyk ? "Los PDF salen en CMYK" : "Los PDF salen en RGB"); }, { sub: opcionesDe(F).cmyk ? "Sí, para los PDF" : "No" }],
   ["Plantilla con tus letras", async () => { const pdf = await pdfConLetras(); await guardarArchivo(pdf, `${F.nombre} muestra.pdf`); }, { sub: "Una hoja para ver todo junto" }],
   ["Copia para guardar", () => guardarArchivo(new Blob([copiaJSON(F)], { type: "application/json" }), `${F.nombre}.letras.json`), { sub: "Se abre con “Abrir copia”" }],
 ]);
 async function pdfConLetras() {
-  const { PDFDocument, StandardFonts, rgb } = await import("../vendor/pdf-lib.esm.min.js");
+  const lib = await import("../vendor/pdf-lib.esm.min.js"), { PDFDocument, StandardFonts } = lib, rgb = colorPDF(lib, opcionesDe(F).cmyk);
   const doc = await PDFDocument.create(), helv = await doc.embedFont(StandardFonts.Helvetica);
   const mm = 72 / 25.4, tinta = rgb(0.18, 0.16, 0.21);
   let titulo = F.nombre; try { helv.encodeText(titulo); } catch { titulo = "Mis letras"; }

@@ -1,5 +1,5 @@
 // Modo sin internet: guarda la app la primera vez que se abre.
-const CACHE = "letras-v10";
+const CACHE = "letras-v11";
 self.addEventListener("install", () => self.skipWaiting());
 self.addEventListener("activate", (e) => e.waitUntil(self.clients.claim()));
 self.addEventListener("fetch", (e) => {
