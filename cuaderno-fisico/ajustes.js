@@ -17,7 +17,7 @@ window.AJUSTES = {
     },
     dobleFaz: 0,                    // se suma por hoja si se imprime de los dos lados
     papelColor: 0,                  // se suma por hoja si el papel no es blanco
-    anillados: { doble: 0, espiral: 0, metalico: 0 },
+    anillados: { doble: 0, espiral: 0, metalico: 0, inteligente: 0 },
     tapas: { blanda: 0, dura: 0 },
     separador: 0,                   // cada separador
     imagenPropia: 0                 // portada con la imagen de la clienta
@@ -33,9 +33,10 @@ window.AJUSTES = {
   ],
 
   anillados: [
-    { id: "doble", nombre: "Doble anillo", detalle: "metálico (wire-o)" },
+    { id: "doble", nombre: "Doble anillo", detalle: "metálico, wire-o" },
     { id: "espiral", nombre: "Espiral", detalle: "plástico" },
-    { id: "metalico", nombre: "Espiral", detalle: "metálico" }
+    { id: "metalico", nombre: "Espiral", detalle: "metálico" },
+    { id: "inteligente", nombre: "Inteligente", detalle: "discos: sacas y pones hojas" }
   ],
   coloresAnillado: [["Plateado", "#C9CCD1"], ["Dorado", "#D2AE63"], ["Negro", "#2F2A36"], ["Blanco", "#F7F5F2"], ["Rosa", "#E7A9BC"], ["Lila", "#B79BD0"]],
 
@@ -46,5 +47,6 @@ window.AJUSTES = {
 
   hojasMin: 20,                     // hojas por cuaderno (cada hoja = 2 páginas si es doble faz)
   hojasMax: 200,
-  margenAnillado: 12                // milímetros que se dejan libres del lado del anillado
+  margenAnillado: 12,               // milímetros que se dejan libres del lado del anillado
+  sangrado: 3                       // milímetros de sangrado por lado en el PDF para imprenta
 };

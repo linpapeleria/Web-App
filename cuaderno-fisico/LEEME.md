@@ -14,6 +14,8 @@ los tamaños, los anillados, los colores del anillado, las tapas y el mínimo y 
 
 Abrí el link "Mi diseño" del mensaje: se carga lo que eligió la clienta. Tocá **Descargar para imprimir**
 y bajás un PDF con la tapa, las hojas (con margen del lado del anillado), los separadores y la contratapa.
+Cada página mide el tamaño elegido; con "Con sangrado" suma 3 mm por lado (el corte va marcado como TrimBox).
+Las tapas salen a 300 dpi. En doble faz, el dorso de cada hoja lleva el margen del otro lado, para que coincidan al anillar.
 Si subió una imagen o stickers propios, te los manda aparte por WhatsApp: los podés subir vos en la misma web.
 
 Las hojas salen de las mismas plantillas del Cuaderno Todo en Uno (`lector/js/pages.js`), y los stickers
