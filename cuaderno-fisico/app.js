@@ -5,7 +5,7 @@
 import { drawPaper } from "../lector/js/pages.js";
 import { editPhoto } from "../lector/js/photo.js";
 import { colorWheel } from "../lector/js/theme.js";
-import { PDFDocument, rgb, StandardFonts } from "../lector/vendor/pdf-lib.esm.min.js";
+import { PDFDocument, rgb, StandardFonts, PDFName, PDFRawStream, PDFNumber, decodePDFRawStream } from "../lector/vendor/pdf-lib.esm.min.js";
 import * as pdfjsLib from "../lector/vendor/pdfjs/pdf.min.mjs";
 
 const A = window.AJUSTES;
@@ -85,7 +85,7 @@ function fresh() {
     cover: freshCover(false), back: freshCover(true),
     paper: { color: "", print: "doble" },
     secs: [{ id: uid(), type: "rayada", hojas: 80, name: "" }],
-    seps: false, bleed: true,
+    seps: false, bleed: true, cmyk: false,
     client: { name: "", note: "" }
   };
 }
@@ -723,10 +723,72 @@ async function printPdf({ only = null } = {}) {
   full(await doc.embedJpg(await coverJpg(true, bmm)));
   return doc.save();
 }
+/* ---------- CMYK para imprenta ----------
+   Conversión simple (sin perfil de color): los colores de las hojas pasan de RGB a CMYK en el PDF,
+   y las imágenes de las tapas se vuelven a guardar en CMYK. */
+export function rgbToCmyk(r, g, b) {
+  const k = 1 - Math.max(r, g, b);
+  if (k >= 0.999) return [0, 0, 0, 1];
+  return [(1 - r - k) / (1 - k), (1 - g - k) / (1 - k), (1 - b - k) / (1 - k), k];
+}
+const n4 = v => (Math.round(v * 10000) / 10000).toString();
+export function cmykContent(text) {
+  return text.replace(/(^|[\s\]])(-?\d*\.?\d+)\s+(-?\d*\.?\d+)\s+(-?\d*\.?\d+)\s+(rg|RG)(?=[\s\/\[(]|$)/g, (m, pre, r, g, b, op) =>
+    pre + rgbToCmyk(+r, +g, +b).map(n4).join(" ") + (op === "rg" ? " k" : " K"));
+}
+const latin1 = u8 => { let s = ""; for (let i = 0; i < u8.length; i += 8192) s += String.fromCharCode.apply(null, u8.subarray(i, i + 8192)); return s; };
+const fromLatin1 = s => { const u = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) u[i] = s.charCodeAt(i) & 255; return u; };
+async function deflate(u8) {
+  const cs = new Blob([u8]).stream().pipeThrough(new CompressionStream("deflate"));
+  return new Uint8Array(await new Response(cs).arrayBuffer());
+}
+async function jpegToCmyk(bytes) { // devuelve los píxeles CMYK (8 bits) de un JPG
+  const bmp = await createImageBitmap(new Blob([bytes], { type: "image/jpeg" }));
+  const c = document.createElement("canvas"); c.width = bmp.width; c.height = bmp.height;
+  const g = c.getContext("2d"); g.drawImage(bmp, 0, 0); bmp.close?.();
+  const d = g.getImageData(0, 0, c.width, c.height).data, out = new Uint8Array(c.width * c.height * 4);
+  for (let i = 0, j = 0; i < d.length; i += 4, j += 4) {
+    const [C, M, Y, K] = rgbToCmyk(d[i] / 255, d[i + 1] / 255, d[i + 2] / 255);
+    out[j] = C * 255 + 0.5; out[j + 1] = M * 255 + 0.5; out[j + 2] = Y * 255 + 0.5; out[j + 3] = K * 255 + 0.5;
+  }
+  return { w: c.width, h: c.height, data: out };
+}
+export async function toCmyk(bytes, toPixels = jpegToCmyk) {
+  const doc = await PDFDocument.load(bytes, { updateMetadata: false });
+  const N = n => PDFName.of(n), contents = new Set();
+  for (const p of doc.getPages()) { // los contenidos de cada página (uno o varios)
+    const c = p.node.get(N("Contents"));
+    if (!c) continue;
+    const v = c.asArray ? c : doc.context.lookup(c);
+    for (const r of v?.asArray ? v.asArray() : [c]) contents.add(r.toString());
+  }
+  for (const [ref, obj] of doc.context.enumerateIndirectObjects()) {
+    if (!(obj instanceof PDFRawStream)) continue;
+    const d = obj.dict, sub = d.get(N("Subtype"));
+    if (sub === N("Image")) {
+      if (d.get(N("Filter")) !== N("DCTDecode") || d.get(N("ColorSpace")) !== N("DeviceRGB")) continue;
+      const px = await toPixels(obj.contents);
+      const ns = PDFRawStream.of(doc.context.obj({ Type: "XObject", Subtype: "Image", Width: px.w, Height: px.h, ColorSpace: "DeviceCMYK", BitsPerComponent: 8, Filter: "FlateDecode" }), await deflate(px.data));
+      ns.dict.set(N("Length"), PDFNumber.of(ns.contents.length));
+      doc.context.assign(ref, ns);
+      continue;
+    }
+    if (sub !== N("Form") && !contents.has(ref.toString())) continue; // solo contenidos de páginas y formularios
+    let text; try { text = latin1(decodePDFRawStream(obj).decode()); } catch { continue; }
+    if (!/\b(rg|RG)\b/.test(text)) continue;
+    const out = await deflate(fromLatin1(cmykContent(text)));
+    for (const k of ["Filter", "DecodeParms", "Length"]) d.delete(N(k));
+    const ns = PDFRawStream.of(d, out);
+    d.set(N("Filter"), N("FlateDecode")); d.set(N("Length"), PDFNumber.of(out.length));
+    doc.context.assign(ref, ns);
+  }
+  return doc.save({ useObjectStreams: true });
+}
 async function downloadPdf(btn) {
   const was = btn.textContent; btn.disabled = true; btn.textContent = "Armando el archivo…";
   try {
-    const bytes = await printPdf();
+    let bytes = await printPdf();
+    if (S.cmyk) { btn.textContent = "Pasando a CMYK…"; bytes = await toCmyk(bytes); }
     const url = URL.createObjectURL(new Blob([bytes], { type: "application/pdf" }));
     const a = document.createElement("a"); a.href = url;
     a.download = `Cuaderno ${sizeOf(S.size).nombre}${S.client.name ? " - " + S.client.name : ""}.pdf`;
@@ -930,6 +992,7 @@ function buildForm() {
   swatches($("paperColors"), PAPER_BGS.filter(([, h]) => h), () => S.paper.color, (h, live) => change(st => { st.paper.color = h || ""; }, { soon: live, form: !live }), { auto: "Blanco" });
   $("seps").onchange = e => change(st => { st.seps = e.target.checked; });
   $("bleed").onchange = e => change(st => { st.bleed = e.target.checked; });
+  $("cmyk").onchange = e => change(st => { st.cmyk = e.target.checked; });
   $("addSec").onclick = () => { change(st => { st.secs.push({ id: uid(), type: "punteada", hojas: 20, name: "" }); }); curSec = S.secs.length - 1; openPicker = S.secs[curSec].id; buildSecs(); showView("hoja"); };
   $("cName").oninput = e => change(st => { st.client.name = e.target.value; }, { soon: true, form: false });
   $("cNote").oninput = e => change(st => { st.client.note = e.target.value; }, { soon: true, form: false });
@@ -987,6 +1050,7 @@ function syncForm() {
   $("decoRows").querySelectorAll(".deco-row").forEach(r => r._sync?.());
   $("seps").checked = S.seps; $("seps").closest("label").hidden = S.secs.length < 2;
   $("bleed").checked = S.bleed !== false;
+  $("cmyk").checked = !!S.cmyk;
   if (document.activeElement !== $("cName")) $("cName").value = S.client.name;
   if (document.activeElement !== $("cNote")) $("cNote").value = S.client.note;
 }
