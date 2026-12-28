@@ -1710,7 +1710,7 @@ function paperChips(get, set, { withNone = false, multi = null } = {}) {
 
 /* Contratapa: el mismo editor de la portada, sin el nombre; va como última hoja */
 async function backCoverSheet() {
-  if (!R.viewer || !R.meta) return;
+  if (!R.viewer || !R.meta) { toast("Abre el cuaderno para ponerle contratapa"); return; }
   const m = R.meta;
   let body;
   const reopen = () => openSheet("Contratapa", body);
@@ -1827,7 +1827,11 @@ async function coverAndPagesSheet(libId = null) {
     picker.node,
     el("label", { class: "check-row" }, replace, el("span", { text: m.coverMade ? "Reemplazar la portada actual" : "Reemplazar la primera hoja (si ya es una portada)" })),
     el("p", { class: "muted small-hint", text: "Si no reemplazas, la portada nueva se agrega como primera hoja." }),
-    el("button", { class: "btn ghost small", style: "margin:4px 0 10px", onclick: () => backCoverSheet() }, m.backMade ? "Cambiar o quitar la contratapa" : "Agregar contratapa"),
+    el("button", { class: "btn ghost small", style: "margin:4px 0 10px", onclick: async () => {
+      // desde la biblioteca el cuaderno no está abierto: se abre y sigue en la contratapa
+      if (libId || R.meta?.id !== m.id) { closeSheet(); await openDoc(m.id); }
+      backCoverSheet();
+    } }, m.backMade ? "Cambiar o quitar la contratapa" : "Agregar contratapa"),
     el("div", { class: "field" }, `Sumar hojas al final (ahora tiene ${total}). Toca varias y se suman en ese orden`, papers),
     phCols.node,
     MY_TPL.length ? el("div", { class: "field" }, "Mis plantillas", mine) : null,
