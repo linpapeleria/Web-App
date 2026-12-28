@@ -3,8 +3,11 @@ import {
   PDFDocument, PDFName, PDFArray, PDFDict, PDFRef, PDFString, PDFPage, PDFRawStream, decodePDFRawStream, degrees, rgb, StandardFonts, PDFTextField
 } from "../vendor/pdf-lib.esm.min.js";
 
-const LINE = rgb(0.86, 0.83, 0.87);
-const DOT = rgb(0.72, 0.68, 0.75);
+// colores de las hojas: se pueden cambiar en cada tanda (papel, renglones y detalles de las plantillas)
+const LINE0 = rgb(0.86, 0.83, 0.87), DOT0 = rgb(0.72, 0.68, 0.75);
+let LINE = LINE0, DOT = DOT0;
+const hexRgb = hex => /^#[0-9a-f]{6}$/i.test(hex || "") ? [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255) : null;
+const mixRgb = (c, t, k) => rgb(...c.map((v, i) => v + (t[i] - v) * k));
 let uniq = 0;
 const tag = () => `${Date.now().toString(36)}${(uniq++).toString(36)}`;
 
@@ -26,12 +29,21 @@ async function save(doc) {
 export const TYPE_GAP = 18, TYPE_FONT = TYPE_GAP / 1.35;
 const TYPING = { tipeable: "rayada", "tipeable-punteada": "punteada", "tipeable-cuadriculada": "cuadriculada" };
 
-export async function drawPaper(page, style, doc = null, bg = null) {
+/** colors: el color del papel (texto "#rrggbb") o { bg, line, accent } */
+export async function drawPaper(page, style, doc = null, colors = null) {
+  const c = typeof colors === "string" ? { bg: colors } : colors || {};
+  const ln = hexRgb(c.line), ac = hexRgb(c.accent);
+  LINE = ln ? rgb(...ln) : LINE0; DOT = ln ? mixRgb(ln, [0, 0, 0], 0.18) : DOT0;
+  PLUM_C = ac ? rgb(...ac) : PLUM0; SOFT = ac ? mixRgb(ac, [1, 1, 1], 0.9) : SOFT0;
+  try { await drawPaperInner(page, style, doc, c.bg); }
+  finally { LINE = LINE0; DOT = DOT0; PLUM_C = PLUM0; SOFT = SOFT0; }
+}
+async function drawPaperInner(page, style, doc, bg) {
   markLin(page);
   const { width: w, height: h } = page.getSize();
   const m = 36;
   // color del papel (lo que viene después se dibuja encima)
-  if (bg && /^#[0-9a-f]{6}$/i.test(bg)) page.drawRectangle({ x: 0, y: 0, width: w, height: h, color: rgb(...[1, 3, 5].map(i => parseInt(bg.slice(i, i + 2), 16) / 255)) });
+  if (hexRgb(bg)) page.drawRectangle({ x: 0, y: 0, width: w, height: h, color: rgb(...hexRgb(bg)) });
   if (TYPING[style]) { typingPage(page, TYPING[style], doc, w, h, m); return; }
   // plantilla para tipear, o su versión "-lapiz": el mismo dibujo sin cuadros para tipear
   const base = style.replace(/-lapiz$/, "");
@@ -86,7 +98,8 @@ function typingPage(page, kind, doc, w, h, m) {
 }
 
 /* ---------- plantillas para tipear: semanal, mensual, hábitos y pendientes ---------- */
-const PLUM_C = rgb(0.42, 0.30, 0.52), INK = rgb(0.18, 0.16, 0.21), SOFT = rgb(0.96, 0.94, 0.97);
+const PLUM0 = rgb(0.42, 0.30, 0.52), INK = rgb(0.18, 0.16, 0.21), SOFT0 = rgb(0.96, 0.94, 0.97);
+let PLUM_C = PLUM0, SOFT = SOFT0;
 const fontCache = new WeakMap();
 async function labelFont(doc) {
   if (!fontCache.has(doc)) fontCache.set(doc, { reg: await doc.embedFont(StandardFonts.Helvetica), bold: await doc.embedFont(StandardFonts.HelveticaBold) });
@@ -775,7 +788,7 @@ async function drawPages(doc, n, draw) {
   af.set(PDFName.of("Fields"), doc.context.obj(all));
 }
 
-export async function newNotebook(style, count, cover = null, name = "Cuaderno", size = [595.28, 841.89]) {
+export async function newNotebook(style, count, cover = null, name = "Cuaderno", size = [595.28, 841.89], colors = null) {
   const doc = await PDFDocument.create();
   doc.setTitle(name || "Cuaderno");
   doc.setProducer("Cuaderno Todo en Uno · Lin Papelería Digital");
@@ -783,7 +796,7 @@ export async function newNotebook(style, count, cover = null, name = "Cuaderno",
     const img = await doc.embedJpg(cover);
     markLin(doc.addPage(size)).drawImage(img, { x: 0, y: 0, width: size[0], height: size[1] });
   }
-  await drawPages(doc, count, () => drawPaper(doc.addPage(size), style, doc));
+  await drawPages(doc, count, () => drawPaper(doc.addPage(size), style, doc, colors));
   return save(doc);
 }
 

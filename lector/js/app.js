@@ -1483,8 +1483,10 @@ async function newNotebookSheet() {
     backBox,
     el("div", { class: "row end" }, el("button", { class: "btn small", onclick: () => { step = 2; reopen(); } }, "Siguiente")),
   ];
+  const nbCols = paperColorsField();
   body = step2 = [
     el("div", { class: "field" }, "Hojas (toca varias para que vayan en ese orden)", papers),
+    nbCols.node,
     MY_TPL.length ? el("div", { class: "field" }, "Mis plantillas", mine) : null,
     countLabel,
     pdf.node,
@@ -1509,14 +1511,15 @@ async function newNotebookSheet() {
         let jpg = null;
         const size = pageSize();
         if (cover.kind !== "none") jpg = await coverJpg(cover, own, label, size);
-        let { bytes } = await pageOp("newNotebook", first ? first.s : "lisa", n, jpg, label, size);
+        const colors = nbCols.get();
+        let { bytes } = await pageOp("newNotebook", first ? first.s : "lisa", n, jpg, label, size, colors);
         let total = n + (jpg ? 1 : 0);
         for (const p of blank.slice(first ? 1 : 0)) { // las demás hojas, en el orden en que se tocaron
           $("#busyText").textContent = `Sumando hojas ${pickName(p.s)}…`;
           if (p.s.startsWith("mine:")) {
             const tpl = new Uint8Array(await (await store.getFile("tpl:" + p.s.slice(5))).arrayBuffer());
             for (let j = 0; j < p.n; j++) { const res = await pageOp("insertPdf", bytes, tpl.slice(), total - 1); bytes = res.bytes; total += res.count || 0; }
-          } else { const res = await pageOp("insertBlank", bytes, total - 1, p.s, p.n, null); bytes = res.bytes; total += res.count || 0; }
+          } else { const res = await pageOp("insertBlank", bytes, total - 1, p.s, p.n, colors); bytes = res.bytes; total += res.count || 0; }
         }
         if (cycle) {
           $("#busyText").textContent = `Armando ${want} hojas con tus PDF…`;
@@ -1768,6 +1771,7 @@ async function coverAndPagesSheet(libId = null) {
   }
   let style = m.paper || "rayada";
   let body;
+  const phCols = paperColorsField();
   const reopen = () => openSheet("Portada y hojas", body);
   const initial = m.coverDesign ? { ...m.coverDesign, ...(m.coverDesign.kind === "lin" ? { design: (await loadLinCovers())[m.coverDesign.i] } : {}) } : null;
   let savedOwn = initial?.kind === "own" ? await loadCoverImage(m.id) : null;
@@ -1825,6 +1829,7 @@ async function coverAndPagesSheet(libId = null) {
     el("p", { class: "muted small-hint", text: "Si no reemplazas, la portada nueva se agrega como primera hoja." }),
     el("button", { class: "btn ghost small", style: "margin:4px 0 10px", onclick: () => backCoverSheet() }, m.backMade ? "Cambiar o quitar la contratapa" : "Agregar contratapa"),
     el("div", { class: "field" }, `Sumar hojas al final (ahora tiene ${total}). Toca varias y se suman en ese orden`, papers),
+    phCols.node,
     MY_TPL.length ? el("div", { class: "field" }, "Mis plantillas", mine) : null,
     pickField,
     pdf.node,
@@ -1876,7 +1881,7 @@ async function coverAndPagesSheet(libId = null) {
         }
         $("#busyText").textContent = `Sumando ${p.n} hoja${p.n === 1 ? "" : "s"} ${PAPER_NAME[p.s] || ""}…`;
         for (let left = p.n; left > 0; left -= Math.min(200, left)) {
-          const res = await pageOp("insertBlank", bytes, have - 1, p.s, Math.min(200, left)); bytes = res.bytes; have += res.count || Math.min(200, left);
+          const res = await pageOp("insertBlank", bytes, have - 1, p.s, Math.min(200, left), phCols.get()); bytes = res.bytes; have += res.count || Math.min(200, left);
         }
       }
       for (const f of pdf.pdfs) {
@@ -2374,7 +2379,29 @@ const R = {
   },
 };
 
-const PAPER_BGS = [["", "Blanco"], ["#FBF4E6", "Crema"], ["#FFF8DC", "Amarillo"], ["#FBE9EE", "Rosa"], ["#F1EAF7", "Lila"], ["#E8F2FA", "Celeste"], ["#EAF4E6", "Verde"]];
+const PAPER_BGS = [["", "Blanco"], ["#FBF4E6", "Crema"], ["#FFF8DC", "Amarillo"], ["#FBE9EE", "Rosa"], ["#F1EAF7", "Lila"], ["#E8F2FA", "Celeste"], ["#EAF4E6", "Verde"], ["#2F2A36", "Negro"]];
+const LINE_COLS = [["", "Como vienen"], ["#9972B4", "Lila"], ["#E0559A", "Rosa"], ["#5B9BD5", "Celeste"], ["#7FB77E", "Verde"], ["#E8A25C", "Durazno"], ["#8A8A8A", "Gris"], ["#2F2A36", "Negro"], ["#FFFFFF", "Blanco"]];
+const ACCENT_COLS = [["", "Como vienen"], ["#6B4D84", "Violeta"], ["#C43A6A", "Frambuesa"], ["#2F6FA8", "Azul"], ["#4D8A4C", "Verde"], ["#C9762B", "Naranja"], ["#2F2A36", "Negro"]];
+/** Colores de las hojas nuevas: papel, renglones y detalles de las plantillas. Se recuerdan para la próxima. */
+function paperColorsField() {
+  const cur = { bg: R.paperBg || "", line: R.paperLine || "", accent: R.paperAccent || "" };
+  const row = (key, list, label) => {
+    const box = el("div", { class: "tag-colors paper-bgs" });
+    const own = el("input", { type: "color", class: "pc-own", "aria-label": label + ": otro color", value: cur[key] && !list.some(([c]) => c === cur[key]) ? cur[key] : "#9972B4" });
+    const mark = () => box.querySelectorAll(".tag-color").forEach(b => b.classList.toggle("on", b.dataset.c === cur[key] || (b.dataset.c === "own" && !!cur[key] && !list.some(([c]) => c === cur[key]))));
+    const set = v => { cur[key] = v; R["paper" + key[0].toUpperCase() + key.slice(1)] = v; store.setPref("paperColors", { bg: cur.bg, line: cur.line, accent: cur.accent }); mark(); };
+    own.oninput = () => set(own.value);
+    box.append(...list.map(([c, name]) => el("button", { class: "tag-color" + (c ? "" : " pc-none"), "data-c": c, type: "button",
+      style: c ? `background:${c}` : "", "aria-label": label + ": " + name, title: name, onclick: () => set(c) })),
+      el("label", { class: "tag-color pc-wheel", "data-c": "own", title: "Otro color", "aria-label": label + ": otro color" }, own));
+    mark();
+    return el("div", { class: "pc-row" }, el("small", { text: label }), box);
+  };
+  const node = el("div", { class: "field" }, "Colores de las hojas",
+    row("bg", PAPER_BGS, "Papel"), row("line", LINE_COLS, "Renglones y cuadros"), row("accent", ACCENT_COLS, "Títulos de las plantillas"));
+  return { node, get: () => (cur.bg || cur.line || cur.accent) ? { ...cur } : null };
+}
+store.getPref("paperColors", null).then(v => { if (v) { R.paperBg = v.bg || ""; R.paperLine = v.line || ""; R.paperAccent = v.accent || ""; } });
 const PEN_COLORS = ["#2F2A36", "#6B4D84", "#9A72B5", "#D9768F", "#C0504D", "#E39A57", "#6E9E6A", "#4F8DBF"];
 const MARK_COLORS = ["#FFF176", "#E3D0F0", "#F8C8D4", "#CDEBC5", "#C6E2F5", "#F7D9B5"];
 
@@ -8013,16 +8040,14 @@ function addPagesSheet(where = "after") {
   }));
   paintMine();
   const places = [["after", `Después de la página ${n}`], ["before", `Antes de la página ${n}`], ["end", "Al final"], ["replace", `En lugar de la página ${n}`]];
-  // color del papel, como en Kilonotes
-  let bg = R.paperBg || "";
-  const bgs = el("div", { class: "tag-colors paper-bgs" }, ...PAPER_BGS.map(([c, name]) => el("button", { class: "tag-color" + (c === bg ? " on" : ""), style: `background:${c || "#fff"}`, "aria-label": "Papel " + name, title: name,
-    onclick: e => { bg = c; R.paperBg = c; bgs.querySelectorAll(".tag-color").forEach(b => b.classList.toggle("on", b === e.currentTarget)); } })));
+  // colores del papel, de los renglones y de las plantillas
+  const cols = paperColorsField();
   const chips = el("div", { class: "chips" }, ...places.map(([k, t]) => el("button", { class: "chip", "data-k": k, "aria-pressed": String(k === where), text: t,
     onclick: () => { where = k; chips.querySelectorAll(".chip").forEach(c => c.setAttribute("aria-pressed", String(c.dataset.k === k))); } })));
   const other = (ic, label, sub, fn) => menuItem(ic, label, () => { insertAfter = insertIndex(where === "replace" ? "after" : where); fn(); }, { sub });
   openSheet("Agregar hojas", [
     el("div", { class: "field" }, "¿Dónde?", chips),
-    el("div", { class: "field" }, "Color del papel", bgs),
+    cols.node,
     el("div", { class: "field" }, "Hojas (toca varias para agregarlas en ese orden)", papers),
     MY_TPL.length ? el("div", { class: "field" }, el("span", { class: "row between" }, "Mis plantillas",
       el("button", { class: "btn ghost small", text: "Editar", onclick: () => myTemplatesSheet(() => addPagesSheet(where)) })), mine) : null,
@@ -8031,7 +8056,7 @@ function addPagesSheet(where = "after") {
       if (!picks.length) { toast("Elige al menos un tipo de hoja"); return; }
       const at = where === "replace" ? n - 1 : insertIndex(where);
       closeSheet();
-      addPagesInOrder(picks, at, bg, where === "replace" ? n - 1 : null);
+      addPagesInOrder(picks, at, cols.get(), where === "replace" ? n - 1 : null);
     } }, "Agregar")),
     group("También puedes agregar",
       other("i-file", "Páginas de otro PDF", "Por ejemplo hojas extra de tu agenda", () => $("#insertPdfInput").click()),
