@@ -53,13 +53,16 @@ export function makeCurl({ front, under, rect, corner = "bottom", host = documen
   const cast = mk("curl-cast", castBox);
   const flap = mk("curl-flap", box);
   const back = mk("curl-back", flap);
+  // el dorso sin hoja de atrás es papel del mismo color que la hoja (si se eligió un color, no queda blanco)
+  const paper = paperColorOf(front);
+  if (paper && !backPage) back.style.background = paper;
   if (backPage) {
     // el dorso es la hoja siguiente: se espeja de antemano para que, doblada, se lea derecha
     const bp = mk("curl-backpage", back); bp.append(pv(backPage));
   }
   const fshade = mk("curl-fshade", back);
   host.append(root);
-  if (curve) return makeCylinder({ root, box, fr, flap, castBox, front, backPage, W, H, rect, top, spread, corner, arc });
+  if (curve) return makeCylinder({ root, box, fr, flap, castBox, front, backPage, W, H, rect, top, spread, corner, arc, paper });
 
   const C = [W, corner === "top" ? 0 : H];             // esquina que se levanta
   const S1 = [0, C[1]], S2 = [0, H - C[1]];            // lomo: la hoja no se puede "despegar"
@@ -177,6 +180,21 @@ export function drawInnerCover(g, w, h, col) {
   g.fillStyle = "rgba(255,255,255,.035)"; g.fillRect(t + lw, t + lw, w - 2 * t - 2 * lw, h - 2 * t - 2 * lw);
 }
 // color promedio de una hoja (para pintar la contratapa por dentro)
+/** Color del papel de una hoja: se toma de una esquina del dibujo (donde no hay renglones ni tinta). */
+export function paperColorOf(el) {
+  const cv = el?.tagName === "CANVAS" ? el : el?.querySelector?.("canvas");
+  if (!cv?.width) return null;
+  try {
+    const c = document.createElement("canvas"); c.width = c.height = 1;
+    const g = c.getContext("2d", { willReadFrequently: true });
+    const sx = Math.max(1, Math.round(cv.width * 0.012)), sy = Math.max(1, Math.round(cv.height * 0.008));
+    g.drawImage(cv, sx, sy, 2, 2, 0, 0, 1, 1);
+    const [r, gg, b, a] = g.getImageData(0, 0, 1, 1).data;
+    if (a < 200) return null;
+    const hx = v => v.toString(16).padStart(2, "0");
+    return "#" + hx(r) + hx(gg) + hx(b);
+  } catch { return null; }
+}
 export function avgColor(src) {
   try {
     const c = document.createElement("canvas"); c.width = c.height = 8;
@@ -286,7 +304,7 @@ export function rasterize(el, W, H, k) {
   return { canvas: c, ready: Promise.all(jobs) };
 }
 
-function makeCylinder({ root, box, fr, flap, castBox, front, backPage, W, H, rect, top, spread, corner, arc }) {
+function makeCylinder({ root, box, fr, flap, castBox, front, backPage, W, H, rect, top, spread, corner, arc, paper = null }) {
   const k = Math.min(2, window.devicePixelRatio || 1);
   const cw = root.clientWidth || (spread ? 2 * W : W), ch = root.clientHeight || H;
   const cv = document.createElement("canvas");
@@ -301,7 +319,7 @@ function makeCylinder({ root, box, fr, flap, castBox, front, backPage, W, H, rec
   else {
     // sin hoja de atrás: papel liso (sin la hoja de adelante transparentada, que se veía como una mancha al levantarla)
     const b = document.createElement("canvas"); b.width = fA.canvas.width; b.height = fA.canvas.height;
-    const bc = b.getContext("2d"); bc.fillStyle = "#fbfaf7"; bc.fillRect(0, 0, b.width, b.height);
+    const bc = b.getContext("2d"); bc.fillStyle = paper || "#fbfaf7"; bc.fillRect(0, 0, b.width, b.height);
     backImg = { canvas: b, ready: fA.ready };
   }
   // las copias de la hoja quedan debajo, sin verse: lo que se ve es el lienzo
