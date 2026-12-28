@@ -6,27 +6,34 @@ name: Armar los .apk
 # se arma solo a pedido (Lin prueba primero la web y aprueba): Actions > Run workflow
 on:
   workflow_dispatch:
+    inputs:
+      app:
+        description: "Qué app armar"
+        type: choice
+        default: todas
+        options: [todas, cuaderno, agenda, editor, letras, dibujo, campos]
 permissions:
   contents: write
 jobs:
+  elegir:
+    runs-on: ubuntu-latest
+    outputs:
+      lista: ${{ steps.l.outputs.lista }}
+    steps:
+      - id: l
+        env:
+          APP: ${{ inputs.app }}
+        run: |
+          todas='[{"app":"cuaderno","nombre":"Cuaderno-Todo-en-Uno"},{"app":"agenda","nombre":"App-web-Todo-en-Uno"},{"app":"editor","nombre":"Editor-Todo-en-Uno"},{"app":"letras","nombre":"Letras-Todo-en-Uno"},{"app":"dibujo","nombre":"Dibujo-Todo-en-Uno"},{"app":"campos","nombre":"PDF-Todo-en-Uno"}]'
+          if [ -z "$APP" ] || [ "$APP" = "todas" ]; then lista="$todas"; else lista=$(echo "$todas" | jq -c --arg a "$APP" '[.[] | select(.app == $a)]'); fi
+          echo "lista=$lista" >> "$GITHUB_OUTPUT"
   apk:
+    needs: elegir
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - app: cuaderno
-            nombre: Cuaderno-Todo-en-Uno
-          - app: agenda
-            nombre: App-web-Todo-en-Uno
-          - app: editor
-            nombre: Editor-Todo-en-Uno
-          - app: letras
-            nombre: Letras-Todo-en-Uno
-          - app: dibujo
-            nombre: Dibujo-Todo-en-Uno
-          - app: campos
-            nombre: PDF-Todo-en-Uno
+        include: ${{ fromJSON(needs.elegir.outputs.lista) }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
