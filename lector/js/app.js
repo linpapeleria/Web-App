@@ -7476,18 +7476,20 @@ async function exportSheet(keep = {}) {
   wmOn.onchange = () => { wm.on = wmOn.checked; wmBox.hidden = !wm.on; };
   const comp = el("input", { type: "checkbox" }); comp.checked = !!(await store.getPref("compressPdf", false));
   const flat = el("input", { type: "checkbox" }); flat.checked = !!(await store.getPref("flattenPdf", false));
-  const remember = () => { store.setPref("watermark", { ...wm }); store.setPref("compressPdf", comp.checked); store.setPref("flattenPdf", flat.checked); };
-  const go = how => { remember(); closeSheet(); exportPdf(how, { name: name.value.trim() || R.meta.name, pages: pages(), compress: comp.checked, flatten: flat.checked }); };
+  const cmyk = el("input", { type: "checkbox" }); cmyk.checked = !!(await store.getPref("cmykPdf", false));
+  const remember = () => { store.setPref("watermark", { ...wm }); store.setPref("compressPdf", comp.checked); store.setPref("flattenPdf", flat.checked); store.setPref("cmykPdf", cmyk.checked); };
+  const go = how => { remember(); closeSheet(); exportPdf(how, { name: name.value.trim() || R.meta.name, pages: pages(), compress: comp.checked, flatten: flat.checked, cmyk: cmyk.checked }); };
   openSheet("Exportar", [
     el("label", { class: "field" }, "Nombre del archivo", name),
     el("div", { class: "field" }, "Hojas", chips), fromTo,
     el("label", { class: "check-row" }, wmOn, el("span", { text: "Agregar marca de agua" })), wmBox,
     el("label", { class: "check-row" }, comp, el("span", { text: "Comprimir (las fotos pesan menos)" })),
     el("label", { class: "check-row" }, flat, el("span", { text: "Aplanado: dibujos, textos y stickers quedan fijos en la hoja" })),
+    el("label", { class: "check-row" }, cmyk, el("span", { text: "Colores en CMYK (para imprenta)" })),
     menuItem("i-download", "Descargar PDF", () => go("download"), { keep: true }),
     navigator.canShare ? menuItem("i-export", "Compartir", () => go("share"), { keep: true }) : null,
     menuItem("i-file", "Imprimir", () => { closeSheet(); printDialog(); }, { keep: true }),
-    menuItem("i-book", "Cuadernillo para imprimir", () => { const [a, b] = pages(); remember(); closeSheet(); exportForPrint("cuadernillo", a, b, name.value.trim() || R.meta.name); }, { keep: true, sub: "Dos hojas por carilla: imprimes doble faz, doblas al medio y abrochas" }),
+    menuItem("i-book", "Cuadernillo para imprimir", () => { const [a, b] = pages(); remember(); closeSheet(); exportForPrint("cuadernillo", a, b, name.value.trim() || R.meta.name, 3, cmyk.checked); }, { keep: true, sub: "Dos hojas por carilla: imprimes doble faz, doblas al medio y abrochas" }),
     menuItem("i-v-recorte", "Para imprenta", async () => {
       const [a, b] = pages(), nm = name.value.trim() || R.meta.name; remember();
       const prev = await store.getPref("bleedMm", 3);
@@ -7495,7 +7497,7 @@ async function exportSheet(keep = {}) {
       if (v == null) return;
       const mm = Math.max(0, Math.min(15, parseFloat(String(v).replace(",", ".")) || 0));
       await store.setPref("bleedMm", mm);
-      exportForPrint("imprenta", a, b, nm, mm);
+      exportForPrint("imprenta", a, b, nm, mm, cmyk.checked);
     }, { keep: true, sub: "Con sangrado y marcas de corte. Eliges los milímetros" }),
     menuItem("i-image", "Esta hoja como imagen", () => { closeSheet(); pageAsImage(cur); }, { keep: true }),
     menuItem("i-v-revista", "Flipbook", () => { const [a, b] = pages(); remember(); const nm = name.value.trim() || R.meta.name; menuGo(() => flipbookSheet(a, b, nm)); },
@@ -8374,7 +8376,7 @@ async function sortSheet() {
   }
 }
 
-async function exportPdf(how, { name: nm = null, pages = null, compress = false, flatten = false } = {}) {
+async function exportPdf(how, { name: nm = null, pages = null, compress = false, flatten = false, cmyk = false } = {}) {
   busy(true, "Preparando tu PDF…");
   try {
     R.dirty = true;
@@ -8394,6 +8396,7 @@ async function exportPdf(how, { name: nm = null, pages = null, compress = false,
       try { bytes = (await pageOp("compressPdf", bytes)).bytes; } catch (e) { toast("No se pudo comprimir: " + e.message, 4000); }
       setTimeout(() => toast(sizeMsg(before, bytes.length), 4500), 300);
     }
+    if (cmyk) bytes = await withCmyk(bytes);
     const name = safeName(nm || R.meta.name);
     const file = new File([bytes], name, { type: "application/pdf" });
     busy(false);
@@ -8644,7 +8647,12 @@ async function brandFooter(g, W, H, s) {
   g.fillText(txt, x0 + star + gap, base);
   g.restore();
 }
-async function exportForPrint(mode, a, b, nm, bleedMm = 3) {
+async function withCmyk(bytes) {
+  busy(true, "Pasando a CMYK…");
+  try { const { toCmyk } = await import("./cmyk.js"); return await toCmyk(bytes, t => { $("#busyText").textContent = t; }); }
+  catch (e) { toast("No se pudo pasar a CMYK: " + e.message, 4000); return bytes; }
+}
+async function exportForPrint(mode, a, b, nm, bleedMm = 3, cmyk = false) {
   const DPI = 220, s = DPI / 72, BLEED = bleedMm * 72 / 25.4;
   busy(true, "Preparando para imprimir…");
   let task;
@@ -8695,8 +8703,9 @@ async function exportForPrint(mode, a, b, nm, bleedMm = 3) {
     $("#busyText").textContent = "Armando el PDF…";
     const res = mode === "cuadernillo" ? await pageOp("imposeBooklet", images, !!R.meta?.backMade && b === R.viewer.pagesCount) : await pageOp("imposePrinter", images);
     const fname = safeName(nm + (mode === "cuadernillo" ? " - cuadernillo" : " - imprenta"));
+    const outBytes = cmyk ? await withCmyk(res.bytes) : res.bytes;
     busy(false);
-    downloadBlob(new File([res.bytes], fname, { type: "application/pdf" }), fname);
+    downloadBlob(new File([outBytes], fname, { type: "application/pdf" }), fname);
     toast(mode === "cuadernillo" ? `Listo: ${res.count} hoja${res.count === 1 ? "" : "s"} para imprimir doble faz (girando por el lado corto)` : "Listo, con sangrado y marcas de corte", 5000);
   } catch (e) { busy(false); console.error(e); toast("No se pudo: " + e.message, 4000); }
   finally { task?.destroy(); }
