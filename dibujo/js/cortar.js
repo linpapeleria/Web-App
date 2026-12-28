@@ -61,9 +61,19 @@ export function vistaSVG(tipo, p, conCabeza = true) {
   return `<svg viewBox="0 0 ${A4[0]} ${A4[1]}" xmlns="http://www.w3.org/2000/svg"><rect width="${A4[0]}" height="${A4[1]}" fill="#fff"/>${cabeza}${capas}</svg>`;
 }
 
+/** RGB (0 a 1) a CMYK, sin perfil de color. */
+export function rgbACmyk(r, g, b) {
+  const k = 1 - Math.max(r, g, b);
+  if (k >= 0.999) return [0, 0, 0, 1];
+  return [(1 - r - k) / (1 - k), (1 - g - k) / (1 - k), (1 - b - k) / (1 - k), k];
+}
+
 /** El PDF para imprimir: un nivel o todos. */
-export async function armarPDF(tipo, niveles) {
-  const { PDFDocument, StandardFonts, rgb, LineCapStyle } = await import("../vendor/pdf-lib.esm.min.js");
+export async function armarPDF(tipo, niveles, { cmyk = false } = {}) {
+  const pdf = await import("../vendor/pdf-lib.esm.min.js");
+  const { PDFDocument, StandardFonts, LineCapStyle } = pdf;
+  // En CMYK, los colores van como tinta de imprenta (misma conversión que Arma tu cuaderno).
+  const rgb = cmyk ? (r, g, b) => pdf.cmyk(...rgbACmyk(r, g, b)) : pdf.rgb;
   const MM = 72 / 25.4;
   const doc = await PDFDocument.create();
   doc.setTitle(`Plantillas para cortar · ${tipo === "tijera" ? "Tijera" : "Cúter"}`); doc.setCreator("Dibujo Todo en Uno");

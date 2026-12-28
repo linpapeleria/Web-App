@@ -526,6 +526,7 @@ async function hCortar(q) {
       <div class="dos pestanas"><button class="btn ${tipo === "tijera" ? "principal" : ""}" data-tipo="tijera">✂ Tijera</button><button class="btn ${tipo === "cuter" ? "principal" : ""}" data-tipo="cuter">▱ Cúter</button></div>
       <div class="niveles">${ps.map((x) => `<button class="nivel ${x.nivel === nivel ? "activo" : ""}" data-n="${x.nivel}">${vistaSVG(tipo, x, false)}<b>Nivel ${x.nivel}</b><small>${x.titulo}</small></button>`).join("")}</div>
       <p class="sub"><b>Nivel ${p.nivel} · ${p.titulo}.</b> ${p.nota}</p>
+      <label class="chk"><input type="checkbox" id="cCmyk" ${localStorage.getItem("cortar-cmyk") === "1" ? "checked" : ""}><span>Colores en CMYK (para imprenta)</span></label>
       <div class="dos"><button class="btn principal" id="cPdf">Bajar PDF del nivel ${p.nivel}</button><button class="btn" id="cTodos">Bajar los 4 niveles</button></div>
       <p class="pista">Imprimilo en A4, al tamaño real (100 %).</p>
       <h2>${tipo === "tijera" ? "Postura" : "Seguridad y postura"}</h2>
@@ -533,7 +534,8 @@ async function hCortar(q) {
       <button class="btn ancho" data-ir="#/ej/${tipo}">Guardar cómo me fue</button></div></section>`;
     $$("[data-tipo]").forEach((b) => b.onclick = () => { tipo = b.dataset.tipo; nivel = +(localStorage.getItem("cortar-nivel-" + tipo) || 1); pintar(); });
     $$("[data-n]").forEach((b) => b.onclick = () => { nivel = +b.dataset.n; localStorage.setItem("cortar-nivel-" + tipo, nivel); pintar(); });
-    const bajar = async (niveles, nombre, btn) => { btn.disabled = true; try { await guardarArchivo(await armarPDF(tipo, niveles), nombre); } catch (e) { aviso(e.message || "No pude armar el PDF"); } btn.disabled = false; };
+    const bajar = async (niveles, nombre, btn) => { btn.disabled = true; try { await guardarArchivo(await armarPDF(tipo, niveles, { cmyk: $("#cCmyk").checked }), nombre); } catch (e) { aviso(e.message || "No pude armar el PDF"); } btn.disabled = false; };
+    $("#cCmyk").onchange = (e) => localStorage.setItem("cortar-cmyk", e.target.checked ? "1" : "0");
     $("#cPdf").onclick = (e) => bajar([p.nivel], `cortar-${tipo}-nivel-${p.nivel}.pdf`, e.target);
     $("#cTodos").onclick = (e) => bajar([1, 2, 3, 4], `cortar-${tipo}-niveles-1-a-4.pdf`, e.target);
   };
