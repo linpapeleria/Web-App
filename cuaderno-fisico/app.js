@@ -1,6 +1,10 @@
 // Arma tu cuaderno: pedido de un cuaderno anillado impreso.
-// Las hojas salen de las mismas plantillas del Cuaderno Todo en Uno (../lector/js/pages.js).
+// Las hojas salen de las mismas plantillas del Cuaderno Todo en Uno (../lector/js/pages.js),
+// y la portada tiene las mismas herramientas: varios adornos, transparencias, margen, textos,
+// stickers (con o sin fondo blanco), guías, cuentagotas y el editor de imagen del Cuaderno.
 import { drawPaper } from "../lector/js/pages.js";
+import { editPhoto } from "../lector/js/photo.js";
+import { colorWheel } from "../lector/js/theme.js";
 import { PDFDocument, rgb, StandardFonts } from "../lector/vendor/pdf-lib.esm.min.js";
 import * as pdfjsLib from "../lector/vendor/pdfjs/pdf.min.mjs";
 
@@ -17,11 +21,22 @@ const uid = () => Math.random().toString(36).slice(2, 9);
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const cm = mm => (mm / 10).toLocaleString("es-AR", { maximumFractionDigits: 1 });
 const money = n => "$" + Math.round(n).toLocaleString("es-AR");
+const el = (tag, attrs = {}, ...kids) => { // igual que en el Cuaderno (lo usa el editor de imagen)
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (k === "class") n.className = v;
+    else if (k === "text") n.textContent = v;
+    else if (k.startsWith("on")) n.addEventListener(k.slice(2), v);
+    else if (v !== false && v != null) n.setAttribute(k, v === true ? "" : v);
+  }
+  for (const k of kids.flat()) if (k != null) n.append(k.nodeType ? k : document.createTextNode(k));
+  return n;
+};
 
 /* ---------- lo mismo que ofrece el Cuaderno ---------- */
 const COVER_COLORS = [["Violeta", "#6B4D84"], ["Lila", "#9A72B5"], ["Rosa", "#F3D9DF"], ["Salvia", "#DCE8DA"], ["Celeste", "#D8E7F0"], ["Durazno", "#F7E2CC"], ["Crema", "#FBF4E6"], ["Negro", "#2F2A36"]];
 const PAPER_BGS = [["Blanco", ""], ["Crema", "#FBF4E6"], ["Amarillo", "#FFF8DC"], ["Rosa", "#FBE9EE"], ["Lila", "#F1EAF7"], ["Celeste", "#E8F2FA"], ["Verde", "#EAF4E6"]];
-const INKS = [["Blanco", "#FFFFFF"], ["Crema", "#FAF6F2"], ["Violeta", "#6B4D84"], ["Ciruela", "#4A3A57"], ["Rosa", "#CF8499"], ["Negro", "#2F2A36"]];
+const INKS = [["Blanco", "#FFFFFF"], ["Crema", "#FAF6F2"], ["Violeta", "#6B4D84"], ["Ciruela", "#4A3A57"], ["Rosa", "#CF8499"], ["Coral", "#E06C5A"], ["Mostaza", "#E3C157"], ["Negro", "#2F2A36"]];
 const FONTS = [
   ["Fraunces", '600 {s}px "Fraunces", Georgia, serif'], ["Playfair", '700 {s}px "Playfair Display", Georgia, serif'],
   ["DM Sans", '500 {s}px "DM Sans", system-ui, sans-serif'], ["Caveat", '700 {s}px "Caveat", cursive'],
@@ -29,7 +44,8 @@ const FONTS = [
   ["Pacifico", '400 {s}px "Pacifico", cursive'], ["Amatic", '700 {s}px "Amatic SC", cursive'],
   ["Nunito", '600 {s}px "Nunito", system-ui, sans-serif'], ["EB Garamond", '500 {s}px "EB Garamond", serif'],
   ["Montserrat", '500 {s}px "Montserrat", sans-serif'], ["Poppins", '500 {s}px "Poppins", sans-serif'], ["Jost", '500 {s}px "Jost", sans-serif']];
-const DECOS = ["Liso", "Rayas", "Lunares", "Estrellas", "Marco"];
+const fontCss = (name, px) => (FONTS.find(f => f[0] === name) || FONTS[0])[1].replace("{s}", px);
+const DECOS = ["Rayas", "Lunares", "Estrellas", "Marco"];
 const TYPE_GROUPS = [
   ["Básicas", [["lisa", "Lisa"], ["rayada", "Rayada"], ["punteada", "Punteada"], ["cuadriculada", "Cuadrícula"]]],
   ["Organización", [["semanal", "Semanal"], ["mensual", "Mensual"], ["habitos", "Hábitos"], ["pendientes", "Pendientes"], ["rutina", "Rutina"], ["alastair", "Método Alastair"], ["eisenhower", "Eisenhower"], ["dia", "Plan del día"], ["anual", "Mi año"]]],
@@ -43,8 +59,8 @@ const styleKey = k => BASIC.has(k) ? k : k + "-lapiz"; // en papel se escribe a 
 const sizeOf = id => A.tamanos.find(t => t.id === id) || A.tamanos[0];
 const ringOf = id => A.anillados.find(t => t.id === id) || A.anillados[0];
 const tapaOf = id => A.tapas.find(t => t.id === id) || A.tapas[0];
-const nameOf = (list, hex) => (list.find(([, h]) => (h || "").toLowerCase() === (hex || "").toLowerCase()) || ["a medida"])[0];
 const LIST_COLORS = [...COVER_COLORS, ...PAPER_BGS, ...INKS, ...A.coloresAnillado];
+const nameOf = (list, hex) => (list.find(([, h]) => (h || "").toLowerCase() === (hex || "").toLowerCase()) || ["a medida"])[0];
 
 function inkFor(hex) {
   const n = parseInt((hex || "#9A72B5").slice(1), 16), r = n >> 16 & 255, g = n >> 8 & 255, b = n & 255;
@@ -52,27 +68,46 @@ function inkFor(hex) {
 }
 
 /* ---------- estado, deshacer y rehacer ---------- */
+function freshCover(back = false) {
+  return {
+    kind: "color", color: "#9A72B5", design: null, img: null, imgOrig: null, pe: null, fx: { z: 1, x: 0, y: 0, flip: false, rot: 0 },
+    decos: [], margin: { size: 0, color: "#FFFFFF" },
+    title: { on: !back, text: back ? "" : "Mi cuaderno", font: "Fraunces", color: null, scale: 1, x: 0.5, y: 0.42 },
+    box: { on: false, color: null, fade: 0 }, star: { on: !back, color: null, fade: 0 }, stickers: [],
+    ...(back ? { linked: true } : {})
+  };
+}
 function fresh() {
   return {
-    v: 1, size: A.tamanos.some(t => t.id === "a5") ? "a5" : A.tamanos[0].id, orient: "v",
+    v: 2, size: A.tamanos.some(t => t.id === "a5") ? "a5" : A.tamanos[0].id, orient: "v",
     ring: { type: A.anillados[0].id, color: A.coloresAnillado[0][1], side: "costado" },
     tapa: A.tapas[0].id,
-    cover: {
-      kind: "color", color: "#9A72B5", design: null, img: null, fx: { z: 1, x: 0, y: 0, flip: false, rot: 0 },
-      deco: "Liso", decoColor: null,
-      title: { on: true, text: "Mi cuaderno", font: "Fraunces", color: null, scale: 1, x: 0.5, y: 0.42 },
-      box: { on: false, color: null }, star: { on: true, color: null }, stickers: []
-    },
-    back: { color: null },
+    cover: freshCover(false), back: freshCover(true),
     paper: { color: "", print: "doble" },
     secs: [{ id: uid(), type: "rayada", hojas: 80, name: "" }],
-    seps: false,
+    seps: false, bleed: true,
     client: { name: "", note: "" }
   };
 }
 const IMG = {}; // imágenes subidas: id -> dataURL (fuera del historial para que no pese)
 let S = fresh(), last = JSON.stringify(S), hist = [], fut = [], soonT = 0;
-let sel = null, curSec = 0, openPicker = null, view = "tapa", fromLink = false;
+let sel = null, curSec = 0, openPicker = null, view = "tapa", fromLink = false, dropFn = null, guides = null;
+const editingBack = () => view === "contra";
+const C = () => editingBack() ? S.back : S.cover; // la tapa que se está editando
+/** La contratapa "igual a la tapa" usa el fondo, el margen y los adornos de la tapa, sin título ni stickers. */
+function backView() {
+  const b = S.back;
+  if (!b.linked) return b;
+  const f = S.cover;
+  return { ...b, kind: f.kind, color: f.color, design: f.design, img: f.img, fx: f.fx, decos: f.decos, margin: f.margin };
+}
+/** Al tocar algo de la contratapa deja de copiar la tapa (y arranca desde como se veía). */
+function unlinkBack(st) {
+  if (!st.back.linked) return;
+  const f = st.cover;
+  Object.assign(st.back, { kind: f.kind, color: f.color, design: f.design, img: f.img, imgOrig: f.imgOrig, pe: f.pe, fx: { ...f.fx }, decos: f.decos.map(d => ({ ...d })), margin: { ...f.margin } });
+  st.back.linked = false;
+}
 
 function save() {
   try { localStorage.setItem("cf-estado", last); } catch {}
@@ -96,6 +131,10 @@ function change(fn, { soon = false, form = true } = {}) {
   soon ? commitSoon() : commit();
   form ? refresh() : paint();
 }
+/** Cambia algo de la tapa que se está editando (si es la contratapa, deja de copiar la tapa). */
+function changeC(fn, o = {}) {
+  change(st => { if (editingBack()) { unlinkBack(st); fn(st.back); } else fn(st.cover); }, o);
+}
 
 /* ---------- avisos ---------- */
 let toastT = 0;
@@ -106,6 +145,23 @@ function toast(text, undoable = false) {
   if (undoable) { const b = document.createElement("button"); b.type = "button"; b.textContent = "Deshacer"; b.onclick = () => { undo(); t.remove(); }; t.append(b); }
   document.body.append(t); toastT = setTimeout(() => t.remove(), 4500);
 }
+
+/* ---------- hoja flotante (la usa el editor de imagen del Cuaderno) ---------- */
+let sheetClose = null;
+function openSheet(title, body, onClose) {
+  closeSheet(true);
+  const back = el("div", { class: "sheet-back", onclick: () => closeSheet() });
+  const box = el("div", { class: "sheet", role: "dialog", "aria-modal": "true", "aria-label": title },
+    el("div", { class: "sheet-head" }, el("h2", { text: title }), el("button", { class: "ib", type: "button", "aria-label": "Cerrar", onclick: () => closeSheet() }, "×")),
+    el("div", { class: "sheet-body" }, ...[].concat(body).filter(x => x != null)));
+  document.body.append(back, box);
+  sheetClose = onClose || null;
+}
+function closeSheet(silent = false) {
+  document.querySelectorAll(".sheet-back,.sheet").forEach(n => n.remove());
+  const f = sheetClose; sheetClose = null; if (!silent) f?.();
+}
+const PHOTO_UI = { openSheet, closeSheet: () => closeSheet(true), el, toast };
 
 /* ---------- imágenes ---------- */
 const imgCache = new Map();
@@ -122,7 +178,40 @@ async function readImage(file, max, type) {
   const g = c.getContext("2d");
   if (type === "image/jpeg") { g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height); }
   g.drawImage(bmp, 0, 0, c.width, c.height); bmp.close?.();
-  return c.toDataURL(type, 0.86);
+  return c.toDataURL(type, 0.9);
+}
+const fileToDataUrl = f => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = no; r.readAsDataURL(f); });
+/* quita el fondo o el borde blanco de un sticker (igual que el Cuaderno): lo blanco que toca el borde
+   de la imagen o lo transparente se vuelve transparente, con el canto suavizado. */
+const whiteCache = new Map();
+function noWhite(src) {
+  if (!whiteCache.has(src)) whiteCache.set(src, (async () => {
+    const img = await imgOf(src);
+    const W = img.naturalWidth || img.width, H = img.naturalHeight || img.height;
+    const c = document.createElement("canvas"); c.width = W; c.height = H;
+    const g = c.getContext("2d", { willReadFrequently: true }); g.drawImage(img, 0, 0);
+    const id = g.getImageData(0, 0, W, H), d = id.data, N = W * H;
+    const white = i => d[i * 4 + 3] > 10 && Math.min(d[i * 4], d[i * 4 + 1], d[i * 4 + 2]) > 226;
+    const clear = i => d[i * 4 + 3] <= 10;
+    const seen = new Uint8Array(N), q = new Int32Array(N); let h = 0, t = 0;
+    const push = i => { if (!seen[i] && white(i)) { seen[i] = 1; q[t++] = i; } };
+    for (let x = 0; x < W; x++) { push(x); push((H - 1) * W + x); }
+    for (let y = 0; y < H; y++) { push(y * W); push(y * W + W - 1); }
+    for (let i = 0; i < N; i++) if (clear(i)) { const x = i % W; if (x > 0) push(i - 1); if (x < W - 1) push(i + 1); if (i >= W) push(i - W); if (i < N - W) push(i + W); }
+    if (!t) return img;
+    while (h < t) { const i = q[h++], x = i % W; if (x > 0) push(i - 1); if (x < W - 1) push(i + 1); if (i >= W) push(i - W); if (i < N - W) push(i + W); }
+    for (let k = 0; k < t; k++) d[q[k] * 4 + 3] = 0;
+    for (let i = 0; i < N; i++) {
+      if (seen[i] || clear(i)) continue;
+      const x = i % W, nb = (x > 0 && seen[i - 1]) || (x < W - 1 && seen[i + 1]) || (i >= W && seen[i - W]) || (i < N - W && seen[i + W]);
+      if (!nb) continue;
+      const m = Math.min(d[i * 4], d[i * 4 + 1], d[i * 4 + 2]);
+      if (m > 180) d[i * 4 + 3] = Math.round(d[i * 4 + 3] * Math.max(0.25, (255 - m) / 75));
+    }
+    g.putImageData(id, 0, 0);
+    return c;
+  })());
+  return whiteCache.get(src);
 }
 
 /* ---------- medidas ---------- */
@@ -133,17 +222,15 @@ function dims() { // milímetros de la hoja ya girada
 const totalHojas = () => S.secs.reduce((n, s) => n + (s.hojas || 0), 0);
 const sepCount = () => S.seps && S.secs.length > 1 ? S.secs.length : 0;
 const coverBase = () => S.cover.kind === "color" ? S.cover.color : "#9A72B5";
-const backColor = () => S.back.color || coverBase();
 
 /* ---------- dibujo de la portada ---------- */
 const STAR = LECTOR + "icons/estrella_lin.svg";
-function drawStar(g, cx, cy, size, color) { // la misma estrella del logo, del color pedido
-  return imgOf(STAR).then(img => {
-    const s = Math.max(2, Math.round(size)), c = document.createElement("canvas"); c.width = c.height = s;
-    const t = c.getContext("2d"); t.drawImage(img, 0, 0, s, s);
-    t.globalCompositeOperation = "source-in"; t.fillStyle = color; t.fillRect(0, 0, s, s);
-    g.drawImage(c, cx - s / 2, cy - s / 2);
-  }).catch(() => {});
+async function drawStar(g, cx, cy, size, color, alpha = 1) { // la misma estrella del logo, del color pedido
+  let img; try { img = await imgOf(STAR); } catch { return; }
+  const s = Math.max(2, Math.round(size)), c = document.createElement("canvas"); c.width = c.height = s;
+  const t = c.getContext("2d"); t.drawImage(img, 0, 0, s, s);
+  t.globalCompositeOperation = "source-in"; t.fillStyle = color; t.fillRect(0, 0, s, s);
+  g.save(); g.globalAlpha = alpha; g.drawImage(c, cx - s / 2, cy - s / 2); g.restore();
 }
 function roundRect(g, x, y, w, h, r) {
   g.beginPath(); g.moveTo(x + r, y); g.arcTo(x + w, y, x + w, y + h, r); g.arcTo(x + w, y + h, x, y + h, r);
@@ -161,11 +248,11 @@ function wrapText(g, text, max) {
   }
   return out;
 }
-function drawDeco(g, W, H, deco, color, alpha) {
-  const u = W / 1240;
-  g.save(); g.globalAlpha = alpha; g.fillStyle = color; g.strokeStyle = color;
+function drawDeco(g, W, H, deco, color, alpha, fade = 0) {
+  const u = Math.min(W, H * 0.707) / 1240, keep = 1 - clamp(fade || 0, 0, 1);
+  g.save(); g.globalAlpha = alpha * keep; g.fillStyle = color; g.strokeStyle = color;
   if (deco === "Rayas") {
-    g.globalAlpha = Math.min(alpha, 0.6); g.lineWidth = 34 * u;
+    g.globalAlpha = Math.min(alpha, 0.6) * keep; g.lineWidth = 34 * u;
     for (let x = -H; x < W + H; x += 110 * u) { g.beginPath(); g.moveTo(x, 0); g.lineTo(x + H, H); g.stroke(); }
   } else if (deco === "Lunares") {
     const s = 120 * u;
@@ -173,10 +260,10 @@ function drawDeco(g, W, H, deco, color, alpha) {
       for (let x = (row % 2 ? s : s / 2); x < W + s; x += s) { g.beginPath(); g.arc(x, y, 16 * u, 0, Math.PI * 2); g.fill(); }
   } else if (deco === "Estrellas") {
     let seed = 7; const rnd = () => (seed = (seed * 9301 + 49297) % 233280) / 233280;
-    const n = Math.round(46 * (H / W) / 1.414);
-    for (let i = 0; i < n; i++) { const r = (14 + rnd() * 30) * u; sparkle(g, rnd() * W, rnd() * H, r); }
+    const n = Math.round(46 * (W * H) / (1240 * 1754 * u * u));
+    for (let i = 0; i < n; i++) sparkle(g, rnd() * W, rnd() * H, (14 + rnd() * 30) * u);
   } else if (deco === "Marco") {
-    g.globalAlpha = Math.max(alpha, 0.55); g.lineWidth = 6 * u; const m = 70 * u;
+    g.globalAlpha = Math.max(alpha, 0.55) * keep; g.lineWidth = 6 * u; const m = 70 * u;
     g.strokeRect(m, m, W - 2 * m, H - 2 * m); g.lineWidth = 2 * u; g.strokeRect(m + 22 * u, m + 22 * u, W - 2 * m - 44 * u, H - 2 * m - 44 * u);
   }
   g.restore();
@@ -200,66 +287,94 @@ async function drawImageFx(g, W, H, src, fx) {
   g.drawImage(img, -dw / 2, -dh / 2, dw, dh);
   g.restore(); return true;
 }
+/** Medidas de un texto extra: tamaño de letra para que el renglón más largo ocupe s.w del ancho. */
+function textLayout(g, s, W) {
+  g.font = fontCss(s.font || S.cover.title.font, 100);
+  const lines = String(s.text).split(/\n/).map(l => l.trim()).filter(Boolean);
+  const wMax = Math.max(1, ...lines.map(l => g.measureText(l).width));
+  const px = 100 * (s.w * W) / wMax;
+  return { lines, px, w: s.w * W, h: lines.length * px * 1.2 };
+}
 let hit = { title: null, stickers: [] }; // dónde quedó cada cosa (en px de la portada), para tocar y arrastrar
-async function drawCover(g, W, H, { back = false, preview = false } = {}) {
-  const c = S.cover, u = W / 1240;
-  if (back) {
-    g.fillStyle = backColor(); g.fillRect(0, 0, W, H);
-    if (c.kind === "color" && !S.back.color) drawDeco(g, W, H, c.deco, c.decoColor || inkFor(c.color), c.decoColor ? 0.9 : 0.16);
-    return;
-  }
-  g.fillStyle = c.kind === "color" ? c.color : "#EDE6F0"; g.fillRect(0, 0, W, H);
-  if (c.kind === "img" || c.kind === "lin") {
-    const src = c.kind === "img" ? (c.img ? "img:" + c.img : null) : c.design;
-    const ok = src && await drawImageFx(g, W, H, src, c.kind === "img" ? c.fx : { z: 1 });
-    if (!ok && preview) {
-      g.fillStyle = "#77707D"; g.textAlign = "center"; g.textBaseline = "middle"; g.font = `500 ${48 * u}px "DM Sans", sans-serif`;
-      g.fillText(c.kind === "img" ? (c.img ? "La imagen llega aparte" : "Sube tu imagen") : "Elige un diseño", W / 2, H * 0.78);
-    }
-  }
+/** Dibuja una tapa: la de adelante, o la contratapa con `back`. Con `bleed` (px) se agranda para el sangrado. */
+async function drawCover(g, W, H, { back = false, preview = false, bleed = 0 } = {}) {
+  const c = back ? backView() : S.cover, u = W / 1240;
+  if (bleed) { // el fondo y los adornos llegan hasta el borde del sangrado; lo demás se ubica en el corte
+    g.save(); g.translate(-bleed, -bleed);
+    await drawBg(g, W + 2 * bleed, H + 2 * bleed, c, preview, bleed);
+    g.restore();
+  } else await drawBg(g, W, H, c, preview, 0);
   const onColor = c.kind === "color";
-  if (c.deco !== "Liso") drawDeco(g, W, H, c.deco, c.decoColor || (onColor ? inkFor(c.color) : "#FFFFFF"), c.decoColor ? 0.9 : onColor ? 0.16 : 0.85);
   const ink = c.title.color || (onColor ? (c.box.on ? inkFor(c.box.color || "#FFFFFF") : inkFor(c.color)) : "#4A3A57");
-  const boxOn = c.box.on || (!onColor && c.title.on); // sobre una imagen el título lleva recuadro para que se lea
-  hit.title = null;
+  const boxOn = c.box.on || (!onColor && c.title.on && !back);
+  const record = preview && back === editingBack();
+  const hits = { title: null, stickers: [] };
   if (c.title.on && c.title.text.trim()) {
-    const f = FONTS.find(x => x[0] === c.title.font) || FONTS[0], css = sz => f[1].replace("{s}", sz);
-    await document.fonts.load(css(96)).catch(() => {});
-    let size = 112 * u * (c.title.scale || 1); g.font = css(size);
+    await document.fonts.load(fontCss(c.title.font, 96)).catch(() => {});
+    let size = 112 * u * (c.title.scale || 1); g.font = fontCss(c.title.font, size);
     let lines = wrapText(g, c.title.text, W - 220 * u);
-    while ((lines.length > 4 || Math.max(...lines.map(l => g.measureText(l).width)) > W - 160 * u) && size > 30 * u) { size -= 6 * u; g.font = css(size); lines = wrapText(g, c.title.text, W - 220 * u); }
+    while ((lines.length > 4 || Math.max(...lines.map(l => g.measureText(l).width)) > W - 160 * u) && size > 30 * u) { size -= 6 * u; g.font = fontCss(c.title.font, size); lines = wrapText(g, c.title.text, W - 220 * u); }
     const lh = size * 1.18, cx = c.title.x * W, cy = c.title.y * H;
     const tw = Math.max(...lines.map(l => g.measureText(l).width)), th = lines.length * lh;
     const bw = tw + 90 * u, bh = th + 50 * u;
     if (boxOn) {
-      g.save(); g.globalAlpha = 0.94; g.fillStyle = c.box.color || (onColor ? "#FFFFFF" : "#FAF6F2");
+      g.save(); g.globalAlpha = 0.94 * (1 - (c.box.fade || 0)); g.fillStyle = c.box.color || (onColor ? "#FFFFFF" : "#FAF6F2");
       roundRect(g, cx - bw / 2, cy - bh / 2, bw, bh, 28 * u); g.fill(); g.restore();
     }
     g.fillStyle = ink; g.textAlign = "center"; g.textBaseline = "middle";
     lines.forEach((l, i) => g.fillText(l, cx, cy - th / 2 + lh / 2 + i * lh));
-    hit.title = { x: cx - bw / 2, y: cy - bh / 2, w: bw, h: bh };
+    hits.title = { x: cx - bw / 2, y: cy - bh / 2, w: bw, h: bh };
     if (c.star.on) {
-      const sy = cy + bh / 2 + 70 * u, color = c.star.color || (onColor ? inkFor(c.color) : "#FFFFFF");
-      await drawStar(g, cx, sy, 96 * u * Math.min(1.4, c.title.scale || 1), color);
-      hit.title.h += 130 * u;
+      await drawStar(g, cx, cy + bh / 2 + 70 * u, 96 * u * Math.min(1.4, c.title.scale || 1), c.star.color || (onColor ? inkFor(c.color) : "#FFFFFF"), 1 - (c.star.fade || 0));
+      hits.title.h += 130 * u;
     }
   } else if (c.star.on) {
-    await drawStar(g, c.title.x * W, c.title.y * H, 110 * u, c.star.color || (onColor ? inkFor(c.color) : "#FFFFFF"));
+    await drawStar(g, c.title.x * W, c.title.y * H, 110 * u, c.star.color || (onColor ? inkFor(c.color) : "#FFFFFF"), 1 - (c.star.fade || 0));
+    hits.title = { x: c.title.x * W - 60 * u, y: c.title.y * H - 60 * u, w: 120 * u, h: 120 * u, star: true };
   }
-  hit.stickers = [];
   for (const s of c.stickers) {
-    let img; try { img = await imgOf(s.src); } catch { hit.stickers.push(null); continue; }
-    const w = s.w * W, h = w * img.height / img.width;
     g.save(); g.translate(s.x * W, s.y * H); g.rotate((s.rot || 0) * Math.PI / 180); if (s.flip) g.scale(-1, 1);
+    if (s.text) {
+      await document.fonts.load(fontCss(s.font || c.title.font, 100)).catch(() => {});
+      const L = textLayout(g, s, W);
+      g.font = fontCss(s.font || c.title.font, L.px); g.fillStyle = s.color || ink; g.textAlign = "center"; g.textBaseline = "middle";
+      L.lines.forEach((l, i) => g.fillText(l, 0, -L.h / 2 + L.px * 0.6 + i * L.px * 1.2));
+      g.restore(); hits.stickers.push({ x: s.x * W - L.w / 2, y: s.y * H - L.h / 2, w: L.w, h: L.h }); continue;
+    }
+    let img; try { img = s.nowhite ? await noWhite(s.src) : await imgOf(s.src); } catch { g.restore(); hits.stickers.push(null); continue; }
+    const w = s.w * W, h = w * img.height / img.width;
     g.drawImage(img, -w / 2, -h / 2, w, h); g.restore();
-    hit.stickers.push({ x: s.x * W - w / 2, y: s.y * H - h / 2, w, h });
+    hits.stickers.push({ x: s.x * W - w / 2, y: s.y * H - h / 2, w, h });
   }
+  if (record) hit = hits;
 }
+async function drawBg(g, W, H, c, preview, bleed) {
+  const m = c.margin?.size ? Math.round(Math.min(W - 2 * bleed, H - 2 * bleed) * c.margin.size) + bleed : 0;
+  g.fillStyle = m ? (c.margin.color || "#FFFFFF") : "#FFFFFF"; g.fillRect(0, 0, W, H);
+  g.save(); if (m) { g.translate(m, m); }
+  const iw = W - 2 * m, ih = H - 2 * m;
+  g.beginPath(); g.rect(0, 0, iw, ih); g.clip();
+  g.fillStyle = c.kind === "color" ? c.color : "#EDE6F0"; g.fillRect(0, 0, iw, ih);
+  if (c.kind === "img" || c.kind === "lin") {
+    const src = c.kind === "img" ? (c.img ? "img:" + c.img : null) : c.design;
+    const ok = src && await drawImageFx(g, iw, ih, src, c.kind === "img" ? c.fx : { z: 1 });
+    if (!ok && preview) {
+      g.fillStyle = "#77707D"; g.textAlign = "center"; g.textBaseline = "middle"; g.font = `500 ${48 * iw / 1240}px "DM Sans", sans-serif`;
+      g.fillText(c.kind === "img" ? (c.img ? "La imagen llega aparte" : "Sube tu imagen") : "Elige un diseño", iw / 2, ih * 0.78);
+    }
+  }
+  const onColor = c.kind === "color";
+  for (const d of c.decos || []) drawDeco(g, iw, ih, d.k, d.color || (onColor ? inkFor(c.color) : "#FFFFFF"), d.color ? 0.9 : onColor ? 0.16 : 0.85, d.fade);
+  g.restore();
+}
+
 
 /* ---------- anillado en la vista previa ---------- */
 function drawRings(g, x0, y0, len, horizontal, pxmm, at, mirror = false) {
   // at: dónde está el borde del papel; los anillos salen hacia afuera (gutter)
-  const type = S.ring.type, color = S.ring.color, pitch = (type === "doble" ? 8.47 : 6.35) * pxmm;
+  const type = S.ring.type, color = S.ring.color;
+  if (type === "inteligente") return drawDiscs(g, x0, y0, len, horizontal, pxmm, at, color);
+  const pitch = (type === "doble" ? 8.47 : 6.35) * pxmm;
   const n = Math.max(2, Math.floor((len - 10 * pxmm) / pitch)), start = (len - (n - 1) * pitch) / 2;
   const inset = 5 * pxmm, out = 6 * pxmm, dir = mirror ? 1 : -1;
   g.save(); g.lineCap = "round";
@@ -289,6 +404,22 @@ function drawRings(g, x0, y0, len, horizontal, pxmm, at, mirror = false) {
   g.restore();
 }
 
+/* anillado inteligente: discos sobre el borde del papel, que dejan sacar y poner hojas */
+function drawDiscs(g, x0, y0, len, horizontal, pxmm, at, color) {
+  const pitch = 20 * pxmm, r = 7 * pxmm, n = Math.max(2, Math.floor((len - 12 * pxmm) / pitch) + 1);
+  const start = (len - (n - 1) * pitch) / 2;
+  g.save();
+  for (let i = 0; i < n; i++) {
+    const p = start + i * pitch, cx = horizontal ? x0 + p : at, cy = horizontal ? at : y0 + p;
+    g.fillStyle = "rgba(30,25,35,.22)"; g.beginPath(); g.arc(cx + 0.6 * pxmm, cy + 0.8 * pxmm, r, 0, Math.PI * 2); g.fill();
+    g.fillStyle = color; g.beginPath(); g.arc(cx, cy, r, 0, Math.PI * 2); g.fill();
+    g.strokeStyle = "rgba(30,25,35,.35)"; g.lineWidth = Math.max(1, 0.35 * pxmm); g.stroke();
+    g.strokeStyle = "rgba(255,255,255,.45)"; g.lineWidth = 0.9 * pxmm; g.beginPath(); g.arc(cx, cy, r * 0.62, 0, Math.PI * 2); g.stroke();
+  }
+  g.restore();
+}
+
+
 /* ---------- vista previa ---------- */
 const cv = $("cv"), pg = $("pg");
 let geo = { gut: 0, side: "costado", W: 0, H: 0, ox: 0, oy: 0 };
@@ -297,25 +428,31 @@ async function paint() {
   if (painting) { again = true; return; }
   painting = true;
   try { do { again = false; await paintOnce(); } while (again); }
+  catch (err) { console.error(err); }
   finally { painting = false; }
   paintSummary();
 }
 async function paintOnce() {
   const [wmm, hmm] = dims(), W = 900, H = Math.round(W * hmm / wmm), pxmm = W / wmm;
-  const side = S.ring.side, gut = Math.round(9 * pxmm), back = view === "contra";
+  const side = S.ring.side, gut = Math.round(9 * pxmm), back = editingBack();
   const cw = side === "costado" ? W + gut : W, ch = side === "arriba" ? H + gut : H;
   const ox = side === "costado" && !back ? gut : 0, oy = side === "arriba" ? gut : 0;
   const off = document.createElement("canvas"); off.width = cw; off.height = ch;
   const g = off.getContext("2d");
   g.save(); g.translate(ox, oy); g.beginPath(); g.rect(0, 0, W, H); g.clip();
   await drawCover(g, W, H, { back, preview: true });
+  if (guides) { // guías inteligentes mientras se arrastra
+    g.strokeStyle = "#E0559A"; g.lineWidth = 2; g.setLineDash([8, 6]);
+    if (guides.x != null) { g.beginPath(); g.moveTo(guides.x * W, 0); g.lineTo(guides.x * W, H); g.stroke(); }
+    if (guides.y != null) { g.beginPath(); g.moveTo(0, guides.y * H); g.lineTo(W, guides.y * H); g.stroke(); }
+    g.setLineDash([]);
+  }
   g.restore();
   if (side === "costado") drawRings(g, 0, oy, H, false, pxmm, back ? W : gut, back);
   else drawRings(g, ox, 0, W, true, pxmm, gut, false);
-  if (!back && sel) drawSelection(g, ox, oy);
+  if (sel && !dropFn) drawSelection(g, ox, oy);
   if (cv.width !== cw || cv.height !== ch) { cv.width = cw; cv.height = ch; }
-  cv.getContext("2d").clearRect(0, 0, cw, ch);
-  cv.getContext("2d").drawImage(off, 0, 0);
+  const cg = cv.getContext("2d"); cg.clearRect(0, 0, cw, ch); cg.drawImage(off, 0, 0);
   geo = { gut, side, W, H, ox, oy };
 }
 function selBox() {
@@ -328,7 +465,6 @@ function drawSelection(g, ox, oy) {
   const r = 22;
   g.save(); g.translate(ox, oy);
   g.setLineDash([10, 8]); g.lineWidth = 3; g.strokeStyle = "#9A72B5"; g.strokeRect(b.x, b.y, b.w, b.h); g.setLineDash([]);
-  // quitar (arriba a la derecha) y agrandar (abajo a la derecha)
   g.fillStyle = "#fff"; g.strokeStyle = "#9B3B5A"; g.lineWidth = 3;
   g.beginPath(); g.arc(b.x + b.w, b.y, r, 0, Math.PI * 2); g.fill(); g.stroke();
   g.beginPath(); g.moveTo(b.x + b.w - 8, b.y - 8); g.lineTo(b.x + b.w + 8, b.y + 8); g.moveTo(b.x + b.w + 8, b.y - 8); g.lineTo(b.x + b.w - 8, b.y + 8); g.stroke();
@@ -345,14 +481,25 @@ function toCover(e) {
 const inside = (p, b, pad = 0) => b && p.x >= b.x - pad && p.x <= b.x + b.w + pad && p.y >= b.y - pad && p.y <= b.y + b.h + pad;
 const near = (p, x, y, r = 34) => Math.hypot(p.x - x, p.y - y) <= r;
 function hitTest(p) {
-  if (view !== "tapa") return null;
-  const b = selBox();
+  if (view === "hoja") return null;
+  if (dropFn) return { act: "drop" };
+  const b = selBox(), c = editingBack() ? backView() : S.cover;
   if (b && near(p, b.x + b.w, b.y)) return { act: "remove" };
   if (b && near(p, b.x + b.w, b.y + b.h)) return { act: "resize" };
   for (let i = hit.stickers.length - 1; i >= 0; i--) if (inside(p, hit.stickers[i])) return { act: "move", k: "sticker", i };
   if (inside(p, hit.title, 6)) return { act: "move", k: "title" };
-  if (S.cover.kind === "img" && S.cover.img) return { act: "pan" };
+  if (c.kind === "img" && c.img) return { act: "pan" };
   return null;
+}
+/* guías inteligentes: lo que se arrastra se alinea solo con el centro de la tapa y con los otros stickers */
+function snap(obj, list) {
+  const tx = 7 / (cv.getBoundingClientRect().width || 600), ty = tx * geo.W / geo.H;
+  const xs = [0.5], ys = [0.5];
+  for (const o of list) if (o !== obj) { xs.push(o.x); ys.push(o.y); }
+  const best = (v, cs, t) => cs.reduce((b, k) => Math.abs(k - v) < t && (b == null || Math.abs(k - v) < Math.abs(b - v)) ? k : b, null);
+  const gx = best(obj.x, xs, tx), gy = best(obj.y, ys, ty);
+  if (gx != null) obj.x = gx; if (gy != null) obj.y = gy;
+  guides = gx != null || gy != null ? { x: gx, y: gy } : null;
 }
 let drag = null;
 cv.addEventListener("touchstart", e => { if (e.touches.length === 1) { const p = toCover(e.touches[0]); if (hitTest(p)) e.preventDefault(); } }, { passive: false });
@@ -360,76 +507,112 @@ cv.addEventListener("pointerdown", e => {
   const p = toCover(e), h = hitTest(p);
   if (!h) { if (sel) { sel = null; refreshSel(); paint(); } return; }
   e.preventDefault();
+  if (h.act === "drop") { // cuentagotas: toma el color de donde se tocó
+    const r = cv.getBoundingClientRect(), x = Math.round((e.clientX - r.left) * cv.width / r.width), y = Math.round((e.clientY - r.top) * cv.height / r.height);
+    let hex = null;
+    try { const [R, G, B] = cv.getContext("2d").getImageData(clamp(x, 0, cv.width - 1), clamp(y, 0, cv.height - 1), 1, 1).data; hex = "#" + [R, G, B].map(v => v.toString(16).padStart(2, "0")).join("").toUpperCase(); } catch {}
+    const fn = dropFn; dropFn = null; cv.style.cursor = "";
+    if (hex) { fn(hex); toast("Color tomado: " + hex); } else { toast("No pude tomar ese color"); paint(); }
+    return;
+  }
   if (h.act === "remove") { removeSel(); return; }
   if (h.act === "move") { sel = { k: h.k, i: h.i }; refreshSel(); }
-  const W = geo.W, H = geo.H, b = selBox();
-  drag = { h, p0: p, W, H, startT: { ...S.cover.title }, startS: sel?.k === "sticker" ? { ...S.cover.stickers[sel.i] } : null, startFx: { ...S.cover.fx }, b: b && { ...b } };
+  if (editingBack() && S.back.linked && h.act === "pan") return; // la imagen de la contratapa copiada se mueve desde la tapa
+  const c = C();
+  drag = { h, p0: p, W: geo.W, H: geo.H, startT: { ...c.title }, startS: sel?.k === "sticker" ? { ...c.stickers[sel.i] } : null, startFx: { ...c.fx }, b: selBox() && { ...selBox() } };
   cv.setPointerCapture(e.pointerId);
   paint();
 });
 cv.addEventListener("pointermove", e => {
-  if (!drag) { const h = hitTest(toCover(e)); cv.style.cursor = !h ? "default" : h.act === "remove" ? "pointer" : h.act === "resize" ? "nwse-resize" : "move"; return; }
-  const p = toCover(e), dx = (p.x - drag.p0.x) / drag.W, dy = (p.y - drag.p0.y) / drag.H, h = drag.h;
-  if (h.act === "pan") { S.cover.fx.x = clamp(drag.startFx.x + dx, -1, 1); S.cover.fx.y = clamp(drag.startFx.y + dy, -1, 1); }
-  else if (h.act === "move" && sel?.k === "title") { S.cover.title.x = clamp(drag.startT.x + dx, 0.05, 0.95); S.cover.title.y = clamp(drag.startT.y + dy, 0.05, 0.95); }
-  else if (h.act === "move" && sel?.k === "sticker") { const s = S.cover.stickers[sel.i]; s.x = clamp(drag.startS.x + dx, 0, 1); s.y = clamp(drag.startS.y + dy, 0, 1); }
+  if (!drag) { const h = hitTest(toCover(e)); cv.style.cursor = !h ? "default" : h.act === "drop" ? "crosshair" : h.act === "remove" ? "pointer" : h.act === "resize" ? "nwse-resize" : "move"; return; }
+  const p = toCover(e), dx = (p.x - drag.p0.x) / drag.W, dy = (p.y - drag.p0.y) / drag.H, h = drag.h, c = C();
+  if (h.act === "pan") { c.fx.x = clamp(drag.startFx.x + dx, -1, 1); c.fx.y = clamp(drag.startFx.y + dy, -1, 1); }
+  else if (h.act === "move" && sel?.k === "title") { c.title.x = clamp(drag.startT.x + dx, 0.05, 0.95); c.title.y = clamp(drag.startT.y + dy, 0.05, 0.95); snap(c.title, c.stickers); }
+  else if (h.act === "move" && sel?.k === "sticker") { const s = c.stickers[sel.i]; s.x = clamp(drag.startS.x + dx, 0, 1); s.y = clamp(drag.startS.y + dy, 0, 1); snap(s, [...c.stickers, c.title]); }
   else if (h.act === "resize" && drag.b) {
     const k = clamp((drag.b.w + (p.x - drag.p0.x)) / drag.b.w, 0.2, 5);
-    if (sel.k === "title") S.cover.title.scale = clamp(drag.startT.scale * k, 0.4, 2.5);
-    else S.cover.stickers[sel.i].w = clamp(drag.startS.w * k, 0.04, 1);
+    if (sel.k === "title") c.title.scale = clamp(drag.startT.scale * k, 0.4, 2.5);
+    else c.stickers[sel.i].w = clamp(drag.startS.w * k, 0.03, 1);
   }
   paint();
 });
-const endDrag = () => { if (!drag) return; drag = null; commit(); refreshSel(); syncForm(); };
+const endDrag = () => { if (!drag) return; drag = null; guides = null; commit(); refreshSel(); syncForm(); paint(); };
 cv.addEventListener("pointerup", endDrag);
 cv.addEventListener("pointercancel", endDrag);
+cv.addEventListener("dblclick", e => { if (hitTest(toCover(e))?.act === "pan") editCoverImage(); });
 function removeSel() {
   if (!sel) return;
-  change(st => { if (sel.k === "title") st.cover.title.on = false; else st.cover.stickers.splice(sel.i, 1); });
-  const what = sel.k === "title" ? "Título quitado" : "Sticker quitado";
+  const s = sel;
+  changeC(c => { if (s.k === "title") { if (c.title.on && c.title.text.trim()) c.title.on = false; else c.star.on = false; } else c.stickers.splice(s.i, 1); });
+  const what = s.k === "title" ? "Título quitado" : C().stickers[s.i]?.text ? "Texto quitado" : "Sticker quitado";
   sel = null; refresh(); toast(what, true);
 }
 
 /* ---------- barra de lo elegido (debajo de la vista previa) ---------- */
 function refreshSel() {
-  const bar = $("selbar"), c = S.cover;
-  if (view !== "tapa") { bar.hidden = true; return; }
-  if (sel?.k === "sticker" && c.stickers[sel.i]) {
-    const s = c.stickers[sel.i];
-    bar.innerHTML = `<div class="row"><b>Sticker</b></div>
-      <label class="lab">Tamaño<input type="range" id="sW" min="0.04" max="1" step="0.01" value="${s.w}"></label>
+  const bar = $("selbar"), c = C();
+  if (view === "hoja") { bar.hidden = true; return; }
+  const s = sel?.k === "sticker" ? c.stickers[sel.i] : null;
+  if (s) {
+    bar.innerHTML = `<div class="row"><b>${s.text ? "Texto" : "Sticker"}</b></div>
+      ${s.text ? `<textarea id="sTxt" rows="2" aria-label="Texto">${esc(s.text)}</textarea><select id="sFont" aria-label="Letra">${FONTS.map(([n]) => `<option${n === (s.font || c.title.font) ? " selected" : ""}>${esc(n)}</option>`).join("")}</select><div class="swl" id="sColors"></div>` : ""}
+      <label class="lab">Tamaño<input type="range" id="sW" min="0.03" max="1" step="0.01" value="${s.w}"></label>
       <label class="lab">Girar<input type="range" id="sR" min="-180" max="180" step="1" value="${s.rot || 0}"></label>
-      <div class="row"><button class="ib" type="button" id="sF">Espejar</button><button class="ib" type="button" id="sUp">Al frente</button><button class="ib" type="button" id="sDn">Atrás</button><button class="ib x" type="button" id="sX">Quitar</button></div>`;
+      <div class="row"><button class="ib" type="button" id="sF">Espejar</button>${s.text ? "" : `<button class="ib" type="button" id="sWh">${s.nowhite ? "Volver a poner el fondo blanco" : "Quitar fondo blanco"}</button>`}<button class="ib" type="button" id="sUp">Al frente</button><button class="ib" type="button" id="sDn">Atrás</button><button class="ib x" type="button" id="sX">Quitar</button></div>`;
     $("sW").oninput = e => { s.w = +e.target.value; commitSoon(); paint(); };
     $("sR").oninput = e => { s.rot = +e.target.value; commitSoon(); paint(); };
-    $("sF").onclick = () => change(() => { s.flip = !s.flip; });
-    $("sUp").onclick = () => change(st => { const [x] = st.cover.stickers.splice(sel.i, 1); st.cover.stickers.push(x); sel.i = st.cover.stickers.length - 1; });
-    $("sDn").onclick = () => change(st => { const [x] = st.cover.stickers.splice(sel.i, 1); st.cover.stickers.unshift(x); sel.i = 0; });
+    $("sF").onclick = () => changeC(() => { s.flip = !s.flip; });
+    if ($("sWh")) $("sWh").onclick = () => changeC(() => { s.nowhite = !s.nowhite; });
+    $("sUp").onclick = () => changeC(cc => { const [x] = cc.stickers.splice(sel.i, 1); cc.stickers.push(x); sel.i = cc.stickers.length - 1; });
+    $("sDn").onclick = () => changeC(cc => { const [x] = cc.stickers.splice(sel.i, 1); cc.stickers.unshift(x); sel.i = 0; });
     $("sX").onclick = removeSel;
+    if (s.text) {
+      $("sTxt").oninput = e => { if (e.target.value.trim()) { s.text = e.target.value; commitSoon(); paint(); } };
+      $("sFont").onchange = e => changeC(() => { s.font = e.target.value; });
+      swatches($("sColors"), INKS, () => s.color, (h, live) => changeC(() => { s.color = h; }, { soon: live, form: !live }), { auto: "Como el título" });
+    }
     bar.hidden = false; return;
   }
-  if (sel?.k === "title" && c.title.on) {
-    bar.innerHTML = `<div class="row"><b>Título</b></div>
+  if (sel?.k === "title" && (c.title.on || c.star.on)) {
+    bar.innerHTML = `<div class="row"><b>${c.title.on ? "Título" : "Estrella"}</b></div>
       <label class="lab">Tamaño<input type="range" id="tW" min="0.4" max="2.5" step="0.05" value="${c.title.scale}"></label>
       <div class="row"><button class="ib" type="button" id="tC">Centrar</button><button class="ib x" type="button" id="tX2">Quitar</button></div>`;
     $("tW").oninput = e => { c.title.scale = +e.target.value; commitSoon(); paint(); $("tSize").value = c.title.scale; };
-    $("tC").onclick = () => change(st => { st.cover.title.x = 0.5; });
+    $("tC").onclick = () => changeC(cc => { cc.title.x = 0.5; });
     $("tX2").onclick = removeSel;
     bar.hidden = false; return;
   }
-  if (c.kind === "img" && c.img) {
+  const v = editingBack() ? backView() : c;
+  if (v.kind === "img" && v.img) {
     bar.innerHTML = `<div class="row"><b>Imagen</b></div>
-      <label class="lab">Acercar<input type="range" id="iZ" min="1" max="4" step="0.05" value="${c.fx.z}"></label>
-      <div class="row"><button class="ib" type="button" id="iF">Espejar</button><button class="ib" type="button" id="iR">Girar</button><button class="ib" type="button" id="iC">Centrar</button><button class="ib x" type="button" id="iX">Quitar imagen</button></div>`;
-    $("iZ").oninput = e => { c.fx.z = +e.target.value; commitSoon(); paint(); };
-    $("iF").onclick = () => change(st => { st.cover.fx.flip = !st.cover.fx.flip; });
-    $("iR").onclick = () => change(st => { st.cover.fx.rot = ((st.cover.fx.rot || 0) + 90) % 360; });
-    $("iC").onclick = () => change(st => { st.cover.fx.x = 0; st.cover.fx.y = 0; st.cover.fx.z = 1; });
-    $("iX").onclick = () => { change(st => { st.cover.img = null; }); toast("Imagen quitada", true); };
+      <label class="lab">Acercar<input type="range" id="iZ" min="1" max="4" step="0.05" value="${v.fx.z}"></label>
+      <div class="row"><button class="ib" type="button" id="iE">Editar imagen</button><button class="ib" type="button" id="iF">Espejar</button><button class="ib" type="button" id="iR">Girar</button><button class="ib" type="button" id="iC">Centrar</button><button class="ib x" type="button" id="iX">Quitar imagen</button></div>`;
+    $("iZ").oninput = e => { if (editingBack()) unlinkBack(S); C().fx.z = +e.target.value; commitSoon(); paint(); };
+    $("iE").onclick = () => editCoverImage();
+    $("iF").onclick = () => changeC(cc => { cc.fx.flip = !cc.fx.flip; });
+    $("iR").onclick = () => changeC(cc => { cc.fx.rot = ((cc.fx.rot || 0) + 90) % 360; });
+    $("iC").onclick = () => changeC(cc => { cc.fx.x = 0; cc.fx.y = 0; cc.fx.z = 1; });
+    $("iX").onclick = () => { changeC(cc => { cc.img = null; cc.imgOrig = null; cc.pe = null; }); toast("Imagen quitada", true); };
     bar.hidden = false; return;
   }
   bar.hidden = true;
 }
+/** El editor de imagen del Cuaderno: recortar, filtros, borde, alejar con fondo. Siempre desde la foto original. */
+async function editCoverImage() {
+  const c = editingBack() ? backView() : S.cover;
+  let src = c.kind === "img" ? srcOf("img:" + (c.imgOrig || c.img)) : c.kind === "lin" ? c.design : null;
+  if (!src) { $("imgFile").click(); return; }
+  const blob = await (await fetch(src)).blob();
+  const [wmm, hmm] = dims();
+  const out = await editPhoto(new File([blob], "portada", { type: blob.type || "image/jpeg" }), PHOTO_UI,
+    { aspect: wmm / hmm, outW: 1800, title: "Imagen de la tapa", zoomOut: true, initial: c.kind === "img" && c.imgOrig ? c.pe : null });
+  if (!out) return;
+  const origId = c.kind === "img" ? (c.imgOrig || c.img) : uid();
+  if (!IMG[origId]) IMG[origId] = await fileToDataUrl(blob);
+  const id = uid(); IMG[id] = await fileToDataUrl(out);
+  changeC(cc => { cc.kind = "img"; cc.img = id; cc.imgOrig = origId; cc.pe = out.peState || null; cc.fx = { z: 1, x: 0, y: 0, flip: false, rot: 0 }; });
+}
+
 
 /* ---------- hojas: miniaturas y vista grande ---------- */
 const THUMB = {}; let thumbKey = "", thumbJob = null;
@@ -479,6 +662,7 @@ async function paintPage() {
   $("cap").textContent = `${sec.name ? sec.name + " · " : ""}${TYPE_NAME[sec.type]} · ${sec.hojas} hojas`;
 }
 
+
 /* ---------- archivo para imprimir ---------- */
 function safeText(font, s) {
   let out = "";
@@ -486,16 +670,20 @@ function safeText(font, s) {
   return out.trim();
 }
 const hexRgb = hex => rgb(...[1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255));
-async function coverJpg(back) {
-  const [wmm, hmm] = dims(), W = Math.round(wmm / 25.4 * 220), H = Math.round(hmm / 25.4 * 220);
-  const c = document.createElement("canvas"); c.width = W; c.height = H;
-  await drawCover(c.getContext("2d"), W, H, { back });
-  const blob = await new Promise(r => c.toBlob(r, "image/jpeg", 0.9));
+const DPI = 300;
+async function coverJpg(back, bleedMm) {
+  const [wmm, hmm] = dims(), px = DPI / 25.4, W = Math.round(wmm * px), H = Math.round(hmm * px), b = Math.round(bleedMm * px);
+  const c = document.createElement("canvas"); c.width = W + 2 * b; c.height = H + 2 * b;
+  const g = c.getContext("2d"); g.translate(b, b);
+  await drawCover(g, W, H, { back, bleed: b });
+  const blob = await new Promise(r => c.toBlob(r, "image/jpeg", 0.92));
   return new Uint8Array(await blob.arrayBuffer());
 }
-/** El cuaderno entero listo para imprenta (o una sola hoja con `only`, para la vista previa). */
+/** El cuaderno entero listo para imprenta (o una sola hoja con `only`, para la vista previa).
+    Cada página mide lo elegido; con sangrado suma 3 mm por lado (marcados como TrimBox y BleedBox). */
 async function printPdf({ only = null } = {}) {
   const [wmm, hmm] = dims(), w = wmm * MM, h = hmm * MM, bm = A.margenAnillado * MM, side = S.ring.side;
+  const bmm = !only && S.bleed ? (A.sangrado ?? 3) : 0, b = bmm * MM;
   const cw = side === "costado" ? w - bm : w, ch = side === "arriba" ? h - bm : h;
   const doc = await PDFDocument.create();
   doc.setTitle(`Cuaderno ${S.client.name || ""}`.trim()); doc.setProducer("Arma tu cuaderno · Lin Papelería");
@@ -505,26 +693,34 @@ async function printPdf({ only = null } = {}) {
   const emb = await doc.embedPages(types.map(t => made.get(t)));
   const E = new Map(types.map((t, i) => [t, emb[i]]));
   const bg = S.paper.color ? hexRgb(S.paper.color) : null;
+  const page = () => {
+    const p = doc.addPage([w + 2 * b, h + 2 * b]);
+    if (b) { p.setTrimBox(b, b, w, h); p.setBleedBox(0, 0, w + 2 * b, h + 2 * b); }
+    return p;
+  };
+  // frente: el margen del anillado va del lado del anillado; dorso (doble faz): del otro lado, para que coincidan
   const sheet = (t, backSide) => {
-    const p = doc.addPage([w, h]);
-    if (bg) p.drawRectangle({ x: 0, y: 0, width: w, height: h, color: bg });
-    const x = side === "costado" && !backSide ? bm : 0, y = side === "arriba" && backSide ? bm : 0;
-    p.drawPage(E.get(t), { x, y, width: cw, height: ch });
+    const p = page();
+    if (bg) p.drawRectangle({ x: 0, y: 0, width: w + 2 * b, height: h + 2 * b, color: bg });
+    const x = side === "costado" ? (backSide ? 0 : bm) : 0, y = side === "arriba" ? (backSide ? bm : 0) : 0;
+    p.drawPage(E.get(t), { x: b + x, y: b + y, width: cw, height: ch });
   };
   if (only) { sheet(only, false); return doc.save(); }
-  const two = S.paper.print === "doble";
-  doc.addPage([w, h]).drawImage(await doc.embedJpg(await coverJpg(false)), { x: 0, y: 0, width: w, height: h });
+  const two = S.paper.print === "doble", full = jpg => { const p = page(); p.drawImage(jpg, { x: 0, y: 0, width: w + 2 * b, height: h + 2 * b }); return p; };
+  full(await doc.embedJpg(await coverJpg(false, bmm)));
+  if (two) page(); // dorso de la tapa, en blanco
   const F = await doc.embedFont(StandardFonts.HelveticaBold), sepBg = coverBase();
   for (const s of S.secs) {
     if (sepCount()) {
-      const p = doc.addPage([w, h]); p.drawRectangle({ x: 0, y: 0, width: w, height: h, color: hexRgb(sepBg) });
+      const p = page(); p.drawRectangle({ x: 0, y: 0, width: w + 2 * b, height: h + 2 * b, color: hexRgb(sepBg) });
       const text = safeText(F, s.name || TYPE_NAME[s.type]), size = Math.min(34, w / 12), tw = F.widthOfTextAtSize(text, size);
-      if (text) p.drawText(text, { x: (w - tw) / 2 + (side === "costado" ? bm / 2 : 0), y: h / 2, size, font: F, color: hexRgb(inkFor(sepBg)) });
-      if (two) doc.addPage([w, h]);
+      if (text) p.drawText(text, { x: b + (w - tw) / 2 + (side === "costado" ? bm / 2 : 0), y: b + h / 2, size, font: F, color: hexRgb(inkFor(sepBg)) });
+      if (two) page();
     }
     for (let i = 0; i < s.hojas; i++) { sheet(s.type, false); if (two) sheet(s.type, true); }
   }
-  doc.addPage([w, h]).drawImage(await doc.embedJpg(await coverJpg(true)), { x: 0, y: 0, width: w, height: h });
+  if (two) page(); // dorso de la contratapa, en blanco
+  full(await doc.embedJpg(await coverJpg(true, bmm)));
   return doc.save();
 }
 async function downloadPdf(btn) {
@@ -548,29 +744,36 @@ function price() {
   tot += P.anillados?.[S.ring.type] || 0;
   tot += P.tapas?.[S.tapa] || 0;
   tot += (P.separador || 0) * sepCount();
-  if (S.cover.kind === "img") tot += P.imagenPropia || 0;
+  if (S.cover.kind === "img" || (!S.back.linked && S.back.kind === "img")) tot += P.imagenPropia || 0;
   return tot;
 }
-function lines() {
-  const [wmm, hmm] = dims(), z = sizeOf(S.size), r = ringOf(S.ring.type), t = tapaOf(S.tapa), c = S.cover, H = totalHojas();
-  const cover = c.kind === "color" ? `color ${nameOf(COVER_COLORS, c.color).toLowerCase()} (${c.color})` : c.kind === "lin" ? `diseño de Lin "${(DESIGNS.find(d => d.url === c.design) || {}).nombre || "elegido"}"` : "con mi imagen";
+function describe(c, back) {
+  const base = c.kind === "color" ? `color ${nameOf(COVER_COLORS, c.color).toLowerCase()} (${c.color})` : c.kind === "lin" ? `diseño de Lin "${(DESIGNS.find(d => d.url === c.design) || {}).nombre || "elegido"}"` : "con mi imagen";
   const bits = [];
-  if (c.deco !== "Liso") bits.push("adorno " + c.deco.toLowerCase());
+  if (c.margin?.size) bits.push("margen " + nameOf(LIST_COLORS, c.margin.color).toLowerCase());
+  if (c.decos.length) bits.push("adornos: " + c.decos.map(d => d.k.toLowerCase()).join(", "));
   if (c.title.on && c.title.text.trim()) bits.push(`título "${c.title.text.trim().replace(/\n+/g, " ")}" en ${c.title.font}${c.box.on ? " con recuadro" : ""}`);
-  else bits.push("sin título");
+  else if (!back) bits.push("sin título");
   if (c.star.on) bits.push("estrella");
-  if (c.stickers.length) bits.push(c.stickers.length === 1 ? "1 sticker" : c.stickers.length + " stickers");
+  const texts = c.stickers.filter(s => s.text), stk = c.stickers.length - texts.length;
+  if (texts.length) bits.push("texto: " + texts.map(s => `"${s.text.replace(/\n+/g, " ")}"`).join(", "));
+  if (stk) bits.push(stk === 1 ? "1 sticker" : stk + " stickers");
+  return `${base}${bits.length ? "; " + bits.join(", ") : ""}`;
+}
+function lines() {
+  const [wmm, hmm] = dims(), z = sizeOf(S.size), r = ringOf(S.ring.type), t = tapaOf(S.tapa), H = totalHojas();
   const out = [
     ["Tamaño", `${z.nombre} (${cm(wmm)} × ${cm(hmm)} cm), ${S.orient === "h" ? "apaisado" : "vertical"}`],
-    ["Anillado", `${r.nombre} ${r.detalle}, ${nameOf(A.coloresAnillado, S.ring.color).toLowerCase()}, ${S.ring.side === "arriba" ? "arriba" : "al costado"}`],
+    ["Anillado", `${r.nombre}${r.detalle ? ` (${r.detalle})` : ""}, ${nameOf(A.coloresAnillado, S.ring.color).toLowerCase()}, ${S.ring.side === "arriba" ? "arriba" : "al costado"}`],
     ["Tapas", `${t.nombre.toLowerCase()} (${t.detalle})`],
-    ["Portada", `${cover}; ${bits.join(", ")}`],
-    ["Contratapa", S.back.color ? `color ${nameOf(LIST_COLORS, S.back.color).toLowerCase()} (${S.back.color})` : "igual a la tapa"],
+    ["Portada", describe(S.cover, false)],
+    ["Contratapa", S.back.linked ? "igual a la tapa, sin título" : describe(S.back, true)],
     ["Hojas", `${H} ${S.paper.print === "doble" ? "doble faz" : "simple faz"}, papel ${nameOf(PAPER_BGS, S.paper.color).toLowerCase()}`]
   ];
   return { out, secs: S.secs.map(s => `${s.name ? s.name + ": " : ""}${TYPE_NAME[s.type]} · ${s.hojas} hojas`) };
 }
 function hojasOk() { const H = totalHojas(); return H >= A.hojasMin && H <= A.hojasMax; }
+
 async function code() { // el pedido entero en el link (sin las imágenes subidas)
   const json = JSON.stringify(S);
   try {
@@ -588,6 +791,7 @@ async function decode(s) {
   const ds = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("deflate-raw"));
   return JSON.parse(await new Response(ds).text());
 }
+
 let linkJob = 0;
 async function paintSummary() {
   const { out, secs } = lines(), H = totalHojas(), tot = price(), ok = hojasOk();
@@ -600,7 +804,9 @@ async function paintSummary() {
   $("hojasSum").innerHTML = `${H} hojas${S.paper.print === "doble" ? ` (${H * 2} páginas)` : ""}${ok ? "" : ` <span class="warn">· de ${A.hojasMin} a ${A.hojasMax}</span>`}`;
   const job = ++linkJob, link = location.origin + location.pathname + "#p=" + await code();
   if (job !== linkJob) return;
-  const imgs = [S.cover.kind === "img" && S.cover.img ? "la imagen de la portada" : "", S.cover.stickers.some(s => s.src.startsWith("img:")) ? "mis stickers" : ""].filter(Boolean);
+  const backOwn = !S.back.linked;
+  const imgs = [(S.cover.kind === "img" && S.cover.img) || (backOwn && S.back.kind === "img" && S.back.img) ? "mis imágenes de tapa" : "",
+    [...S.cover.stickers, ...(backOwn ? S.back.stickers : [])].some(s => s.src?.startsWith("img:")) ? "mis stickers" : ""].filter(Boolean);
   const msg = ["¡Hola Lin! Quiero este cuaderno:", "", ...out.map(([k, v]) => `• ${k}: ${v}`), ...secs.map(s => `   – ${s}`),
     ...(sepCount() ? [`• Separadores: ${sepCount()}`] : []),
     ...(tot > 0 ? [`• Total: ${money(tot)}`] : []),
@@ -616,32 +822,53 @@ async function paintSummary() {
   }
 }
 
+
+
 /* ---------- formulario ---------- */
+const syncers = [];
 function opts(box, items, get, set) {
   box.innerHTML = items.map(([v, label, small]) => `<button class="opt" type="button" data-v="${esc(v)}">${esc(label)}${small ? `<small>${esc(small)}</small>` : ""}</button>`).join("");
   box.onclick = e => { const b = e.target.closest("button[data-v]"); if (b) set(b.dataset.v); };
-  box._sync = () => box.querySelectorAll("button[data-v]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.v === String(get()))));
-  syncers.push(box._sync);
+  const sync = () => box.querySelectorAll("button[data-v]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.v === String(get()))));
+  syncers.push(sync);
 }
-function swatches(box, list, get, set, { auto = null } = {}) {
+/** Fila de colores como en el Cuaderno: rápidos, rueda con código y cuentagotas. */
+function swatches(box, list, get, set, { auto = null, track = true } = {}) {
   const items = [...(auto ? [["", auto]] : []), ...list];
   box.innerHTML = items.map(([name, hex]) => hex || !auto ? `<button class="sw" type="button" data-h="${esc(hex)}" aria-label="${esc(name)}" title="${esc(name)}" style="background:${hex || "#fff"}"></button>`
     : `<button class="sw" type="button" data-h="" aria-label="${esc(name)}" title="${esc(name)}" style="background:repeating-linear-gradient(45deg,#fff 0 5px,#E6DDE4 5px 10px)"></button>`).join("") +
-    `<label class="pick" title="Otro color"><input type="color" aria-label="Otro color"></label>`;
-  box.onclick = e => { const b = e.target.closest("button[data-h]"); if (b) set(b.dataset.h || null); };
-  const inp = box.querySelector("input");
-  inp.oninput = () => { set(inp.value.toUpperCase(), true); };
-  inp.onchange = () => commit();
-  box._sync = () => {
+    `<button class="sw pick" type="button" data-w="1" aria-label="Otro color: rueda y código" title="Otro color"></button>` +
+    `<button class="sw drop" type="button" data-d="1" aria-label="Cuentagotas: tomar un color de la tapa" title="Cuentagotas"><svg viewBox="0 0 24 24"><path d="m14 4 6 6M4 20l2-5 8-8 3 3-8 8z"/></svg></button>`;
+  const panel = el("div", { class: "cw-inline", hidden: true }); box.after(panel);
+  let wheel = null;
+  box.onclick = e => {
+    const b = e.target.closest("button"); if (!b) return;
+    if (b.dataset.w) {
+      panel.hidden = !panel.hidden;
+      if (!panel.hidden) {
+        if (!wheel) { wheel = colorWheel(el, { value: get() || "#9A72B5", presets: COVER_COLORS, onChange: hex => set(hex, true) }); panel.append(wheel.node); panel.addEventListener("pointerup", () => commit()); panel.addEventListener("change", () => commit()); }
+        else wheel.set?.(get() || "#9A72B5");
+      }
+      return;
+    }
+    if (b.dataset.d) {
+      if (view === "hoja") showView(editingBack() ? "contra" : "tapa");
+      dropFn = hex => { set(hex); }; cv.style.cursor = "crosshair"; paint();
+      toast("Toca la tapa donde está el color que quieres");
+      return;
+    }
+    panel.hidden = true; set(b.dataset.h || null);
+  };
+  const sync = () => {
     const cur = (get() || "").toLowerCase(); let found = false;
     box.querySelectorAll("button[data-h]").forEach(b => { const on = b.dataset.h.toLowerCase() === cur; found ||= on; b.setAttribute("aria-pressed", String(on)); });
-    box.querySelector(".pick").style.boxShadow = !found && cur ? "0 0 0 3px #9A72B5" : "";
-    if (cur && /^#[0-9a-f]{6}$/.test(cur)) inp.value = cur;
+    const pk = box.querySelector(".pick"); pk.setAttribute("aria-pressed", String(!found && !!cur)); if (!found && cur) pk.style.background = cur; else pk.style.background = "";
   };
-  syncers.push(box._sync);
+  if (track) syncers.push(sync); else sync();
+  return sync;
 }
-const syncers = [];
 let DESIGNS = [], STICKERS = [];
+const xStyle = { font: null, color: null }; // letra y color del próximo texto
 function buildForm() {
   opts($("sizes"), A.tamanos.map(t => [t.id, t.nombre, `${cm(t.mm[0])} × ${cm(t.mm[1])} cm`]), () => S.size, v => change(st => { st.size = v; }));
   opts($("orient"), [["v", "Vertical"], ["h", "Apaisado"]], () => S.orient, v => change(st => { st.orient = v; }));
@@ -649,64 +876,121 @@ function buildForm() {
   swatches($("ringColors"), A.coloresAnillado, () => S.ring.color, (h, live) => change(st => { st.ring.color = h || A.coloresAnillado[0][1]; }, { soon: live, form: !live }));
   opts($("ringSide"), [["costado", "Al costado"], ["arriba", "Arriba"]], () => S.ring.side, v => change(st => { st.ring.side = v; }));
   opts($("tapas"), A.tapas.map(t => [t.id, t.nombre, t.detalle]), () => S.tapa, v => change(st => { st.tapa = v; }));
-  opts($("coverKind"), [["color", "Color"], ...(DESIGNS.length ? [["lin", "Diseños de Lin"]] : []), ["img", "Mi imagen"]], () => S.cover.kind, v => change(st => {
-    st.cover.kind = v; if (v === "lin" && !st.cover.design && DESIGNS[0]) st.cover.design = DESIGNS[0].url;
+  opts($("editWhich"), [["tapa", "Tapa"], ["contra", "Contratapa"]], () => editingBack() ? "contra" : "tapa", v => { sel = null; showView(v); syncForm(); });
+  $("linked").onchange = e => change(st => { if (e.target.checked) { st.back.linked = true; } else unlinkBack(st); });
+  opts($("coverKind"), [["color", "Color"], ...(DESIGNS.length ? [["lin", "Diseños de Lin"]] : []), ["img", "Mi imagen"]], () => (editingBack() ? backView() : S.cover).kind, v => changeC(c => {
+    c.kind = v; if (v === "lin" && !c.design && DESIGNS[0]) c.design = DESIGNS[0].url;
+    if (v === "img" && !c.img) setTimeout(() => $("imgFile").click(), 0);
   }));
-  swatches($("coverColors"), COVER_COLORS, () => S.cover.color, (h, live) => change(st => { st.cover.color = h || "#9A72B5"; }, { soon: live, form: !live }));
+  swatches($("coverColors"), COVER_COLORS, () => (editingBack() ? backView() : S.cover).color, (h, live) => changeC(c => { c.color = h || "#9A72B5"; c.kind = "color"; }, { soon: live, form: !live }));
   $("designs").innerHTML = DESIGNS.map(d => `<button type="button" data-u="${esc(d.url)}" aria-label="${esc(d.nombre)}" title="${esc(d.nombre)}"><img src="${esc(d.url)}" alt="" loading="lazy"></button>`).join("");
-  $("designs").onclick = e => { const b = e.target.closest("button[data-u]"); if (b) change(st => { st.cover.design = b.dataset.u; }); };
-  syncers.push(() => $("designs").querySelectorAll("button").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.u === S.cover.design))));
-  opts($("decos"), DECOS.map(d => [d, d]), () => S.cover.deco, v => change(st => { st.cover.deco = v; }));
-  swatches($("decoColors"), [...INKS, ...COVER_COLORS], () => S.cover.decoColor, (h, live) => change(st => { st.cover.decoColor = h; }, { soon: live, form: !live }), { auto: "Automático" });
-  $("font").innerHTML = FONTS.map(([n, css]) => `<option value="${esc(n)}" style="font:${css.replace("{s}", 18)}">${esc(n)}</option>`).join("");
-  $("font").onchange = e => change(st => { st.cover.title.font = e.target.value; });
-  $("title").oninput = e => change(st => { st.cover.title.text = e.target.value; }, { soon: true, form: false });
+  $("designs").onclick = e => { const b = e.target.closest("button[data-u]"); if (b) changeC(c => { c.design = b.dataset.u; }); };
+  syncers.push(() => $("designs").querySelectorAll("button").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.u === (editingBack() ? backView() : S.cover).design))));
+  $("imgEdit").onclick = () => editCoverImage();
+  // margen alrededor de la tapa
+  $("mSize").oninput = e => changeC(c => { c.margin.size = +e.target.value; }, { soon: true, form: false });
+  swatches($("mColors"), [["Blanco", "#FFFFFF"], ...COVER_COLORS], () => (editingBack() ? backView() : S.cover).margin.color, (h, live) => changeC(c => { c.margin.color = h || "#FFFFFF"; if (!c.margin.size) c.margin.size = 0.04; }, { soon: live, form: !live }));
+  // adornos: se pueden poner varios; tocar uno lo suma, la ✕ lo quita; cada uno con su color y transparencia
+  $("decos").innerHTML = DECOS.map(d => `<button class="opt" type="button" data-k="${d}">${d}</button>`).join("");
+  $("decos").onclick = e => { const b = e.target.closest("button[data-k]"); if (!b) return; const k = b.dataset.k;
+    if ((editingBack() ? backView() : S.cover).decos.some(d => d.k === k)) { changeC(c => { c.decos = c.decos.filter(d => d.k !== k); }); toast(k + " quitado", true); }
+    else changeC(c => { c.decos.push({ k, color: null, fade: 0 }); }); };
+  syncers.push(() => { const ds = (editingBack() ? backView() : S.cover).decos; $("decos").querySelectorAll("button").forEach(b => b.setAttribute("aria-pressed", String(ds.some(d => d.k === b.dataset.k)))); });
+  // título
+  $("font").innerHTML = FONTS.map(([n, css]) => `<option value="${esc(n)}" style="font:${css.replace("{s}", 18).replace(/"/g, "'")}">${esc(n)}</option>`).join("");
+  $("font").onchange = e => changeC(c => { c.title.font = e.target.value; });
+  $("title").oninput = e => changeC(c => { c.title.text = e.target.value; }, { soon: true, form: false });
   $("title").onblur = commit;
-  $("titleX").onclick = () => { change(st => { st.cover.title.on = false; }); if (sel?.k === "title") sel = null; refresh(); toast("Título quitado", true); };
-  $("titleBack").onclick = () => { change(st => { st.cover.title.on = true; if (!st.cover.title.text.trim()) st.cover.title.text = "Mi cuaderno"; }); $("title").focus(); };
-  swatches($("inkColors"), [...INKS, ...COVER_COLORS], () => S.cover.title.color, (h, live) => change(st => { st.cover.title.color = h; }, { soon: live, form: !live }), { auto: "Automático" });
-  $("tSize").oninput = e => change(st => { st.cover.title.scale = +e.target.value; }, { soon: true, form: false });
-  $("boxOn").onchange = e => change(st => { st.cover.box.on = e.target.checked; });
-  swatches($("boxColors"), [["Blanco", "#FFFFFF"], ...COVER_COLORS], () => S.cover.box.color, (h, live) => change(st => { st.cover.box.color = h; st.cover.box.on = true; }, { soon: live, form: !live }), { auto: "Automático" });
-  $("starOn").onchange = e => change(st => { st.cover.star.on = e.target.checked; });
+  $("titleX").onclick = () => { changeC(c => { c.title.on = false; }); if (sel?.k === "title") sel = null; refresh(); toast("Título quitado", true); };
+  $("titleBack").onclick = () => { changeC(c => { c.title.on = true; if (!c.title.text.trim()) c.title.text = "Mi cuaderno"; }); $("title").focus(); };
+  swatches($("inkColors"), INKS, () => C().title.color, (h, live) => changeC(c => { c.title.color = h; }, { soon: live, form: !live }), { auto: "Automático" });
+  $("tSize").oninput = e => changeC(c => { c.title.scale = +e.target.value; }, { soon: true, form: false });
+  $("boxOn").onchange = e => changeC(c => { c.box.on = e.target.checked; });
+  swatches($("boxColors"), [["Blanco", "#FFFFFF"], ...COVER_COLORS], () => C().box.color, (h, live) => changeC(c => { c.box.color = h; c.box.on = true; }, { soon: live, form: !live }), { auto: "Automático" });
+  $("boxFade").oninput = e => changeC(c => { c.box.fade = +e.target.value; }, { soon: true, form: false });
+  // estrella
+  $("starOn").onchange = e => changeC(c => { c.star.on = e.target.checked; });
+  swatches($("starColors"), INKS, () => C().star.color, (h, live) => changeC(c => { c.star.color = h; c.star.on = true; }, { soon: live, form: !live }), { auto: "Automático" });
+  $("starFade").oninput = e => changeC(c => { c.star.fade = +e.target.value; }, { soon: true, form: false });
+  // texto extra: puede tener varias líneas
+  $("xFont").innerHTML = `<option value="">Como el título</option>` + FONTS.map(([n]) => `<option>${esc(n)}</option>`).join("");
+  $("xFont").onchange = e => { xStyle.font = e.target.value || null; };
+  swatches($("xColors"), INKS, () => xStyle.color, h => { xStyle.color = h; syncForm(); }, { auto: "Como el título" });
+  $("xAdd").onclick = () => {
+    const t = $("xText").value.trim(); if (!t) { $("xText").focus(); return; }
+    const c = C(), n = c.stickers.filter(s => s.text).length; // cada texto nuevo va un poco más abajo, para que no se encimen
+    changeC(cc => { cc.stickers.push({ text: t, font: xStyle.font, color: xStyle.color, x: 0.5, y: Math.min(0.94, (editingBack() ? 0.45 : 0.76) + n * 0.08), w: Math.min(0.8, 0.12 + t.split("\n").reduce((m, l) => Math.max(m, l.length), 0) * 0.035), rot: 0 }); });
+    sel = { k: "sticker", i: C().stickers.length - 1 }; $("xText").value = ""; if (view === "hoja") showView("tapa"); refreshSel(); paint();
+  };
+  // stickers
   $("stickers").innerHTML = STICKERS.map(s => `<button type="button" data-s="${esc(s.url)}" aria-label="Sticker ${esc(s.nombre)}" title="${esc(s.nombre)}"><img src="${esc(s.url)}" alt="" loading="lazy"></button>`).join("");
   $("stickers").onclick = e => { const b = e.target.closest("button[data-s]"); if (b) addSticker(b.dataset.s); };
-  swatches($("backColors"), [...COVER_COLORS, ["Blanco", "#FFFFFF"]], () => S.back.color, (h, live) => change(st => { st.back.color = h; }, { soon: live, form: !live }), { auto: "Igual a la tapa" });
+  // hojas
   opts($("print"), [["doble", "Doble faz", "de los dos lados"], ["simple", "Simple faz", "de un lado"]], () => S.paper.print, v => change(st => { st.paper.print = v; }));
   swatches($("paperColors"), PAPER_BGS.filter(([, h]) => h), () => S.paper.color, (h, live) => change(st => { st.paper.color = h || ""; }, { soon: live, form: !live }), { auto: "Blanco" });
   $("seps").onchange = e => change(st => { st.seps = e.target.checked; });
+  $("bleed").onchange = e => change(st => { st.bleed = e.target.checked; });
   $("addSec").onclick = () => { change(st => { st.secs.push({ id: uid(), type: "punteada", hojas: 20, name: "" }); }); curSec = S.secs.length - 1; openPicker = S.secs[curSec].id; buildSecs(); showView("hoja"); };
   $("cName").oninput = e => change(st => { st.client.name = e.target.value; }, { soon: true, form: false });
   $("cNote").oninput = e => change(st => { st.client.note = e.target.value; }, { soon: true, form: false });
   $("cName").onblur = $("cNote").onblur = commit;
   $("imgFile").onchange = async e => {
     const f = e.target.files?.[0]; e.target.value = ""; if (!f) return;
-    try { const id = uid(); IMG[id] = await readImage(f, 1800, "image/jpeg"); change(st => { st.cover.kind = "img"; st.cover.img = id; st.cover.fx = { z: 1, x: 0, y: 0, flip: false, rot: 0 }; }); showView("tapa"); }
+    try { const id = uid(); IMG[id] = await readImage(f, 2400, "image/jpeg"); changeC(c => { c.kind = "img"; c.img = id; c.imgOrig = null; c.pe = null; c.fx = { z: 1, x: 0, y: 0, flip: false, rot: 0 }; }); if (view === "hoja") showView("tapa"); }
     catch { toast("No pude abrir esa imagen."); }
   };
   $("stkFile").onchange = async e => {
     const f = e.target.files?.[0]; e.target.value = ""; if (!f) return;
-    try { const id = uid(); IMG[id] = await readImage(f, 700, "image/png"); addSticker("img:" + id); }
+    try { const id = uid(); IMG[id] = await readImage(f, 900, "image/png"); addSticker("img:" + id); }
     catch { toast("No pude abrir esa imagen."); }
   };
 }
 function addSticker(src) {
-  change(st => { st.cover.stickers.push({ src, x: 0.5, y: 0.75, w: 0.2, rot: 0, flip: false }); });
-  sel = { k: "sticker", i: S.cover.stickers.length - 1 };
-  showView("tapa"); refreshSel(); paint();
+  changeC(c => { c.stickers.push({ src, x: 0.5, y: 0.75, w: 0.2, rot: 0, flip: false }); });
+  sel = { k: "sticker", i: C().stickers.length - 1 };
+  if (view === "hoja") showView("tapa"); refreshSel(); paint();
+}
+let lastDecoKey = "";
+function buildDecoRows() {
+  const c = editingBack() ? backView() : S.cover, key = (editingBack() ? "b" : "f") + c.decos.map(d => d.k).join();
+  if (key === lastDecoKey) return; lastDecoKey = key;
+  const box = $("decoRows"); box.innerHTML = "";
+  c.decos.forEach((d, i) => {
+    const row = el("div", { class: "deco-row" },
+      el("div", { class: "row" }, el("b", { text: d.k }), el("button", { class: "ib x", type: "button", "aria-label": "Quitar " + d.k, onclick: () => { changeC(cc => { cc.decos.splice(i, 1); }); toast(d.k + " quitado", true); } }, "×")));
+    const sw = el("div", { class: "swl" }); row.append(sw);
+    const fade = el("input", { type: "range", min: "0", max: "1", step: "0.05", value: String(d.fade || 0), "aria-label": "Transparencia de " + d.k });
+    fade.oninput = () => changeC(cc => { cc.decos[i].fade = +fade.value; }, { soon: true, form: false });
+    row.append(el("label", { class: "lab" }, "Transparencia", fade));
+    box.append(row);
+    const swSync = swatches(sw, [...INKS, ...COVER_COLORS], () => (editingBack() ? backView() : S.cover).decos[i]?.color, (h, live) => changeC(cc => { cc.decos[i].color = h; }, { soon: live, form: !live }), { auto: "Automático", track: false });
+    row._sync = () => { swSync(); const dd = (editingBack() ? backView() : S.cover).decos[i]; if (dd && document.activeElement !== fade) fade.value = dd.fade || 0; };
+  });
 }
 function syncForm() {
+  buildDecoRows();
   syncers.forEach(f => f());
-  const c = S.cover;
+  const back = editingBack(), c = back ? backView() : S.cover;
+  $("linkRow").hidden = !back; $("linked").checked = !!S.back.linked;
   $("qColor").hidden = c.kind !== "color"; $("qLin").hidden = c.kind !== "lin"; $("qImg").hidden = c.kind !== "img";
+  $("imgEdit").hidden = !(c.kind === "img" && c.img) && c.kind !== "lin";
+  if (document.activeElement !== $("mSize")) $("mSize").value = c.margin.size || 0;
+  $("mColors").hidden = !c.margin.size;
+  $("qTitle").hidden = back;
   if (document.activeElement !== $("title")) $("title").value = c.title.text;
   $("titleField").hidden = !c.title.on; $("titleBack").hidden = c.title.on; $("titleOpts").hidden = !c.title.on;
-  $("font").value = c.title.font; $("tSize").value = c.title.scale;
-  $("boxOn").checked = c.box.on; $("boxColors").hidden = !c.box.on; $("starOn").checked = c.star.on;
+  $("font").value = c.title.font; if (document.activeElement !== $("tSize")) $("tSize").value = c.title.scale;
+  $("boxOn").checked = c.box.on; $("boxColors").hidden = $("boxFadeRow").hidden = !c.box.on;
+  if (document.activeElement !== $("boxFade")) $("boxFade").value = c.box.fade || 0;
+  $("starOn").checked = c.star.on; $("starColors").hidden = $("starFadeRow").hidden = !c.star.on;
+  if (document.activeElement !== $("starFade")) $("starFade").value = c.star.fade || 0;
+  $("decoRows").querySelectorAll(".deco-row").forEach(r => r._sync?.());
   $("seps").checked = S.seps; $("seps").closest("label").hidden = S.secs.length < 2;
+  $("bleed").checked = S.bleed !== false;
   if (document.activeElement !== $("cName")) $("cName").value = S.client.name;
   if (document.activeElement !== $("cNote")) $("cNote").value = S.client.note;
 }
+
 function buildSecs() {
   const box = $("secs");
   box.innerHTML = S.secs.map((s, i) => `
@@ -747,14 +1031,17 @@ $("secs").addEventListener("input", e => {
 });
 $("secs").addEventListener("focusout", e => { if (e.target.dataset.a === "hojas") e.target.value = S.secs[+e.target.closest(".sec").dataset.i]?.hojas ?? e.target.value; commit(); });
 
+
 /* ---------- pestañas de la vista previa ---------- */
 function showView(v) {
+  if (v !== view) sel = null;
   view = v;
   document.querySelectorAll(".tab").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.view === v)));
   cv.hidden = v === "hoja"; pg.hidden = v !== "hoja";
   if (v === "hoja") paintPage();
-  else { $("cap").textContent = v === "tapa" ? "Arrastra el título o los stickers para moverlos." : "Contratapa"; paint(); }
-  refreshSel();
+  else { $("cap").textContent = v === "tapa" ? "Arrastra el título, los textos o los stickers para moverlos." : S.back.linked ? "Contratapa: igual a la tapa, sin título." : "Contratapa"; paint(); }
+  $("editTarget").textContent = v === "contra" ? "Estás editando la contratapa." : "Estás editando la tapa.";
+  syncForm(); refreshSel();
 }
 document.querySelectorAll(".tab").forEach(b => { b.onclick = () => showView(b.dataset.view); });
 
@@ -771,13 +1058,40 @@ $("undo").onclick = undo;
 $("redo").onclick = redo;
 $("reset").onclick = () => { const keep = S.client; S = fresh(); S.client = keep; commit(); sel = null; curSec = 0; openPicker = null; refresh(); toast("Empezaste de nuevo", true); };
 document.addEventListener("keydown", e => {
-  const t = e.target, typing = t.matches?.("input[type=text],textarea,input[type=number]");
+  const t = e.target, typing = t.matches?.("input[type=text],textarea,input[type=number],select");
+  if (e.key === "Escape" && document.querySelector(".sheet")) { closeSheet(); return; }
+  if (e.key === "Escape" && dropFn) { dropFn = null; cv.style.cursor = ""; paint(); return; }
   if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === "z" && !typing) { e.preventDefault(); e.shiftKey ? redo() : undo(); }
   else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "y" && !typing) { e.preventDefault(); redo(); }
   else if ((e.key === "Delete" || e.key === "Backspace") && sel && !typing) { e.preventDefault(); removeSel(); }
 });
 $("pdf").onclick = e => downloadPdf(e.currentTarget);
 $("pdfTop").onclick = e => downloadPdf(e.currentTarget);
+
+/** Pedidos guardados o links de la primera versión: adorno único y contratapa de un color. */
+function upgrade(o) {
+  const base = fresh();
+  const cov = (c, back) => {
+    const f = freshCover(back), x = { ...f, ...(c || {}) };
+    x.title = { ...f.title, ...(c?.title || {}) }; x.box = { ...f.box, ...(c?.box || {}) }; x.star = { ...f.star, ...(c?.star || {}) };
+    x.fx = { ...f.fx, ...(c?.fx || {}) }; x.margin = { ...f.margin, ...(c?.margin || {}) };
+    if (!Array.isArray(x.decos)) x.decos = c?.deco && c.deco !== "Liso" ? [{ k: c.deco, color: c.decoColor || null, fade: 0 }] : [];
+    x.decos = x.decos.filter(d => DECOS.includes(d?.k)).map(d => ({ k: d.k, color: d.color || null, fade: +d.fade || 0 }));
+    x.stickers = (Array.isArray(x.stickers) ? x.stickers : []).filter(s => s && (s.src || s.text));
+    delete x.deco; delete x.decoColor;
+    return x;
+  };
+  const out = { ...base, ...o, v: 2 };
+  out.ring = { ...base.ring, ...(o.ring || {}) }; out.paper = { ...base.paper, ...(o.paper || {}) }; out.client = { ...base.client, ...(o.client || {}) };
+  out.cover = cov(o.cover, false);
+  if (o.v === 1) { out.back = freshCover(true); if (o.back?.color) { out.back.linked = false; out.back.color = o.back.color; } }
+  else out.back = cov(o.back, true);
+  if (!A.tamanos.some(t => t.id === out.size)) out.size = base.size;
+  if (!A.anillados.some(r => r.id === out.ring.type)) out.ring.type = base.ring.type;
+  out.secs = (Array.isArray(o.secs) ? o.secs : []).filter(x => TYPE_NAME[x?.type]).map(x => ({ id: x.id || uid(), type: x.type, hojas: clamp(+x.hojas || 1, 1, A.hojasMax), name: x.name || "" }));
+  if (!out.secs.length) out.secs = base.secs;
+  return out;
+}
 
 async function start() {
   const [d, s] = await Promise.all([
@@ -790,18 +1104,10 @@ async function start() {
   let loaded = null;
   if (m) { try { loaded = await decode(m[1]); fromLink = true; } catch { toast("No pude abrir ese pedido."); } }
   if (!loaded) { try { loaded = JSON.parse(localStorage.getItem("cf-estado") || "null"); } catch {} }
-  if (loaded?.v === 1) {
-    const base = fresh();
-    S = { ...base, ...loaded, ring: { ...base.ring, ...loaded.ring }, cover: { ...base.cover, ...loaded.cover }, back: { ...base.back, ...loaded.back }, paper: { ...base.paper, ...loaded.paper }, client: { ...base.client, ...loaded.client } };
-    if (!sizeOf(S.size) || !A.tamanos.some(t => t.id === S.size)) S.size = base.size;
-    if (!Array.isArray(S.secs) || !S.secs.length) S.secs = base.secs;
-    S.secs = S.secs.filter(x => TYPE_NAME[x.type]).map(x => ({ id: x.id || uid(), type: x.type, hojas: clamp(+x.hojas || 1, 1, A.hojasMax), name: x.name || "" }));
-    if (!S.secs.length) S.secs = base.secs;
-    last = JSON.stringify(S);
-  }
+  if (loaded && (loaded.v === 1 || loaded.v === 2)) { try { S = upgrade(loaded); } catch (err) { console.error(err); S = fresh(); } last = JSON.stringify(S); }
   $("fromLink").hidden = !fromLink;
   if (fromLink) history.replaceState(null, "", location.pathname);
-  buildForm(); syncHist(); refresh();
+  buildForm(); syncHist(); showView("tapa"); refresh();
   document.fonts?.ready?.then(() => paint());
 }
 start();

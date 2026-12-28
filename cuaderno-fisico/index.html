@@ -5,9 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Arma tu cuaderno · Lin Papelería</title>
 <meta name="description" content="Arma tu cuaderno anillado: tamaño, anillado, portada y hojas a tu gusto.">
-<link rel="icon" href="../icons/favicon.svg" type="image/svg+xml">
-<link rel="icon" href="../icons/favicon-32.png" type="image/png" sizes="32x32">
-<link rel="apple-touch-icon" href="../icons/apple-touch-icon.png">
+<link rel="icon" href="icons/icono.svg" type="image/svg+xml">
+<link rel="icon" href="icons/favicon-32.png" type="image/png" sizes="32x32">
+<link rel="apple-touch-icon" href="icons/icono-192.png">
 <!-- PARA EDITAR PRECIOS, COLORES O EL NÚMERO: abrí ajustes.js -->
 <style>
 @font-face{font-family:"Fraunces";font-weight:600;font-display:swap;src:url(../lector/vendor/fonts/fraunces-latin-600-normal.woff2) format("woff2")}
@@ -28,7 +28,7 @@
 @font-face{font-family:"Jost";font-weight:500;font-display:swap;src:url(../lector/vendor/fonts/jost-latin-500-normal.woff2) format("woff2")}
 :root{color-scheme:light;
   --bg:#FAF6F2;--card:#fff;--ink:#2F2A36;--muted:#77707D;--line:#E6DDE4;
-  --a:#9A72B5;--d:#694E7B;--l:#F2ECF5;--m:#D9C9E3;
+  --a:#9A72B5;--d:#694E7B;--l:#F2ECF5;--m:#D9C9E3;--deep:#694E7B;--soft:#F2ECF5;--acc:#9A72B5;
   --display:"Fraunces",Georgia,serif;--body:"DM Sans",system-ui,-apple-system,"Segoe UI",sans-serif;--hand:"Caveat","Segoe Print",cursive}
 *{box-sizing:border-box;min-width:0}
 html{background:var(--bg)}
@@ -78,14 +78,18 @@ header p{color:var(--muted);max-width:36em}
 .sw{width:34px;height:34px;border-radius:50%;border:2px solid #fff;box-shadow:0 0 0 1.5px var(--line);padding:0}
 .sw[aria-pressed="true"]{box-shadow:0 0 0 3px var(--a)}
 .swl{display:flex;gap:9px;flex-wrap:wrap;align-items:center}
-.pick{position:relative;width:34px;height:34px;border-radius:50%;overflow:hidden;box-shadow:0 0 0 1.5px var(--line);background:conic-gradient(red,#ff0,lime,cyan,blue,#f0f,red)}
-.pick input{position:absolute;inset:0;opacity:0;width:100%;height:100%;cursor:pointer}
+.sw.pick{background-image:conic-gradient(#E06C5A,#E3C157,#6E9E6A,#4F8DBF,#9A72B5,#E06C5A)}
+.sw.pick[aria-pressed="true"]{background-image:none}
+.sw.drop{background:#fff;display:grid;place-items:center}
+.sw.drop svg{width:18px;height:18px;fill:none;stroke:var(--d);stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.deco-row{border:1.5px solid var(--line);border-radius:14px;padding:10px;display:grid;gap:8px}
+.deco-row .row{display:flex;justify-content:space-between;align-items:center}
 input[type=text],input[type=number],textarea,select{background:#fff;border:1.5px solid var(--line);border-radius:12px;padding:9px 12px;width:100%}
 textarea{min-height:70px;resize:vertical}
 input[type=range]{width:100%;accent-color:var(--a)}
-.field{position:relative}
-.field .clr{position:absolute;right:6px;top:50%;transform:translateY(-50%);border:0;background:none;width:30px;height:30px;border-radius:50%;color:var(--muted);font-size:20px;line-height:1}
-.field input{padding-right:40px}
+.tfield{position:relative}
+.tfield .clr{position:absolute;right:6px;top:50%;transform:translateY(-50%);border:0;background:none;width:30px;height:30px;border-radius:50%;color:var(--muted);font-size:20px;line-height:1}
+.tfield textarea{padding-right:40px;min-height:0;resize:none}
 .lab{font-size:13px;color:var(--muted)}
 .grid2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 .toggle{display:flex;align-items:center;gap:10px;font-size:15px}
@@ -127,6 +131,7 @@ input[type=range]{width:100%;accent-color:var(--a)}
 .toast button{background:none;border:0;color:#F8D7E6;font-weight:700;padding:0}
 .banner{background:var(--l);border-radius:16px;padding:12px 14px;display:flex;gap:10px;align-items:center;flex-wrap:wrap;justify-content:space-between}
 </style>
+<link rel="stylesheet" href="editor.css">
 </head>
 <body>
 <div class="wrap">
@@ -186,12 +191,11 @@ input[type=range]{width:100%;accent-color:var(--a)}
       <section class="card" aria-labelledby="h3s">
         <h2 id="h3s"><span class="num">3</span>Tapas</h2>
         <div class="opts" id="tapas"></div>
-        <div class="q"><h3>Portada</h3>
-          <div class="opts" id="coverKind">
-            <button class="opt" type="button" data-k="color">Color</button>
-            <button class="opt" type="button" data-k="lin" id="kLin" hidden>Diseños de Lin</button>
-            <button class="opt" type="button" data-k="img">Mi imagen</button>
-          </div>
+        <div class="opts" id="editWhich"></div>
+        <p class="lab" id="editTarget">Estás editando la tapa.</p>
+        <label class="toggle" id="linkRow" hidden><input type="checkbox" id="linked">Igual a la tapa, sin título</label>
+        <div class="q"><h3>Fondo</h3>
+          <div class="opts" id="coverKind"></div>
         </div>
         <div class="q" id="qColor"><div class="swl" id="coverColors"></div></div>
         <div class="q" id="qLin" hidden><div class="designs" id="designs"></div></div>
@@ -199,13 +203,21 @@ input[type=range]{width:100%;accent-color:var(--a)}
           <div class="btns">
             <label class="btn ghost" for="imgFile">Subir imagen</label>
             <input type="file" id="imgFile" accept="image/*" hidden>
+            <button class="btn ghost" type="button" id="imgEdit">Editar imagen</button>
           </div>
-          <p class="lab">Arrástrala en la portada para encuadrarla.</p>
+          <p class="lab">Arrástrala en la tapa para encuadrarla.</p>
         </div>
-        <div class="q"><h3>Adorno</h3><div class="opts" id="decos"></div><div class="swl" id="decoColors"></div></div>
-        <div class="q"><h3>Título</h3>
-          <div class="field" id="titleField">
-            <input type="text" id="title" maxlength="60" placeholder="Escribe el título" aria-label="Título de la portada">
+        <div class="q"><h3>Margen</h3>
+          <input type="range" id="mSize" min="0" max="0.12" step="0.005" aria-label="Margen">
+          <div class="swl" id="mColors"></div>
+        </div>
+        <div class="q"><h3>Adornos</h3>
+          <div class="opts" id="decos"></div>
+          <div id="decoRows" class="q"></div>
+        </div>
+        <div class="q" id="qTitle"><h3>Título</h3>
+          <div class="tfield" id="titleField">
+            <textarea id="title" rows="1" maxlength="60" placeholder="Escribe el título" aria-label="Título de la tapa"></textarea>
             <button class="clr" type="button" id="titleX" aria-label="Quitar el título">×</button>
           </div>
           <button class="opt" type="button" id="titleBack" hidden>Poner título</button>
@@ -213,18 +225,27 @@ input[type=range]{width:100%;accent-color:var(--a)}
             <select id="font" aria-label="Letra del título"></select>
             <div class="lab">Color de la letra</div>
             <div class="swl" id="inkColors"></div>
-            <div class="lab">Tamaño</div>
-            <input type="range" id="tSize" min="0.5" max="2" step="0.05" aria-label="Tamaño del título">
+            <label class="lab">Tamaño<input type="range" id="tSize" min="0.4" max="2.5" step="0.05" aria-label="Tamaño del título"></label>
             <label class="toggle"><input type="checkbox" id="boxOn">Recuadro detrás del título</label>
             <div class="swl" id="boxColors"></div>
-            <label class="toggle"><input type="checkbox" id="starOn">Estrella</label>
+            <label class="lab" id="boxFadeRow">Transparencia del recuadro<input type="range" id="boxFade" min="0" max="1" step="0.05"></label>
           </div>
+        </div>
+        <div class="q"><h3>Estrella</h3>
+          <label class="toggle"><input type="checkbox" id="starOn">Estrella</label>
+          <div class="swl" id="starColors"></div>
+          <label class="lab" id="starFadeRow">Transparencia<input type="range" id="starFade" min="0" max="1" step="0.05"></label>
+        </div>
+        <div class="q"><h3>Texto extra</h3>
+          <textarea id="xText" rows="2" maxlength="120" placeholder="Ej.: 2027&#10;Materia · tu nombre" aria-label="Texto extra"></textarea>
+          <select id="xFont" aria-label="Letra del texto"></select>
+          <div class="swl" id="xColors"></div>
+          <div class="btns"><button class="btn ghost" type="button" id="xAdd">Agregar texto</button></div>
         </div>
         <div class="q"><h3>Stickers</h3>
           <div class="stk" id="stickers"></div>
           <div class="btns"><label class="btn ghost" for="stkFile">Subir sticker</label><input type="file" id="stkFile" accept="image/*" hidden></div>
         </div>
-        <div class="q"><h3>Contratapa</h3><div class="swl" id="backColors"></div></div>
       </section>
 
       <section class="card" aria-labelledby="h4s">
@@ -257,6 +278,7 @@ input[type=range]{width:100%;accent-color:var(--a)}
           <a class="btn" id="send" href="#" target="_blank" rel="noopener">Enviar por WhatsApp</a>
           <button class="btn ghost" type="button" id="pdf">Descargar para imprimir</button>
         </div>
+        <label class="toggle"><input type="checkbox" id="bleed">Con sangrado de 3 mm (para imprenta)</label>
       </section>
     </div>
   </div>
