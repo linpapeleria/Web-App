@@ -523,6 +523,135 @@ EJERCICIOS.push(
   },
 );
 
+/* Los otros tres videos de la lista: personajes, cuerpo y ropa. */
+ETAPAS.push(
+  { id: "jl-personajes", plan: "linares", nombre: "Personajes", sub: "Rostros con manchas", semanas: "Video 5", color: "rosa" },
+  { id: "jl-cuerpo", plan: "linares", nombre: "Cuerpo", sub: "Un modelo simple", semanas: "Video 6", color: "celeste" },
+  { id: "jl-ropa", plan: "linares", nombre: "Ropa", sub: "Tensión, gravedad y material", semanas: "Video 7", color: "salvia" },
+);
+EP[5] = "n4E35sQ1whQ"; EP[6] = "5ynHOtFWsKU"; EP[7] = "T9Z1YeObF90";
+const MANCHA = (cx, cy, s = 1, f = "#D9C8E8") => pa(`M${cx - 30 * s} ${cy + 5 * s} C${cx - 34 * s} ${cy - 30 * s} ${cx + 28 * s} ${cy - 38 * s} ${cx + 32 * s} ${cy - 2 * s} C${cx + 36 * s} ${cy + 30 * s} ${cx + 10 * s} ${cy + 42 * s} ${cx - 6 * s} ${cy + 40 * s} C${cx - 22 * s} ${cy + 38 * s} ${cx - 28 * s} ${cy + 24 * s} ${cx - 30 * s} ${cy + 5 * s} Z`, { f, w: 0 });
+const TELA = (d, o = {}) => pa(d, { f: o.f || G2, w: 2.2 });
+const pin = (x, y) => `<circle cx="${x}" cy="${y}" r="4.5" fill="${M}"/>`;
+
+EJERCICIOS.push(
+  // VIDEO 5 · PERSONAJES
+  {
+    id: "jl-manchas", etapa: "jl-personajes", titulo: "La cabeza con una mancha", minutos: 10, cronometro: true, video: [EP[5], 52],
+    pasos: ["Hacé la forma de la cabeza con una sola mancha, sin pensar mucho.", "Con dos guías, dale volumen.", "Hacé varias, bien distintas entre sí.", "No busques detalles: solo la forma grande."],
+    tip: "Rápido y suelto. Los errores acá no importan.",
+    checks: ["Fueron manchas simples", "Cada una tiene volumen", "Hice varias distintas"],
+    ejemplo: () => sv(MANCHA(70, 95, 1.1) + MANCHA(165, 90, .9) + MANCHA(255, 98, 1.2) + pa("M42 100 C60 116 90 116 104 96", { c: L, w: 1.8 }) + pa("M72 58 C62 80 64 112 74 136", { c: L, w: 1.8 }) + tx(160, 180, "manchas simples, después guías", { s: 15 })),
+  },
+  {
+    id: "jl-modulos", etapa: "jl-personajes", titulo: "Armar la cara por partes", minutos: 15, cronometro: true, video: [EP[5], 113],
+    pasos: ["Sobre la mancha, marcá los huecos: cuencas de los ojos y boca, en un tono medio.", "Rellenalos con un tono muy claro: ojos y dientes, como un bloque.", "Sumá nariz y orejas con un tono más fuerte.", "Al final el look: pelo como volúmenes grandes, cejas, gorros."],
+    tip: "En el lienzo, cambiá de color en cada parte para ver los módulos.",
+    checks: ["Hice los huecos primero", "Ojos y dientes como bloque", "El pelo es un volumen, no hilos"],
+    ejemplo: () => sv(MANCHA(160, 100, 1.9) + el(140, 88, 14, 9, { f: "#B9A3CF", w: 0 }) + el(185, 88, 14, 9, { f: "#B9A3CF", w: 0 }) + el(162, 135, 18, 7, { f: "#B9A3CF", w: 0 }) +
+      el(140, 89, 8, 5, { f: "#fff", w: 0 }) + el(185, 89, 8, 5, { f: "#fff", w: 0 }) + el(162, 134, 12, 3, { f: "#fff", w: 0 }) + el(163, 110, 7, 11, { f: M, w: 0 }) + el(104, 102, 7, 13, { f: M, w: 0 }) +
+      pa("M100 70 C110 25 200 15 224 60 C200 45 160 42 130 58 Z", { f: "#6B4D84", w: 0 }) + tx(62, 175, "huecos", { s: 15 }) + tx(258, 175, "pelo en bloque", { s: 15 })),
+  },
+  {
+    id: "jl-de-mancha", etapa: "jl-personajes", titulo: "De la mancha al dibujo", minutos: 20, cronometro: true, video: [EP[5], 623],
+    pasos: ["Usá tus manchas como base y pasá la línea por encima, suave.", "Poné solo las líneas que entendés. Si dudás, no la pongas.", "Si no queda, dejala clarita y hacé otra pasada encima.", "Con la goma podés tallar formas hacia adentro: le da movimiento."],
+    tip: "Mejor quedarse corta que poner de más.",
+    checks: ["Cada línea tiene un porqué", "Hice más de una pasada", "Probé tallar con la goma"],
+    ejemplo: () => sv(MANCHA(90, 100, 1.5, "#EFE7F4") + MANCHA(230, 100, 1.5, "#EFE7F4") + pa("M190 105 C186 60 230 45 266 70 C280 95 270 140 238 158 C210 160 192 140 190 105", { w: 2.4 }) + pa("M212 98 C218 94 224 94 228 98 M244 96 C250 92 256 92 260 96 M226 130 C236 136 248 134 254 126", { w: 2 }) +
+      pa("M150 95 L172 95", { c: L, w: 2 }) + pa("M165 88 L172 95 L165 102", { c: L, w: 2 }) + tx(90, 180, "manchas", { s: 16 }) + tx(230, 180, "línea encima", { s: 16 })),
+  },
+  {
+    id: "jl-variantes", etapa: "jl-personajes", titulo: "Variantes de un personaje", minutos: 15, cronometro: true, video: [EP[5], 590],
+    pasos: ["Tomá un personaje que ya armaste.", "Cambiá un solo módulo: el pelo, la nariz o las orejas.", "Probalo de chico, de grande y de viejo.", "Mirá cuánto cambia con poco."],
+    checks: ["Cambié un módulo por vez", "Se nota que es el mismo personaje", "Hice al menos tres versiones"],
+    ejemplo: () => sv([60, 160, 260].map((x, i) => MANCHA(x, 100, [1, 1.1, 1.05][i]) + el(x + 4, 104, 6, [8, 12, 16][i], { f: M, w: 0 }) + [pa(`M${x - 30} 80 C${x - 20} 50 ${x + 25} 50 ${x + 32} 78`, { f: M, w: 0 }), pa(`M${x - 34} 82 C${x - 30} 40 ${x + 30} 40 ${x + 34} 82 L${x + 30} 120 L${x + 24} 84 Z`, { f: M, w: 0 }), pa(`M${x - 28} 76 C${x - 26} 60 ${x - 10} 58 ${x - 4} 66`, { c: G, w: 4 })][i]).join("") + tx(160, 180, "mismo personaje, otro módulo", { s: 15 })),
+  },
+
+  // VIDEO 6 · CUERPO
+  {
+    id: "jl-cabeza", etapa: "jl-cuerpo", titulo: "Cabeza y máscara", minutos: 10, cronometro: true, video: [EP[6], 409],
+    pasos: ["Hacé tres esferas: una chata, una redonda y una larga.", "Marcá una L adelante: la mitad de la cara.", "Pegale una máscara adelante, como de carnaval, y unila al cráneo.", "Hundí un poco donde van los ojos."],
+    checks: ["Probé cráneos distintos", "La máscara sigue la mitad", "Marqué el hueco de los ojos"],
+    ejemplo: () => sv([70, 165, 260].map((x, i) => { const rx = [40, 34, 30][i], ry = [32, 36, 42][i];
+      return el(x, 90, rx, ry, { f: "#fff", w: 2.2 }) + pa(`M${x - rx * .55} ${90 - ry * .05} L${x + rx * .95} ${90 - ry * .05} L${x + rx * .55} ${90 + ry * 1.2} L${x - rx * .35} ${90 + ry * .75} Z`, { f: G2, w: 2 }) + pa(`M${x + rx * .25} ${90 - ry * .6} L${x + rx * .25} ${90 + ry * 1.05}`, { c: L, w: 1.8 }) + el(x - rx * .05, 90 + ry * .2, 7, 5, { f: "#B9A3CF", w: 0 }) + el(x + rx * .6, 90 + ry * .2, 6, 5, { f: "#B9A3CF", w: 0 }); }).join("") + tx(160, 186, "cráneo + máscara", { s: 15 })),
+  },
+  {
+    id: "jl-torax", etapa: "jl-cuerpo", titulo: "Caja torácica y pecho", minutos: 15, cronometro: true, video: [EP[6], 600],
+    pasos: ["Hacé un huevo para las costillas y sacale un pedazo abajo, en el medio.", "Arriba, un hueco para el cuello. De ahí salen las clavículas hasta los hombros.", "Desde las clavículas, el pectoral va hacia adelante, como un peto.", "Si hay pecho, proyectalo más hacia adelante. El volumen es el mismo."],
+    checks: ["Le saqué el pedazo de abajo", "Las clavículas llegan a los hombros", "El peto se lee en 3D"],
+    ejemplo: () => sv(el(110, 95, 52, 66, { f: "#fff", w: 2.2 }) + pa("M96 158 L110 138 L124 158", { f: "#F6EFF4", w: 2 }) + el(110, 32, 12, 5, { f: G2 }) + pa("M98 34 L60 48 M122 34 L160 48", { w: 2.4 }) + pa("M60 48 C58 80 80 100 110 98 C140 100 162 80 160 48", { f: G2, w: 2 }) +
+      el(240, 95, 46, 62, { f: "#fff", w: 2.2 }) + pa("M212 50 C200 90 220 115 240 108 C262 115 282 90 270 50", { f: "#D9C8E8", w: 2 }) + tx(110, 186, "más plano", { s: 15 }) + tx(240, 186, "más adelante", { s: 15 })),
+  },
+  {
+    id: "jl-brazos", etapa: "jl-cuerpo", titulo: "Brazos y manos de tres", minutos: 15, cronometro: true, video: [EP[6], 1165],
+    pasos: ["Brazo: un cilindro. Ubicalo en el espacio, con la dirección clara.", "Antebrazo: un cono que se afina hacia la mano.", "Mano de tres planos: palma, primera parte de los dedos y la punta.", "El pulgar también en tres, saliendo de la palma."],
+    tip: "Un cilindro bien ubicado vale más que mil músculos.",
+    checks: ["El brazo tiene dirección", "El antebrazo se afina", "La mano tiene sus tres planos"],
+    ejemplo: () => sv(pa("M30 70 L120 60 L122 92 L32 104 Z", { f: "#fff", w: 2.2 }) + el(31, 87, 7, 17, { f: G2 }) + pa("M122 62 L200 74 L198 94 L122 92", { f: G2, w: 2.2 }) + el(122, 77, 6, 16, { c: L, w: 1.6 }) +
+      pa("M200 72 L236 70 L238 100 L198 96 Z", { f: "#fff", w: 2 }) + pa("M236 70 L262 76 L262 100 L238 100 Z", { f: G2, w: 2 }) + pa("M262 76 L282 84 L280 100 L262 100 Z", { f: "#D9C8E8", w: 2 }) +
+      tx(219, 125, "1", { s: 17 }) + tx(250, 125, "2", { s: 17 }) + tx(273, 125, "3", { s: 17 }) + tx(75, 135, "cilindro", { s: 15 }) + tx(160, 125, "cono", { s: 15 })),
+  },
+  {
+    id: "jl-cadera", etapa: "jl-cuerpo", titulo: "Cadera y piernas", minutos: 20, cronometro: true, video: [EP[6], 1586],
+    pasos: ["La cadera: un triángulo con la punta abajo, como un bikini.", "A los costados quedan los huecos de donde salen las piernas.", "Muslo: un cilindro más ancho arriba y en la rodilla.", "Rodilla como un disco, más angulosa adelante. El pie: una cuña, más el talón y los dedos."],
+    checks: ["La cadera es un triángulo", "Las piernas salen de los huecos", "El pie tiene sus tres partes"],
+    ejemplo: () => sv(pa("M70 40 L170 40 L120 100 Z", { f: G2, w: 2.2 }) + el(78, 70, 14, 22, { f: "#fff", r: -15 }) + el(162, 70, 14, 22, { f: "#fff", r: 15 }) +
+      pa("M80 88 C76 110 88 128 92 140 L110 140 C114 125 112 100 104 90 Z", { f: "#fff", w: 2 }) + el(101, 142, 11, 7, { f: G2 }) + pa("M92 146 L96 176 L108 176 L110 146", { f: "#fff", w: 2 }) +
+      pa("M210 150 L270 150 L290 170 L215 172 Z", { f: G2, w: 2 }) + pa("M210 150 C200 150 198 170 215 172", { w: 2 }) + pa("M270 150 L278 140 L300 150 L290 170", { f: "#D9C8E8", w: 2 }) + tx(255, 130, "cuña de queso", { s: 15 })),
+  },
+  {
+    id: "jl-cuerpo-foto", etapa: "jl-cuerpo", titulo: "Del modelo a una foto real", minutos: 30, cronometro: true, video: [EP[6], 2438],
+    pasos: ["Buscá una foto tuya o de alguien con una pose abierta: sin brazos ni piernas cruzados.", "Construí encima de lo que ves con el modelo simple, parte por parte.", "Empezá por la cabeza y bajá: tórax, brazos, cadera, piernas.", "Exagerá el gesto. No copies el contorno: interpretalo."],
+    tip: "Copiar tal cual es calcar a distancia. Acá entendés la pose.",
+    checks: ["Elegí una pose abierta", "Usé el modelo simple", "Exageré el gesto"],
+    ejemplo: () => sv(`<rect x="30" y="20" width="110" height="150" rx="8" fill="#EFE7F4"/>` + tx(85, 100, "tu foto", { s: 16 }) + pa("M150 95 L172 95", { c: L, w: 2 }) + pa("M165 88 L172 95 L165 102", { c: L, w: 2 }) +
+      `<circle cx="240" cy="38" r="13" fill="#fff" stroke="${T}" stroke-width="2"/>` + pa("M222 56 L262 52 L256 92 L226 94 Z", { f: G2, w: 2 }) + pa("M228 98 L256 96 L244 116 Z", { f: "#EFE7F4", w: 2 }) +
+      pa("M222 58 L196 40 M262 54 L290 74", { w: 8, c: "#D9C8E8" }) + pa("M234 112 L218 168 M248 110 L276 160", { w: 10, c: "#D9C8E8" }) + tx(245, 186, "tu interpretación", { s: 15 })),
+  },
+
+  // VIDEO 7 · ROPA
+  {
+    id: "jl-tension", etapa: "jl-ropa", titulo: "Puntos de tensión", minutos: 15, cronometro: true, video: [EP[7], 95],
+    pasos: ["Tela de un punto: cae en triángulo hacia abajo.", "De dos puntos sueltos: entre ellos se forma un hueco.", "De dos puntos estirados: arrugas tensas y cae menos.", "Con tres puntos: las arrugas arman triángulos entre ellos."],
+    tip: "Las arrugas no van al azar: salen de los puntos de tensión.",
+    checks: ["Marqué los puntos primero", "Las arrugas salen de los puntos", "El borde de abajo no es una recta"],
+    ejemplo: () => sv(pin(50, 30) + TELA("M50 30 L22 160 C35 150 45 165 55 155 C65 165 72 150 80 160 Z") + ln(50, 30, 40, 150, { c: L, w: 1.4 }) + ln(50, 30, 62, 150, { c: L, w: 1.4 }) +
+      pin(120, 40) + pin(190, 40) + TELA("M120 40 C140 80 170 80 190 40 L200 160 C185 150 170 165 155 155 C140 165 125 150 110 160 Z") + pa("M120 40 C140 70 170 70 190 40", { c: L, w: 1.4 }) +
+      pin(230, 40) + pin(305, 40) + TELA("M230 40 L305 40 L300 115 C285 108 270 118 258 110 C245 118 235 108 232 115 Z") + ln(230, 40, 268, 60, { c: L, w: 1.4 }) + ln(305, 40, 268, 60, { c: L, w: 1.4 }) +
+      tx(50, 186, "un punto", { s: 15 }) + tx(155, 186, "dos sueltos", { s: 15 }) + tx(268, 140, "estirados", { s: 15 })),
+  },
+  {
+    id: "jl-viento", etapa: "jl-ropa", titulo: "Gravedad y viento", minutos: 10, cronometro: true, video: [EP[7], 690],
+    pasos: ["Dibujá una tela colgada de uno o dos puntos.", "Repetila con una brisa suave que viene de un lado.", "Y otra vez con viento fuerte.", "Los puntos no se mueven: se mueve lo que cuelga suelto."],
+    tip: "Si cuesta, dibujá el viento como una forma y después borralo.",
+    checks: ["Los puntos quedaron quietos", "Se nota de dónde viene el viento", "Probé suave y fuerte"],
+    ejemplo: () => sv([[60, 0], [160, 20], [250, 38]].map(([x, v]) => pin(x, 30) + TELA(`M${x} 30 L${x - 28 + v} 160 C${x - 15 + v} 150 ${x - 5 + v} 165 ${x + 5 + v} 155 C${x + 15 + v} 165 ${x + 22 + v} 150 ${x + 30 + v * 1.2} 158 Z`)).join("") +
+      pa("M120 100 C140 95 150 105 170 98 M220 80 C245 72 260 90 290 80 M215 110 C240 102 260 118 295 108", { c: L, w: 2, d: "6 4" }) + tx(60, 186, "quieta", { s: 15 }) + tx(170, 186, "brisa", { s: 15 }) + tx(270, 186, "viento", { s: 15 })),
+  },
+  {
+    id: "jl-material", etapa: "jl-ropa", titulo: "El material", minutos: 15, cronometro: true, video: [EP[7], 1000],
+    pasos: ["Poné tres pelotas o bolitas y una tela encima de cada una.", "Tela fina, como seda: cae casi recta, con ondas chicas.", "Tela media: cae más abierta.", "Tela gruesa, como pana: casi no cae, con ondas anchas."],
+    checks: ["Las tres se ven de materiales distintos", "La fina cae más recta", "La gruesa tiene ondas anchas"],
+    ejemplo: () => sv([[60, 8, 6], [160, 22, 10], [260, 40, 18]].map(([x, a, o]) => `<circle cx="${x}" cy="55" r="18" fill="#fff" stroke="${G}" stroke-width="1.6"/>` + TELA(`M${x - 18} 50 C${x - 15} 30 ${x + 15} 30 ${x + 18} 50 L${x + 18 + a} 150 ` + Array.from({ length: 4 }, (_, i) => `C${x + 18 + a - (i * 2 + 1) * (36 + 2 * a) / 8} ${150 + o} ${x + 18 + a - (i * 2 + 1) * (36 + 2 * a) / 8} ${150 - o / 2} ${x + 18 + a - (i + 1) * (36 + 2 * a) / 4} 150`).join(" ") + " Z")).join("") +
+      tx(60, 186, "fina", { s: 15 }) + tx(160, 186, "media", { s: 15 }) + tx(260, 186, "gruesa", { s: 15 })),
+  },
+  {
+    id: "jl-sobre-objeto", etapa: "jl-ropa", titulo: "Tela sobre un objeto", minutos: 20, cronometro: true, video: [EP[7], 1260],
+    pasos: ["Poné un objeto en una mesa (una copa, un frasco) y una tela encima.", "Donde la tela apoya en el objeto se forman puntos de tensión.", "Desde ahí cae por gravedad hasta la mesa.", "Dibujá primero la mesa y el objeto, después la tela."],
+    tip: "Mirá una tela real así: es el mejor modelo.",
+    checks: ["Dibujé la mesa y el objeto antes", "Encontré dónde apoya la tela", "La tela llega hasta la mesa"],
+    ejemplo: () => sv(pa("M20 165 L300 165 L270 135 L50 135 Z", { f: "#EFE7F4", w: 1.6, c: G }) + pa("M140 60 C140 100 180 100 180 60 M160 98 L160 140", { c: G, w: 2, d: "5 4" }) +
+      TELA("M132 58 C140 45 180 45 188 58 C200 90 215 120 235 150 C215 145 200 156 185 148 C172 156 160 144 150 150 C135 144 118 154 100 148 C118 120 125 90 132 58 Z") + pin(138, 60) + pin(182, 60) + ln(138, 60, 125, 140, { c: L, w: 1.4 }) + ln(182, 60, 200, 140, { c: L, w: 1.4 }) + tx(160, 186, "apoya, y cae hasta la mesa", { s: 15 })),
+  },
+  {
+    id: "jl-mover-tela", etapa: "jl-ropa", titulo: "Mover la tela con los dedos", minutos: 15, cronometro: true, video: [EP[7], 1760],
+    pasos: ["Dibujá un pañuelo extendido sobre la mesa.", "Imaginá que levantás una esquina con los dedos: es un punto de tensión nuevo.", "Redibujalo con esa esquina arriba. Todo se acerca hacia ese punto.", "Si cuesta imaginarlo, hacelo con un pañuelo o una hoja real y mirá."],
+    checks: ["Moví un solo punto por vez", "Todo se acerca al punto nuevo", "Lo comparé con una tela real"],
+    ejemplo: () => sv(pa(P([[30, 140], [120, 150], [140, 110], [55, 102]]), { f: G2, w: 2.2 }) + pa("M150 115 L178 115", { c: L, w: 2 }) + pa("M171 108 L178 115 L171 122", { c: L, w: 2 }) +
+      TELA("M200 150 L250 160 C262 130 268 90 272 52 C255 80 235 110 218 120 Z") + pa("M272 52 L290 140 L250 160", { f: "#D9C8E8", w: 2.2 }) + pin(272, 52) + ln(272, 52, 236, 140, { c: L, w: 1.4 }) + ln(272, 52, 262, 150, { c: L, w: 1.4 }) + tx(85, 186, "extendido", { s: 15 }) + tx(250, 186, "una esquina arriba", { s: 15 })),
+  },
+);
+
 export const etapasDe = (plan) => ETAPAS.filter((e) => (e.plan || "propio") === plan);
 export const verVideo = (v) => `https://www.youtube.com/watch?v=${v[0]}&t=${v[1]}s`;
 
