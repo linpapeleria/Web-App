@@ -304,6 +304,228 @@ export const EJERCICIOS = [
   },
 ];
 
+/* ---------- Plan de JS Linares ----------
+   Segundo recorrido, aparte del de arriba: sigue la serie "Aprende a dibujar de una maldita vez" de JS Linares.
+   Los ejercicios están contados con nuestras palabras; cada uno lleva a su parte del video. */
+export const PLANES = [
+  { id: "propio", nombre: "Tu recorrido" },
+  { id: "linares", nombre: "Plan de JS Linares", sub: "Aprende a dibujar de una maldita vez", lista: "https://www.youtube.com/playlist?list=PL6aKLFnzsFwo5awWauzWgcy5V53jy1eXg" },
+];
+ETAPAS.push(
+  { id: "jl-espacio", plan: "linares", nombre: "Espacio", sub: "Planos y volúmenes", semanas: "Episodio 1", color: "celeste" },
+  { id: "jl-objetos", plan: "linares", nombre: "Objetos", sub: "Analizar, ubicar y la luz", semanas: "Episodio 2", color: "salvia" },
+  { id: "jl-rutina", plan: "linares", nombre: "Rutina", sub: "Tres horas por día", semanas: "Episodio 3", color: "durazno" },
+  { id: "jl-figura", plan: "linares", nombre: "Figura", sub: "Del boceto al acabado", semanas: "Episodio 4", color: "lila" },
+);
+const EP = { 1: "ubUoEuWdyuE", 2: "EKRUcVqP7X8", 3: "8Nlc2sCseH8", 4: "5RRK5LFT7PI" };
+
+// ayudas de dibujo para estos ejemplos
+const P = (pts) => "M" + pts.map((p) => p.join(" ")).join(" L") + "Z";
+const mitad = (a, b) => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+const hoja = (q, o = {}) => pa(P(q), { f: o.f || G2, w: 2.2 }) + ln(...mitad(q[0], q[1]), ...mitad(q[3], q[2]), { c: L, w: 1.6, d: "5 4" }) + ln(...mitad(q[0], q[3]), ...mitad(q[1], q[2]), { c: L, w: 1.6, d: "5 4" });
+const esfera = (cx, cy, r, ry = .35, rot = 0) => `<circle cx="${cx}" cy="${cy}" r="${r}" fill="#fff" stroke="${T}" stroke-width="2.2"/>` +
+  `<g transform="rotate(${rot} ${cx} ${cy})">${pa(`M${cx - r} ${cy} A${r} ${r * ry} 0 0 0 ${cx + r} ${cy}`, { c: L, w: 1.8 })}${pa(`M${cx} ${cy - r} A${r * ry} ${r} 0 0 1 ${cx} ${cy + r}`, { c: L, w: 1.8 })}</g>`;
+const caja = (x, y, w, h, d, o = {}) => { // caja en perspectiva simple
+  const a = [x, y], b = [x + w, y], c = [x + w, y + h], e = [x, y + h], f = [x + d, y - d * .6], g = [x + w + d, y - d * .6], k = [x + w + d, y + h - d * .6];
+  return pa(P([a, f, g, b]), { f: o.top || "#fff", w: 2.2 }) + pa(P([b, g, k, c]), { f: o.lado || G2, w: 2.2 }) + pa(P([a, b, c, e]), { f: o.frente || "#fff", w: 2.2 });
+};
+const bloques = (i) => [0, 1, 2].map((k) => `<rect x="${24 + k * 96}" y="64" width="84" height="62" rx="12" fill="${k === i ? L : G2}" opacity="${k === i ? .9 : 1}"/>` +
+  tx(66 + k * 96, 92, `${k + 1}ª hora`, { s: 18, c: k === i ? "#fff" : M }) + tx(66 + k * 96, 114, ["analizar", "tiempo", "soltar"][k], { s: 16, c: k === i ? "#fff" : M })).join("");
+
+EJERCICIOS.push(
+  // EPISODIO 1 · ESPACIO
+  {
+    id: "jl-plano", etapa: "jl-espacio", titulo: "Hojas en el espacio", minutos: 10, cronometro: true, video: [EP[1], 376],
+    pasos: ["Trazá dos líneas y uní sus puntas: es una hoja flotando.", "Buscá la mitad de cada lado y uní las mitades.", "Hacé muchas, cada una inclinada distinto.", "Si dudás, sostené una hoja real y girala."],
+    tip: "No buscás un dibujo lindo: entrenás la cabeza para ver en 3D.",
+    checks: ["Marqué las mitades en todas", "Probé inclinaciones distintas", "Se lee qué lado está más lejos"],
+    ejemplo: () => sv(hoja([[30, 70], [120, 50], [130, 120], [40, 150]]) + hoja([[160, 40], [290, 30], [250, 80], [150, 95]]) + hoja([[170, 120], [230, 110], [300, 170], [190, 178]]) + tx(80, 182, "una hoja que fuga", { s: 15 })),
+  },
+  {
+    id: "jl-oculto", etapa: "jl-espacio", titulo: "Las dos caras", minutos: 10, cronometro: true, video: [EP[1], 866],
+    pasos: ["Hacé una hoja que se curva y muestra su cara de abajo.", "Borrá las líneas que la hoja tapa.", "Marcá las mitades también en la parte curva.", "Si cuesta, pintá una hoja real de un lado, doblala y mirala."],
+    checks: ["Se ven las dos caras", "Borré lo que queda tapado", "Las mitades siguen la curva"],
+    ejemplo: () => sv(pa("M60 160 L150 130 L150 70 C150 40 180 30 210 40 L120 70 C95 78 70 90 60 110 Z", { f: G2, w: 2.2 }) + pa("M120 70 L210 40 C240 30 260 50 250 80 L160 110 C175 85 160 68 120 70 Z", { f: "#D9C8E8", w: 2.2 }) +
+      pa("M105 145 L105 90 C110 70 130 60 165 55", { c: L, w: 1.6, d: "5 4" }) + pa("M165 55 C200 45 215 65 205 95", { c: L, w: 1.6, d: "5 4" }) + tx(85, 182, "cara A", { s: 16 }) + tx(255, 120, "cara B", { s: 16 })),
+  },
+  {
+    id: "jl-espacios", etapa: "jl-espacio", titulo: "Dos hojas, un volumen", minutos: 15, cronometro: true, video: [EP[1], 1250],
+    pasos: ["Dibujá dos hojas en el espacio, una arriba y otra abajo.", "Uní cada esquina con la de enfrente: queda un volumen cerrado.", "Borrá lo que no se ve y marcá las mitades de las caras nuevas.", "Uní las mismas hojas de otra forma: sale otro volumen."],
+    tip: "Cuando las rectas salgan seguras, probá con lados curvos.",
+    checks: ["El volumen se lee cerrado", "Probé dos formas de unirlas", "Marqué mitades en las caras nuevas"],
+    ejemplo: () => { const a = [[60, 45], [150, 30], [175, 70], [80, 85]], b = [[45, 140], [135, 120], [165, 165], [70, 178]];
+      return sv(hoja(a, { f: "#fff" }) + pa(P(b), { f: "none", w: 1.6, d: "5 4", c: G }) + ln(...a[0], ...b[0], { w: 2.2 }) + ln(...a[1], ...b[1], { w: 1.6, d: "5 4", c: G }) + ln(...a[2], ...b[2], { w: 2.2 }) + ln(...a[3], ...b[3], { w: 2.2 }) +
+        pa(P([a[3], a[2], b[2], b[3]]), { f: G2, w: 2.2 }) + pa(P([a[0], a[3], b[3], b[0]]), { f: "#EFE7F4", w: 2.2 }) + ln(...b[0], ...b[3], { w: 2.2 }) + ln(...b[3], ...b[2], { w: 2.2 }) +
+        tx(250, 80, "uní las esquinas", { s: 16 }) + pa("M210 90 Q190 110 175 115", { c: L, w: 1.8 }) + tx(250, 160, "atrás, punteado", { s: 15, c: G })); },
+  },
+  {
+    id: "jl-guias", etapa: "jl-espacio", titulo: "Líneas guía", minutos: 10, cronometro: true, video: [EP[1], 1998],
+    pasos: ["Tomá un volumen de antes.", "Trazá líneas paralelas a los bordes, recorriendo cada cara.", "Que sigan la curva cuando la cara se curva.", "Pocas alcanzan: pará cuando se entiende la forma."],
+    checks: ["Las guías siguen cada cara", "Se entiende dónde se curva", "No llené de más"],
+    ejemplo: () => sv(pa("M50 150 L50 80 C50 50 90 40 150 50 C210 60 250 50 270 40 L270 110 C250 120 210 130 150 120 C90 110 50 120 50 150 Z", { f: "#fff", w: 2.4 }) +
+      [0.25, 0.5, 0.75].map((t) => pa(`M50 ${150 - 70 * t} C50 ${150 - 70 * t - 30 * t} 90 ${120 - 70 * t} 150 ${120 - 70 * t} C210 ${130 - 70 * t} 250 ${120 - 70 * t} 270 ${110 - 70 * t}`, { c: L, w: 1.6 })).join("") +
+      [90, 150, 210].map((x, i) => pa(`M${x} ${[115, 120, 127][i]} L${x} ${[48, 50, 57][i]}`, { c: L, w: 1.6 })).join("") + tx(160, 178, "pocas, siguiendo cada cara", { s: 16 })),
+  },
+  {
+    id: "jl-esferas", etapa: "jl-espacio", titulo: "Círculos que se vuelven esferas", minutos: 10, cronometro: true, video: [EP[1], 2262],
+    pasos: ["Llená la hoja de círculos de varios tamaños, algunos encimados.", "Decidí cuál va adelante y borrá lo que tapa.", "Con dos guías curvas, una de lado a lado y otra de arriba abajo, volvelos esferas.", "Girá las guías en cada una."],
+    checks: ["Se entiende cuál está adelante", "Las guías se ven curvas", "Cada esfera mira a otro lado"],
+    ejemplo: () => sv(esfera(80, 95, 52, .35, -15) + esfera(150, 120, 38, .45, 20) + esfera(245, 80, 45, .3, 35) + esfera(255, 155, 22, .5, -30)),
+  },
+  {
+    id: "jl-cortes", etapa: "jl-espacio", titulo: "Cortar esferas", minutos: 10, cronometro: true, video: [EP[1], 2613],
+    pasos: ["Partí de una esfera con sus guías.", "Imaginá un corte recto y marcá dónde entra y dónde sale.", "Dibujá la cara plana que deja el corte.", "Hacé varios cortes, en direcciones distintas."],
+    checks: ["La cara cortada se ve plana", "El corte sigue las guías", "Probé varias direcciones"],
+    ejemplo: () => sv(pa("M70 60 A62 62 0 1 0 172 70", { f: "#fff", w: 2.2 }) + pa("M70 60 L172 70 Z", { w: 2.2 }) + el(121, 65, 52, 16, { f: G2, r: 6 }) +
+      pa("M50 110 A62 20 0 0 0 175 110", { c: L, w: 1.6 }) + esfera(250, 125, 40, .35, 10) + pa("M222 97 Q250 85 284 100", { c: M, w: 2.4, d: "6 4" }) + tx(250, 182, "el corte", { s: 16 })),
+  },
+  {
+    id: "jl-unir", etapa: "jl-espacio", titulo: "Unir dos esferas", minutos: 10, cronometro: true, video: [EP[1], 3098],
+    pasos: ["Dibujá dos esferas cerca, con sus guías.", "Uní sus bordes de afuera con curvas.", "Borrá lo de adentro: queda un volumen nuevo.", "Pasale guías nuevas."],
+    checks: ["Uní los bordes de afuera", "Borré lo de adentro", "Las guías recorren la forma nueva"],
+    ejemplo: () => sv(`<circle cx="100" cy="95" r="50" fill="none" stroke="${G}" stroke-width="1.6" stroke-dasharray="5 4"/><circle cx="220" cy="100" r="40" fill="none" stroke="${G}" stroke-width="1.6" stroke-dasharray="5 4"/>` +
+      pa("M100 45 C150 50 180 62 220 60 A40 40 0 0 1 220 140 C180 138 150 150 100 145 A50 50 0 0 1 100 45 Z", { f: "#EFE7F4", w: 2.4 }) + pa("M52 100 C110 125 180 120 258 108", { c: L, w: 1.8 }) + pa("M160 57 C150 90 150 120 160 146", { c: L, w: 1.8 })),
+  },
+  {
+    id: "jl-esfera-caja", etapa: "jl-espacio", titulo: "Esfera y caja juntas", minutos: 10, cronometro: true, video: [EP[1], 3430],
+    pasos: ["Dibujá una esfera y una caja.", "Unilas por sus bordes de afuera.", "Las guías van curvas cerca de la esfera y rectas cerca de la caja.", "Probá con las dos más cerca y más lejos."],
+    checks: ["Las guías pasan de curvas a rectas", "La forma se lee como una sola", "Probé distintas distancias"],
+    ejemplo: () => sv(pa("M70 50 A50 50 0 0 0 70 150 L230 150 L270 125 L270 45 L230 70 Z", { f: "#fff", w: 2.4 }) + pa("M230 70 L230 150", { w: 2.2 }) + pa("M70 50 L230 70 L270 45 L110 30 Z", { f: G2, w: 2.2 }) +
+      [80, 110].map((y) => pa(`M22 ${y + 5} C60 ${y + 25} 140 ${y + 18} 230 ${y + 20}`, { c: L, w: 1.6 })).join("") + tx(70, 182, "curva", { s: 16 }) + tx(230, 182, "recta", { s: 16 })),
+  },
+  {
+    id: "jl-choque", etapa: "jl-espacio", titulo: "Choque de formas", minutos: 10, cronometro: true, video: [EP[1], 3674],
+    pasos: ["Dibujá una esfera y una caja.", "Imaginá que la esfera choca la caja: deja un hueco redondo.", "Después al revés: la caja le saca un pedazo recto a la esfera.", "Usá guías para que el hueco se vea hundido."],
+    checks: ["El hueco se ve hundido", "Probé los dos choques", "Usé guías en el hueco"],
+    ejemplo: () => sv(caja(40, 75, 120, 80, 40) + el(100, 115, 34, 24, { f: G2 }) + pa("M68 108 A34 24 0 0 1 132 108", { c: T, w: 2.4 }) + pa("M78 125 C90 133 112 133 124 125", { c: L, w: 1.6 }) +
+      pa("M230 60 A50 50 0 1 1 210 140 L210 75 Z", { f: "#fff", w: 2.2 }) + pa("M210 75 L240 64 L240 128 L210 140 Z", { f: G2, w: 2.2 }) + tx(100, 182, "hueco redondo", { s: 15 }) + tx(250, 182, "corte recto", { s: 15 })),
+  },
+  {
+    id: "jl-hacedor", etapa: "jl-espacio", titulo: "Armá tus espacios", minutos: 20, cronometro: true, video: [EP[1], 4082],
+    pasos: ["Empezá con una hoja curva.", "Sumale volúmenes como bloques: esferas, cajas, cortes y huecos.", "Pasá por todos los ejercicios de esta etapa.", "Si te sugiere algo (una casa, un bicho), seguilo."],
+    tip: "Acá jugás con todo lo que entrenaste.",
+    checks: ["Usé varios ejercicios de la etapa", "Todo se lee en 3D", "Me divertí probando"],
+    ejemplo: () => sv(pa(P([[25, 150], [215, 172], [300, 118], [110, 100]]), { f: G2, w: 2.2 }) + caja(140, 105, 64, 40, 24) + esfera(236, 62, 28, .4, 20) + esfera(80, 128, 20, .4, -20) + pa("M228 89 L210 100", { w: 2 })),
+  },
+
+  // EPISODIO 2 · OBJETOS
+  {
+    id: "jl-analizar", etapa: "jl-objetos", titulo: "Analizar un objeto", minutos: 20, cronometro: true, video: [EP[2], 173],
+    pasos: ["Juntá tres objetos: uno fácil (caja, botella), uno medio (taza) y uno difícil (anteojos).", "Tené el fácil en la mano y giralo: buscá sus planos y su eje.", "Dibujá su estructura: eje, elipses y mitades, no solo el borde.", "Cuando salga bien, pasá al medio y después al difícil."],
+    tip: "Haberlo visto mil veces no es lo mismo que entenderlo.",
+    checks: ["Marqué el eje y las mitades", "Dibujé los planos, no solo el borde", "Lo giré antes de dibujar"],
+    ejemplo: () => sv(ln(110, 14, 110, 180, { c: L, w: 1.6, d: "5 4" }) + pa("M95 20 L95 60 C95 80 70 85 70 105 L70 168 A40 10 0 0 0 150 168 L150 105 C150 85 125 80 125 60 L125 20", { f: "#fff", w: 2.2 }) +
+      el(110, 20, 15, 4) + el(110, 60, 15, 4, { d: "4 3", c: L }) + el(110, 105, 40, 10, { d: "4 3", c: L }) + el(110, 168, 40, 10, { c: L, w: 1.6 }) +
+      tx(235, 60, "eje", { s: 17 }) + pa("M215 58 L120 58", { c: G, w: 1.2 }) + tx(235, 110, "elipses", { s: 17 }) + pa("M205 108 L155 106", { c: G, w: 1.2 }) + tx(235, 160, "planos", { s: 17 })),
+  },
+  {
+    id: "jl-situar", etapa: "jl-objetos", titulo: "Ubicar sobre un plano", minutos: 20, cronometro: true, video: [EP[2], 1675],
+    pasos: ["Poné una hoja grande en la mesa, dividida en 4 con números.", "Ubicá los tres objetos sobre la hoja.", "Dibujá primero la hoja en perspectiva, con sus 4 partes.", "Marcá dónde apoya cada objeto y desde ahí levantalo."],
+    tip: "Todo apoya en algo: dibujá ese piso primero.",
+    checks: ["Empecé por la hoja", "Marqué dónde apoya cada uno", "Los objetos no flotan"],
+    ejemplo: () => { const q = [[40, 150], [280, 150], [230, 80], [90, 80]];
+      return sv(pa(P(q), { f: G2, w: 2.2 }) + ln(...mitad(q[0], q[1]), ...mitad(q[3], q[2]), { c: L, w: 1.6 }) + ln(...mitad(q[0], q[3]), ...mitad(q[1], q[2]), { c: L, w: 1.6 }) +
+        [[95, 132, "1"], [210, 132, "2"], [125, 96, "3"], [195, 96, "4"]].map(([x, y, n]) => tx(x, y, n, { s: 15, c: G })).join("") +
+        el(110, 122, 18, 6, { c: M, w: 1.8, d: "4 3" }) + pa("M92 122 L92 70 L128 70 L128 122", { f: "#fff", w: 2.2 }) + el(110, 70, 18, 6, { f: "#fff" }) +
+        pa("M185 96 L215 90 L240 98 L210 105 Z", { c: M, w: 1.8, d: "4 3" }) + caja(185, 70, 30, 30, 20) + tx(160, 182, "primero el piso, después levantás", { s: 15 })); },
+  },
+  {
+    id: "jl-rotar", etapa: "jl-objetos", titulo: "Girar el bodegón", minutos: 20, cronometro: true, video: [EP[2], 2531],
+    pasos: ["Girá la hoja sin mover los objetos de su parte.", "Dibujá la hoja girada, con sus 4 partes.", "Usá los números para ubicar cada huella.", "Levantá los objetos otra vez. Lo que no ves, intuilo y borralo después."],
+    checks: ["Cada objeto quedó en su parte", "Dibujé la hoja girada primero", "Intuí lo que no se ve"],
+    ejemplo: () => { const a = [[20, 150], [140, 150], [115, 100], [45, 100]], b = [[200, 140], [270, 160], [300, 105], [235, 90]];
+      const parte = (q) => pa(P(q), { f: G2, w: 2 }) + ln(...mitad(q[0], q[1]), ...mitad(q[3], q[2]), { c: L, w: 1.4 }) + ln(...mitad(q[0], q[3]), ...mitad(q[1], q[2]), { c: L, w: 1.4 });
+      return sv(parte(a) + tx(52, 140, "1", { s: 14, c: G }) + tx(110, 140, "2", { s: 14, c: G }) + parte(b) + tx(225, 145, "1", { s: 14, c: G }) + tx(270, 140, "2", { s: 14, c: G }) +
+        pa("M150 80 C175 55 205 55 225 75", { c: L, w: 2 }) + pa("M216 66 L225 75 L213 79", { c: L, w: 2 }) + tx(160, 182, "mismo bodegón, hoja girada", { s: 15 })); },
+  },
+  {
+    id: "jl-sombras", etapa: "jl-objetos", titulo: "La sombra también es un plano", minutos: 20, cronometro: true, video: [EP[2], 3150],
+    pasos: ["Prendé una sola luz fuerte y acercala (la linterna del celu sirve).", "Mirá la sombra que tira cada objeto en la hoja.", "Dibujá la sombra como una forma plana más, sobre el piso.", "Después oscurecé las caras que no ven la luz."],
+    checks: ["Usé una sola luz", "La sombra apoya en el piso", "Las caras sin luz están más oscuras"],
+    ejemplo: () => sv(pa("M30 160 L290 160 L250 110 L70 110 Z", { f: G2, w: 1.6, c: G }) + pa("M150 140 L270 150 L290 128 L180 118 Z", { f: "#9C93A3", w: 0 }) + caja(110, 90, 70, 50, 30, { lado: "#7D748A" }) + LAMPARA(55, 40) + pa("M70 55 L120 80", { c: "#E9B872", w: 1.6, d: "4 4" }) + tx(200, 184, "la sombra, una forma más", { s: 15 })),
+  },
+  {
+    id: "jl-memoria", etapa: "jl-objetos", titulo: "Mirar, tapar y dibujar", minutos: 15, herramienta: "memoria", video: [EP[2], 3601],
+    pasos: ["Mirá el bodegón un rato largo, buscando sus planos.", "Tapalo con un trapo, o usá Mirar y ocultar con una foto tuya.", "Dibujalo de memoria.", "Destapalo y compará: ¿qué te olvidaste?"],
+    tip: "La referencia sirve para entender. Después, soltala.",
+    checks: ["Lo miré buscando planos", "Lo dibujé sin espiar", "Anoté qué me olvidé"],
+    ejemplo: () => sv(caja(30, 90, 50, 40, 22) + pa("M100 70 L100 130 A16 5 0 0 0 132 130 L132 70", { f: "#fff", w: 2.2 }) + el(116, 70, 16, 5, { f: "#fff" }) + OJO(85, 35) +
+      pa("M160 140 C170 70 230 60 250 80 C270 100 280 120 290 140 Z", { f: "#D9C8E8", w: 2 }) + tx(225, 120, "tapado", { s: 16 }) + tx(85, 175, "mirás", { s: 16 }) + tx(225, 175, "y dibujás", { s: 16 })),
+  },
+
+  // EPISODIO 3 · RUTINA
+  {
+    id: "jl-hora1", etapa: "jl-rutina", titulo: "Hora 1: analizar", minutos: 60, cronometro: true, video: [EP[3], 449],
+    pasos: ["Elegí un objeto. Si no tenés ganas, aunque sea un ladrillo.", "Hacé el análisis de la etapa Objetos: eje, planos y mitades.", "Cada día, un objeto un poco más difícil.", "Se puede hacer en cualquier lado, hasta en el colectivo."],
+    tip: "La rutina te saca de depender de las ganas.",
+    checks: ["Le dediqué la hora", "Busqué los planos", "Elegí algo un poco más difícil que ayer"],
+    ejemplo: () => sv(bloques(0) + tx(160, 160, "tres bloques de una hora, mejor separados", { s: 15 })),
+  },
+  {
+    id: "jl-hora2", etapa: "jl-rutina", titulo: "Hora 2: tiempo que baja", minutos: 60, cronometro: { serie: [1200, 600, 300, 180] }, video: [EP[3], 566],
+    pasos: ["Elegí un objeto real o una foto tuya.", "Dibujalo en 20 minutos, lo mejor que puedas.", "Otra vez en 10, en 5 y en 3.", "Con los 20 que sobran: de memoria, o desde otro ángulo que imagines."],
+    tip: "Con menos tiempo vas a lo esencial.",
+    checks: ["Hice las cuatro vueltas", "Cada vez fui más a lo esencial", "Hice la vuelta de memoria o de otro ángulo"],
+    ejemplo: () => sv([[20, 1], [110, .7], [180, .5], [235, .35]].map(([x, s], i) => `<g transform="translate(${x} ${40 + (1 - s) * 60}) scale(${s})">${tazaLimpia(-40, -40)}</g>` + tx(x + 40 * s, 175, ["20", "10", "5", "3"][i] + " min", { s: 16 })).join("")),
+  },
+  {
+    id: "jl-hora3", etapa: "jl-rutina", titulo: "Hora 3: dibujar y soltar", minutos: 60, cronometro: true, soltar: true, video: [EP[3], 744],
+    pasos: ["Dibujá lo que tengas ganas, durante una hora.", "Al terminar, tiralo o borralo, salga como salga.", "Si querés seguir, empezá otro dibujo."],
+    tip: "Lo valioso es poder hacerlo de nuevo, no ese dibujo.",
+    checks: ["Le dediqué una hora", "Lo solté sin guardarlo"],
+    ejemplo: () => sv(`<rect x="60" y="30" width="90" height="120" rx="4" fill="#fff" stroke="${T}" stroke-width="2"/>` + pa("M80 110 C90 60 120 60 130 100", { c: M, w: 2 }) + pa("M150 30 L140 60 L152 90 L141 120 L150 150", { c: T, w: 2 }) +
+      `<g transform="rotate(14 230 85)"><rect x="190" y="25" width="80" height="115" rx="4" fill="#fff" stroke="${T}" stroke-width="2"/></g>` + tx(160, 184, "una hora, y lo soltás", { s: 16 })),
+  },
+
+  // EPISODIO 4 · FIGURA
+  {
+    id: "jl-estructura", etapa: "jl-figura", titulo: "Estructura con volúmenes", minutos: 30, cronometro: true, video: [EP[4], 170],
+    pasos: ["Pensá una pose, o mirate en el espejo.", "Cabeza: esfera más el mentón. Torso y cadera: cajas flexibles.", "Brazo: un cilindro. Antebrazo: un cono que se afina hacia la mano.", "Muslo: un cilindro con el corte de arriba en diagonal, hacia la cadera."],
+    tip: "Al principio marcá bien los volúmenes. Con práctica, alcanza un garabato.",
+    checks: ["Cada parte es un volumen", "Se ve hacia dónde apunta cada parte", "No quedó plana"],
+    ejemplo: () => sv(esfera(160, 28, 16, .4, 0) + pa("M150 40 L160 50 L170 40", { w: 2 }) + pa("M132 56 L188 56 L182 100 L138 100 Z", { f: G2, w: 2.2 }) + pa("M140 104 L180 104 L186 126 L134 126 Z", { f: "#EFE7F4", w: 2.2 }) +
+      pa("M132 60 L112 98", { w: 12, c: "#D9C8E8" }) + pa("M112 100 L104 136", { w: 9, c: "#D9C8E8" }) + pa("M188 60 L208 98", { w: 12, c: "#D9C8E8" }) + pa("M208 100 L216 136", { w: 9, c: "#D9C8E8" }) +
+      pa("M146 126 L140 178", { w: 14, c: "#D9C8E8" }) + pa("M174 126 L180 178", { w: 14, c: "#D9C8E8" }) + tx(255, 70, "cilindros", { s: 16 }) + tx(65, 120, "cono", { s: 16 })),
+  },
+  {
+    id: "jl-proporcion", etapa: "jl-figura", titulo: "Cambiar la proporción", minutos: 15, cronometro: true, video: [EP[4], 1185],
+    pasos: ["Dibujá la misma estructura dos veces.", "En una, la cabeza más chica: la figura parece más grande.", "En la otra, la cabeza más grande: parece más chica.", "Probá también alargar el torso."],
+    checks: ["Cambié solo la cabeza", "Se nota la diferencia de tamaño", "Probé alargar el torso"],
+    ejemplo: () => { const fig = (x, r, s) => `<circle cx="${x}" cy="${30 + r}" r="${r}" fill="#fff" stroke="${T}" stroke-width="2.2"/>` + pa(`M${x - 22 * s} ${32 + 2 * r} L${x + 22 * s} ${32 + 2 * r} L${x + 16 * s} 120 L${x - 16 * s} 120 Z`, { f: G2, w: 2 }) + pa(`M${x - 10} 120 L${x - 12} 172 M${x + 10} 120 L${x + 12} 172`, { w: 9, c: "#D9C8E8" });
+      return sv(fig(90, 11, 1.2) + fig(230, 24, .9) + tx(90, 176, "cabeza chica", { s: 15 }) + tx(90, 189, "se ve más grande", { s: 13, c: G }) + tx(230, 176, "cabeza grande", { s: 15 }) + tx(230, 189, "se ve más chica", { s: 13, c: G })); },
+  },
+  {
+    id: "jl-musculos", etapa: "jl-figura", titulo: "Músculos y ropa", minutos: 30, cronometro: true, video: [EP[4], 1486],
+    pasos: ["Sobre la estructura, sumá volúmenes blandos: los músculos.", "Dales guías y dirección, como a todo volumen.", "La ropa: planos que caen desde donde se apoyan.", "Mirá ropa real colgada para ver cómo cae."],
+    checks: ["Los músculos siguen la estructura", "Les di dirección", "La ropa cae desde un apoyo"],
+    ejemplo: () => sv(pa("M40 60 L140 70 L140 100 L40 110 Z", { f: "#fff", c: G, w: 1.6, d: "5 4" }) + pa("M40 58 C70 40 110 50 140 68 C150 80 150 92 140 102 C110 115 70 122 40 112", { f: "#EFE7F4", w: 2.4 }) + pa("M70 52 C80 75 80 95 72 116", { c: L, w: 1.6 }) +
+      pa("M190 40 L290 40", { w: 3 }) + pa("M200 40 C205 90 195 130 210 170 L280 170 C290 130 280 90 280 40", { f: G2, w: 2.2 }) + pa("M230 40 C232 100 225 140 235 170 M255 40 C255 90 262 130 258 170", { c: L, w: 1.6 }) + tx(90, 160, "músculo blando", { s: 15 }) + tx(240, 186, "tela que cae", { s: 15 })),
+  },
+  {
+    id: "jl-negros", etapa: "jl-figura", titulo: "Los negros máximos", minutos: 20, cronometro: true, video: [EP[4], 2010],
+    pasos: ["Decidí de dónde viene la luz.", "En una capa nueva, marcá solo lo más oscuro: pliegues, nudos y debajo de las cosas.", "Quedate corta: mejor poco que de más.", "Esos negros son el tope: nada va a ser más oscuro."],
+    checks: ["Decidí la luz antes", "Marqué solo lo más oscuro", "Me quedé corta, no de más"],
+    ejemplo: () => sv(LAMPARA(40, 30) + `<circle cx="150" cy="100" r="55" fill="#fff" stroke="${T}" stroke-width="2.2"/>` + pa("M111 139 A55 55 0 0 0 205 100 C195 132 160 150 111 139 Z", { f: T, w: 0 }) + pa("M110 168 C150 176 210 172 250 160 C210 165 170 162 140 158 Z", { f: T, w: 0 }) + caja(225, 85, 50, 45, 18) + pa("M225 130 L275 130 L275 126 L229 126 Z", { f: T, w: 0 }) + tx(230, 186, "solo lo más oscuro", { s: 15 })),
+  },
+  {
+    id: "jl-trama", etapa: "jl-figura", titulo: "Valores medios con trama", minutos: 20, cronometro: true, video: [EP[4], 2795],
+    pasos: ["Con un lápiz medio, sumá sombra con líneas paralelas.", "Sin cruzar las líneas, para que se lea limpio.", "Más carga del lado contrario a la luz.", "En una cara, dale más peso a ojos y cejas."],
+    checks: ["Las líneas van paralelas", "No las crucé", "Hay más carga lejos de la luz"],
+    ejemplo: () => sv(LAMPARA(40, 30) + `<defs><clipPath id="ctr"><circle cx="170" cy="100" r="62"/></clipPath></defs><circle cx="170" cy="100" r="62" fill="#fff" stroke="${T}" stroke-width="2.2"/>` +
+      `<g clip-path="url(#ctr)">${Array.from({ length: 12 }, (_, i) => ln(150 + i * 9, 170, 200 + i * 9, 40, { w: 1.5, c: i > 5 ? T : G })).join("")}</g>` + tx(240, 186, "paralelas, sin cruzar", { s: 14 })),
+  },
+  {
+    id: "jl-linea", etapa: "jl-figura", titulo: "La línea final", minutos: 15, cronometro: true, video: [EP[4], 3105],
+    pasos: ["Repasá el dibujo con una línea con carácter.", "Más gruesa donde hay peso o sombra.", "Si se juntan tres líneas en un punto, corré una un poco.", "Así se lee qué va adelante y qué atrás."],
+    checks: ["La línea cambia de grosor", "No se juntan tres líneas en un punto", "Se lee qué va adelante"],
+    ejemplo: () => sv(ln(30, 60, 110, 120) + ln(110, 120, 150, 50) + ln(110, 120, 90, 170) + `<circle cx="110" cy="120" r="9" fill="none" stroke="#C97B63" stroke-width="2"/>` + tx(95, 186, "se confunde", { s: 15 }) +
+      ln(180, 60, 260, 120, { w: 3.5 }) + ln(268, 112, 300, 50, { w: 2 }) + ln(255, 128, 240, 172, { w: 2 }) + tx(250, 186, "se lee", { s: 15 })),
+  },
+);
+
+export const etapasDe = (plan) => ETAPAS.filter((e) => (e.plan || "propio") === plan);
+export const verVideo = (v) => `https://www.youtube.com/watch?v=${v[0]}&t=${v[1]}s`;
+
 export const ejercicio = (id) => EJERCICIOS.find((e) => e.id === id);
 export const etapa = (id) => ETAPAS.find((e) => e.id === id);
 export const deEtapa = (id) => EJERCICIOS.filter((e) => e.etapa === id);

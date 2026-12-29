@@ -211,3 +211,5 @@ body { overflow-y: auto; }
 .nivel small { font-size: 10.5px; color: var(--suave); line-height: 1.2; }
 .consejos { padding-left: 20px; margin: 0 0 16px; line-height: 1.45; }
 .consejos li { margin: 4px 0; }
+a.btn { color: inherit; }
+.pista a { color: var(--morado); font-weight: 700; }

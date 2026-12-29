@@ -1,5 +1,5 @@
 // Dibujo Todo en Uno · aprender a dibujar mirando, no copiando.
-import { ETAPAS, EJERCICIOS, ejercicio, etapa, deEtapa, CHECKS_LIBRE } from "./ejercicios.js";
+import { ETAPAS, EJERCICIOS, ejercicio, etapa, deEtapa, CHECKS_LIBRE, PLANES, etapasDe, verVideo } from "./ejercicios.js";
 import * as datos from "./datos.js";
 import { Hoja } from "./lienzo.js";
 import { consignaNueva, textoConsigna, dibujarForma } from "./girar.js";
@@ -76,13 +76,19 @@ async function mostrar() {
 /* ---------- inicio ---------- */
 async function pInicio() {
   const c = await datos.cuentas(), total = Object.values(c).reduce((a, b) => a + b, 0);
-  const sig = EJERCICIOS.find((e) => !c[e.id]) || [...EJERCICIOS].sort((a, b) => (c[a.id] || 0) - (c[b.id] || 0))[0];
+  const propios = EJERCICIOS.filter((e) => !etapa(e.etapa).plan);
+  const sig = propios.find((e) => !c[e.id]) || [...propios].sort((a, b) => (c[a.id] || 0) - (c[b.id] || 0))[0];
+  const grilla = (plan) => `<div class="etapas">${etapasDe(plan).map((et, i) => { const ej = deEtapa(et.id), hechos = ej.filter((e) => c[e.id]).length; return `<button class="etapa ${et.color}" data-ir="#/etapa/${et.id}"><span class="num">${i + 1}</span><b>${et.nombre}</b><small>${et.sub}</small><em>${et.semanas}</em><div class="prog"><i style="width:${(hechos / ej.length) * 100}%"></i></div><small>${hechos} de ${ej.length}</small></button>`; }).join("")}</div>`;
+  const jl = PLANES.find((p) => p.id === "linares");
   app.innerHTML = `<section class="pantalla inicio">
     <header class="inicio-cab"><img src="icons/icono-192.png" alt=""><div><h1>Dibujo Todo en Uno</h1><div class="mano">Lin Papelería Digital</div></div></header>
     <button class="seguir ${etapa(sig.etapa).color}" data-ir="#/ej/${sig.id}"><small>Seguí con</small><b>${esc(sig.titulo)}</b><span>${etapa(sig.etapa).nombre}${sig.minutos ? ` · ${sig.minutos} min` : ""}</span><i>›</i></button>
     <h2>Tu recorrido</h2>
-    <div class="etapas">${ETAPAS.map((et, i) => { const ej = deEtapa(et.id), hechos = ej.filter((e) => c[e.id]).length; return `<button class="etapa ${et.color}" data-ir="#/etapa/${et.id}"><span class="num">${i + 1}</span><b>${et.nombre}</b><small>${et.sub}</small><em>${et.semanas}</em><div class="prog"><i style="width:${(hechos / ej.length) * 100}%"></i></div><small>${hechos} de ${ej.length}</small></button>`; }).join("")}</div>
+    ${grilla("propio")}
     <p class="nota">Unos minutos por día. Los ejercicios de antes sirven de calentamiento.</p>
+    <h2>${jl.nombre}</h2>
+    <p class="pista">${jl.sub}. Cada ejercicio te lleva a su parte del video. <a href="${jl.lista}" target="_blank" rel="noopener">Ver la lista</a></p>
+    ${grilla("linares")}
     <h2>Herramientas</h2>
     <div class="herr-grid">${HERRAMIENTAS.map((h) => `<button class="herr" data-ir="${h.id === "libre" ? "#/lienzo/libre" : "#/h/" + h.id}"><span>${h.ico}</span>${h.nombre}</button>`).join("")}</div>
     <h2>Tus dibujos</h2>
@@ -96,11 +102,11 @@ async function pInicio() {
 /* ---------- etapa ---------- */
 async function pEtapa(id) {
   const et = etapa(id); if (!et) return reemplazar("#/");
-  const c = await datos.cuentas(), i = ETAPAS.indexOf(et);
+  const c = await datos.cuentas(), lista = etapasDe(et.plan || "propio"), i = lista.indexOf(et);
   app.innerHTML = `<section class="pantalla">${barra(`${i + 1} · ${et.nombre}`, "#/")}
     <div class="contenido"><p class="sub ${et.color}">${et.sub} · ${et.semanas}</p>
     <div class="lista-ej">${deEtapa(id).map((e) => `<button class="fila-ej" data-ir="#/ej/${e.id}"><span class="check ${c[e.id] ? "si" : ""}">${c[e.id] ? "✓" : ""}</span><div><b>${esc(e.titulo)}</b><small>${e.minutos ? e.minutos + " min" : ""}${e.herramienta ? `${e.minutos ? " · " : ""}${herr(e.herramienta).nombre}` : ""}</small></div>${c[e.id] ? `<em>${c[e.id]}</em>` : ""}<i>›</i></button>`).join("")}</div>
-    ${i < ETAPAS.length - 1 ? `<button class="btn ancho" data-ir="#/etapa/${ETAPAS[i + 1].id}">Etapa ${i + 2}: ${ETAPAS[i + 1].nombre} ›</button>` : ""}</div></section>`;
+    ${i < lista.length - 1 ? `<button class="btn ancho" data-ir="#/etapa/${lista[i + 1].id}">Etapa ${i + 2}: ${lista[i + 1].nombre} ›</button>` : ""}</div></section>`;
 }
 
 /* ---------- ejercicio ---------- */
@@ -108,6 +114,9 @@ async function pEjercicio(id) {
   const e = ejercicio(id); if (!e) return reemplazar("#/");
   const et = etapa(e.etapa), mios = await datos.deEjercicio(id);
   const crono = e.cronometro ? (typeof e.cronometro === "object" ? e.cronometro : { tiempo: e.minutos * 60, cantidad: 1 }) : null;
+  const min = (t) => (t < 60 ? t + " s" : t / 60 + " min");
+  const enCrono = crono && (crono.serie ? `s=${crono.serie.join(",")}` : `t=${crono.tiempo}&n=${crono.cantidad}`);
+  const textoCrono = crono && (crono.serie ? `⏱ Cronómetro ${crono.serie.map((t) => t / 60).join(" · ")} min` : `⏱ Cronómetro ${crono.cantidad > 1 ? `${crono.cantidad} × ${min(crono.tiempo)}` : min(crono.tiempo)}`);
   const juego = e.herramienta === "ojo", memoria = e.herramienta === "memoria";
   app.innerHTML = `<section class="pantalla">${barra(esc(e.titulo), "#/etapa/" + e.etapa)}
     <div class="contenido ej">
@@ -116,9 +125,11 @@ async function pEjercicio(id) {
       <ol class="pasos">${e.pasos.map((t) => `<li>${esc(t)}</li>`).join("")}</ol>
       ${e.tip ? `<p class="tip">${esc(e.tip)}</p>` : ""}
       <div class="acciones">
-        ${e.herramienta ? `<button class="btn principal ancho" data-ir="#/h/${e.herramienta}?ej=${id}${crono ? `&t=${crono.tiempo}&n=${crono.cantidad}` : ""}">${herr(e.herramienta).ico} ${herr(e.herramienta).nombre}</button>` : ""}
-        ${crono && e.herramienta !== "cronometro" ? `<button class="btn ancho" data-ir="#/h/cronometro?ej=${id}&t=${crono.tiempo}&n=${crono.cantidad}">⏱ Cronómetro ${crono.cantidad > 1 ? `${crono.cantidad} × ${crono.tiempo < 60 ? crono.tiempo + " s" : crono.tiempo / 60 + " min"}` : `${crono.tiempo / 60} min`}</button>` : ""}
-        ${juego || memoria ? "" : `<div class="dos"><button class="btn" data-ir="#/lienzo/${id}">✎ Dibujar acá</button><button class="btn" id="subir">📷 Subir mi dibujo</button></div><button class="link" id="sinFoto">Lo hice en papel, sin foto</button>`}
+        ${e.video ? `<a class="btn ancho" href="${verVideo(e.video)}" target="_blank" rel="noopener">▶ Ver esta parte del video</a>` : ""}
+        ${e.herramienta ? `<button class="btn principal ancho" data-ir="#/h/${e.herramienta}?ej=${id}${crono ? `&${enCrono}` : ""}">${herr(e.herramienta).ico} ${herr(e.herramienta).nombre}</button>` : ""}
+        ${crono && e.herramienta !== "cronometro" ? `<button class="btn ancho" data-ir="#/h/cronometro?ej=${id}&${enCrono}">${textoCrono}</button>` : ""}
+        ${juego || memoria ? "" : e.soltar ? `<div class="dos"><button class="btn" data-ir="#/lienzo/${id}">✎ Dibujar acá</button><button class="btn" id="sinFoto">Listo, lo solté</button></div>`
+          : `<div class="dos"><button class="btn" data-ir="#/lienzo/${id}">✎ Dibujar acá</button><button class="btn" id="subir">📷 Subir mi dibujo</button></div><button class="link" id="sinFoto">Lo hice en papel, sin foto</button>`}
       </div>
       ${juego ? "" : `<h2>Tus dibujos</h2>
       ${mios.length ? `<div class="miniaturas">${mios.map((d) => `<button class="mini" data-id="${d.id}">${d.img ? `<img src="${urlDe(d.img)}" alt="">` : `<span class="sin">✓</span>`}<small>${fecha(d.fecha)}</small></button>`).join("")}</div>
@@ -268,7 +279,8 @@ const volverDe = (q, def = "#/") => (q.get("ej") ? "#/ej/" + q.get("ej") : def);
 
 // Cronómetro de poses
 async function hCronometro(q) {
-  let tiempo = +q.get("t") || 60, cantidad = +q.get("n") || 10, sonido = localStorage.getItem("crono-sonido") !== "no";
+  const serie = (q.get("s") || "").split(",").map(Number).filter((t) => t > 0);
+  let tiempo = serie[0] || +q.get("t") || 60, cantidad = serie.length || +q.get("n") || 10, sonido = localStorage.getItem("crono-sonido") !== "no";
   const ej = q.get("ej"), e = ejercicio(ej);
   const TIEMPOS = [30, 60, 120, 180, 300, 600, 1200], CANT = [1, 5, 10, 20];
   if (!TIEMPOS.includes(tiempo)) TIEMPOS.push(tiempo), TIEMPOS.sort((a, b) => a - b);
@@ -276,8 +288,8 @@ async function hCronometro(q) {
   const config = () => {
     app.innerHTML = `<section class="pantalla">${barra("Cronómetro", volverDe(q))}
       <div class="contenido">${e ? `<p class="sub">${esc(e.titulo)}</p>` : ""}
-        <h2>Tiempo por pose</h2><div class="fila">${TIEMPOS.map((t) => `<button class="chico ${t === tiempo ? "activo" : ""}" data-t="${t}">${etq(t)}</button>`).join("")}</div>
-        <h2>Cantidad</h2><div class="fila">${CANT.map((n) => `<button class="chico ${n === cantidad ? "activo" : ""}" data-n="${n}">${n}</button>`).join("")}</div>
+        ${serie.length ? `<h2>Vueltas</h2><p class="pista">${serie.map(etq).join(", ")}. El tiempo baja en cada vuelta.</p>` : `<h2>Tiempo por pose</h2><div class="fila">${TIEMPOS.map((t) => `<button class="chico ${t === tiempo ? "activo" : ""}" data-t="${t}">${etq(t)}</button>`).join("")}</div>
+        <h2>Cantidad</h2><div class="fila">${CANT.map((n) => `<button class="chico ${n === cantidad ? "activo" : ""}" data-n="${n}">${n}</button>`).join("")}</div>`}
         <h2>Tus fotos (opcional)</h2>
         <p class="pista">Si elegís fotos tuyas, va mostrando una por pose. Si no, mirá algo real y cambiá de ángulo en cada pose.</p>
         <div class="fila"><button class="btn" id="cFotos">${estado.cronoFotos.length ? `${estado.cronoFotos.length} fotos · cambiar` : "Elegir fotos"}</button>${estado.cronoFotos.length ? `<button class="chico" id="cQuitar">Quitar</button>` : ""}</div>
@@ -303,12 +315,13 @@ async function hCronometro(q) {
       <div class="crono-bot"><button class="ico grande" id="cPau">❚❚</button><button class="ico grande" id="cSig">⏭</button><button class="ico grande" id="cFin">✕</button></div></div></section>`;
     const ref = $("#cRef");
     const mostrarPose = () => {
-      ref.innerHTML = fotos.length ? `<img src="${fotos[pose % fotos.length]}" alt="">` : `<div class="crono-grande">Pose ${pose + 1}</div><p>${pose ? "Cambiá de objeto o de ángulo" : "Mirá algo real"}</p>`;
+      ref.innerHTML = fotos.length ? `<img src="${fotos[pose % fotos.length]}" alt="">` : serie.length ? `<div class="crono-grande">Vuelta ${pose + 1}</div><p>${pose ? "El mismo objeto, más rápido" : "Mirá algo real"}</p>` : `<div class="crono-grande">Pose ${pose + 1}</div><p>${pose ? "Cambiá de objeto o de ángulo" : "Mirá algo real"}</p>`;
+      if (serie.length) tiempo = serie[pose];
       $("#cP").textContent = `${pose + 1} de ${cantidad}`; resto = tiempo * 1000; fin = performance.now() + resto;
     };
     const terminar = () => {
       clearInterval(iv); lock?.release?.().catch(() => {});
-      app.innerHTML = `<section class="pantalla">${barra("Cronómetro", volverDe(q))}<div class="contenido centrado"><div class="listo">✓</div><h2>Listo: ${pose} ${pose === 1 ? "pose" : "poses"}</h2>
+      app.innerHTML = `<section class="pantalla">${barra("Cronómetro", volverDe(q))}<div class="contenido centrado"><div class="listo">✓</div><h2>Listo: ${pose} ${serie.length ? (pose === 1 ? "vuelta" : "vueltas") : pose === 1 ? "pose" : "poses"}</h2>
         ${ej ? `<button class="btn principal ancho" data-ir="#/ej/${ej}">Subir mis dibujos</button>` : ""}<button class="btn ancho" id="cOtra">Otra vez</button></div></section>`;
       $("#cOtra").onclick = config;
     };
