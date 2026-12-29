@@ -2,6 +2,7 @@
 // Los campos que no se tocaron conservan su dibujo original y sus claves (ayuda, acciones, etc.).
 import { PDFName, PDFDict, PDFArray, PDFRef, PDFNumber, PDFHexString, PDFString, StandardFonts } from "../vendor/pdf-lib.esm.min.js";
 import { abrirPDF, N, numDe, heredado } from "./leer.js";
+import { aplicarDiseno } from "./diseno.js";
 import { dibujoCasilla, rgbPDF, simboloDe, SIMBOLOS } from "./formas.js";
 
 const SOLO_WIDGET = new Set(["Type", "Subtype", "Rect", "P", "F", "AP", "AS", "MK", "BS", "Border", "H", "StructParent", "NM", "M", "C", "OC", "A", "Contents"]);
@@ -87,6 +88,7 @@ function matrizGiro(rot, w, h) {
 
 export async function guardarPDF(m, { marcarTodo = false } = {}) {
   const doc = await abrirPDF(m.bytes);
+  await aplicarDiseno(doc, m.diseno, m.recursos);
   const ctx = doc.context, pages = doc.getPages();
   const fuentes = {};
   for (const [k, v] of Object.entries(LETRAS)) fuentes[k] = doc.embedStandardFont(v);

@@ -6,6 +6,10 @@ import { revisar, nombreLibre, base as baseNombre } from "./revisar.js";
 import { FORMAS, SIMBOLOS, FORMAS_FOTO, svgCasilla, svgFoto, simboloDe, teclaDe } from "./formas.js";
 import * as datos from "./datos.js";
 import { NATIVO, guardarArchivo } from "./nativo.js";
+import { PDFDocument } from "../vendor/pdf-lib.esm.min.js";
+import { analizar, vistaHoja, hayCambios, matrizCaja, cajaTextoNuevo, letraParaTexto, faltanEnOriginal, LETRAS_TEXTO } from "./diseno.js";
+import { codificarOriginal } from "./diseno.js";
+import * as subidos from "./subidos.js";
 
 const BASE = new URL("../", import.meta.url).href;
 pdfjsLib.GlobalWorkerOptions.workerSrc = BASE + "vendor/pdfjs/pdf.worker.min.mjs";
@@ -35,6 +39,7 @@ const COLORES = ["#2F2A36", "#6B4D84", "#9A72B5", "#D9768F", "#E8A33D", "#5E8C61
 const E = {
   m: null, id: null, pdf: null, escala: 1, zoom: 1, herr: "elegir", sel: null, deshacer: [], rehacer: [], ultimo: null,
   probar: false, prueba: {}, fotos: {}, verRevision: null, simbolosAbiertos: false,
+  modo: "campos", docLib: null, elems: new Map(), dsel: null, vistas: new Map(), minis: new Map(), subidos: [],
 };
 
 /* ---------- avisos y ventanas ---------- */
@@ -72,6 +77,7 @@ async function pInicio() {
       <div class="que-i rosa">${svgIco('<rect x="3" y="7" width="18" height="10" rx="2"/><path d="M7 10v4"/>')}<b>Poner campos</b><small>Texto, casillas, listas y fotos</small></div>
       <div class="que-i salvia">${svgIco('<path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L4 17l3 3 5.3-5.3a4 4 0 0 0 5.4-5.4l-2.5 2.5-2.5-.5-.5-2.5z"/>')}<b>Arreglar</b><small>Los campos que no andan</small></div>
       <div class="que-i celeste">${svgIco('<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>')}<b>Links</b><small>A una web o a otra hoja</small></div>
+      <div class="que-i durazno">${svgIco('<path d="M12 3l2.5 5.5L20 9l-4 4 1 6-5-3-5 3 1-6-4-4 5.5-.5z"/>')}<b>Diseño</b><small>Textos, íconos y lo que subas</small></div>
     </div>
     ${recientes.length ? `<h2>Seguir con</h2><div class="recientes">${recientes.map((r) => `<div class="reciente"><button class="reciente-b" data-id="${r.id}"><b>${esc(r.nombre)}</b><small>${r.hojas} ${r.hojas === 1 ? "hoja" : "hojas"} · ${r.campos} ${r.campos === 1 ? "campo" : "campos"} · ${cuando(r.cambiado)}</small></button><button class="ico" data-borrar="${r.id}" title="Sacar de la lista">✕</button></div>`).join("")}</div>` : ""}
     <p class="nota">Todo queda en tu aparato. El PDF original no se toca: al guardar se baja uno nuevo.</p>
@@ -92,6 +98,7 @@ function ayuda() {
     ${paso(HERRAMIENTAS[2].ico, "Elegí qué poner", "Abajo: texto, casilla, opción, lista, foto o link.")}
     ${paso('<path d="M5 5h6v6H5z"/><path d="M13 13l6 6M19 13v6h-6"/>', "Tocá o arrastrá en la hoja", "Tocar pone uno de tamaño común. Arrastrar lo dibuja.")}
     ${paso('<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/>', "Tocalo para cambiarlo", "Forma, color, letra, nombre. Repetir arma una checklist.")}
+    ${paso('<path d="M12 3l2.5 5.5L20 9l-4 4 1 6-5-3-5 3 1-6-4-4 5.5-.5z"/>', "Diseño", "Mové, borrá o cambiá textos e íconos del PDF. En Subidos guardás tus SVG, imágenes y letras.")}
     ${paso('<path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L4 17l3 3 5.3-5.3a4 4 0 0 0 5.4-5.4l-2.5 2.5-2.5-.5-.5-2.5z"/>', "Revisar", "Encuentra y arregla los campos y links que no andan.")}
     ${paso('<path d="M8 5l11 7-11 7z"/>', "Probar", "Escribí y marcá como en un lector, sin cambiar nada.")}
     ${paso('<path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/>', "Deshacer", "Todo se puede deshacer o borrar.")}`);
@@ -110,7 +117,13 @@ document.addEventListener("dragover", (e) => { if ([...(e.dataTransfer?.items ||
 document.addEventListener("dragleave", (e) => { if (!e.relatedTarget) document.body.classList.remove("soltando"); });
 document.addEventListener("drop", (e) => {
   document.body.classList.remove("soltando");
-  const f = [...(e.dataTransfer?.files || [])].find((x) => /pdf$/i.test(x.name) || x.type === "application/pdf");
+  const todos = [...(e.dataTransfer?.files || [])];
+  if (E.m && $("#hojas") && todos.some(subidos.esSubible)) {
+    e.preventDefault();
+    subirArchivos(todos).then((n) => { if (n) { if (E.modo !== "diseno") cambiarModo("diseno").then(() => pSubidos()); else pSubidos(); } });
+    return;
+  }
+  const f = todos.find((x) => /pdf$/i.test(x.name) || x.type === "application/pdf");
   if (f) { e.preventDefault(); abrirArchivo(f); }
 });
 
@@ -121,7 +134,7 @@ async function abrirArchivo(file) {
     const m = await leerModelo(bytes, file.name);
     const id = nuevoId();
     await datos.guardarPDF(id, bytes);
-    E.m = m; E.id = id; E.deshacer = []; E.rehacer = []; E.sel = null; E.prueba = {}; E.fotos = {};
+    E.m = m; E.id = id; E.deshacer = []; E.rehacer = []; E.sel = null; E.prueba = {}; E.fotos = {}; limpiarDiseno();
     await guardarTrabajo();
     location.hash = "#/editar/" + id;
   } catch (err) { console.error(err); aviso(err.message?.includes("contraseña") ? err.message : "No se pudo abrir ese PDF"); }
@@ -131,9 +144,9 @@ async function abrirTrabajo(id) {
   if (!t) { E.m = null; return; }
   const m = await leerModelo(t.bytes, t.nombre);
   // lo editado se pone encima de lo leído
-  Object.assign(m, { items: t.modelo.items, links: t.modelo.links });
+  Object.assign(m, { items: t.modelo.items, links: t.modelo.links, diseno: t.modelo.diseno || {}, recursos: t.modelo.recursos || {} });
   Object.assign(m.info, t.modelo.info || {});
-  E.m = m; E.id = id; E.deshacer = []; E.rehacer = []; E.sel = null; E.prueba = {}; E.fotos = {};
+  E.m = m; E.id = id; E.deshacer = []; E.rehacer = []; E.sel = null; E.prueba = {}; E.fotos = {}; limpiarDiseno();
 }
 let tGuardar;
 function guardarTrabajo() {
@@ -141,16 +154,22 @@ function guardarTrabajo() {
   return new Promise((ok) => {
     tGuardar = setTimeout(async () => {
       const m = E.m; if (!m) return ok();
-      await datos.guardar({ id: E.id, nombre: m.nombre, cambiado: Date.now(), hojas: m.hojas.length, campos: m.items.length, modelo: { items: m.items, links: m.links, info: { quitarXfa: !!m.info.quitarXfa } } }).catch(() => {});
+      await datos.guardar({ id: E.id, nombre: m.nombre, cambiado: Date.now(), hojas: m.hojas.length, campos: m.items.length, modelo: { items: m.items, links: m.links, info: { quitarXfa: !!m.info.quitarXfa }, diseno: m.diseno, recursos: usados(m) } }).catch(() => {});
       ok();
     }, 400);
   });
 }
-async function soltarPDF() { if (E.pdf) { try { await E.pdf.destroy(); } catch {} E.pdf = null; } E.m = null; E.id = null; }
+async function soltarPDF() { if (E.pdf) { try { await destruir(E.pdf); } catch {} E.pdf = null; } E.m = null; E.id = null; limpiarDiseno(); }
 
 /* ---------- deshacer ---------- */
-const foto = () => JSON.stringify({ items: E.m.items, links: E.m.links, x: !!E.m.info.quitarXfa });
-function restaurar(s) { const o = JSON.parse(s); E.m.items = o.items; E.m.links = o.links; E.m.info.quitarXfa = o.x; if (E.sel && !buscar(E.sel)) E.sel = null; }
+const foto = () => JSON.stringify({ items: E.m.items, links: E.m.links, x: !!E.m.info.quitarXfa, d: E.m.diseno });
+function restaurar(s) {
+  const o = JSON.parse(s); const antes = E.m.diseno || {};
+  E.m.items = o.items; E.m.links = o.links; E.m.info.quitarXfa = o.x; E.m.diseno = o.d || {};
+  if (E.sel && !buscar(E.sel)) E.sel = null;
+  E.dsel = null;
+  for (const k of new Set([...Object.keys(antes), ...Object.keys(E.m.diseno)])) if (JSON.stringify(antes[k] || null) !== JSON.stringify(E.m.diseno[k] || null)) cambioDeHoja(+k);
+}
 /** Todo cambio pasa por acá: guarda cómo estaba para poder deshacer. */
 function cambiar(fn, { grupo = null, redibujar = true } = {}) {
   const ahora = Date.now();
@@ -191,13 +210,15 @@ function pEditor() {
     <div class="zoom"><button class="ico" id="menos" title="Alejar">−</button><button class="ico" id="mas" title="Acercar">+</button></div>
     <div class="pista oculto" id="pista"></div>
     <div class="selbar oculto" id="selbar"></div>
-    <nav class="herramientas" id="herramientas">${HERRAMIENTAS.map((h) => `<button class="herr ${E.herr === h.id ? "activa" : ""}" data-herr="${h.id}">${svgIco(h.ico)}<span>${h.nombre}</span></button>`).join("")}</nav>
+    <nav class="herramientas" id="herramientas">${E.probar ? "" : `<div class="modos"><button class="${E.modo === "campos" ? "activo" : ""}" data-modo="campos">Campos</button><button class="${E.modo === "diseno" ? "activo" : ""}" data-modo="diseno">Diseño</button></div>`}${E.modo === "diseno" && !E.probar ? HERR_DISENO : HERRAMIENTAS.map((h) => `<button class="herr ${E.herr === h.id ? "activa" : ""}" data-herr="${h.id}">${svgIco(h.ico)}<span>${h.nombre}</span></button>`).join("")}</nav>
   </section>`;
   $("#volver").onclick = () => { location.hash = "#/"; };
   $("#desh").onclick = deshacer; $("#reh").onclick = rehacer;
   $("#guardar").onclick = guardar;
   $("#revisar").onclick = () => pRevisar();
-  $("#probar").onclick = () => { E.probar = !E.probar; E.herr = "elegir"; E.sel = null; pEditor(); aviso(E.probar ? "Probá escribir y marcar. No se guarda." : "Listo para editar"); };
+  $$("[data-modo]").forEach((b) => (b.onclick = () => cambiarModo(b.dataset.modo)));
+  const bs = $("#herrSubidos"); if (bs) bs.onclick = () => pSubidos();
+  $("#probar").onclick = () => { E.probar = !E.probar; E.herr = "elegir"; E.sel = null; E.dsel = null; if (E.probar) E.modo = "campos"; pEditor(); aviso(E.probar ? "Probá escribir y marcar. No se guarda." : "Listo para editar"); };
   $("#menos").onclick = () => hacerZoom(1 / 1.25); $("#mas").onclick = () => hacerZoom(1.25);
   $$("[data-herr]").forEach((b) => (b.onclick = () => elegirHerramienta(b.dataset.herr)));
   armarHojas().then(() => $("#aviso").classList.add("oculto"));
@@ -211,7 +232,7 @@ function elegirHerramienta(h) {
 }
 function dibujarPista() {
   const p = $("#pista"); if (!p) return;
-  if (E.herr === "elegir" || E.probar) { p.classList.add("oculto"); return; }
+  if (E.herr === "elegir" || E.probar || E.modo === "diseno") { p.classList.add("oculto"); return; }
   const h = HERRAMIENTAS.find((x) => x.id === E.herr);
   const sel = buscar(E.sel);
   const grupo = E.herr === "opcion" && sel && sel.tipo === "opcion" ? `<span class="pista-g">Grupo: ${esc(sel.nombre)}</span><button class="chico" id="grupoNuevo">Grupo nuevo</button>` : "";
@@ -238,7 +259,7 @@ async function armarHojas() {
     if (!$("#hojas")) return;
   }
   calcularEscala();
-  cont.innerHTML = m.hojas.map((h, i) => { const [w, hh] = tamHoja(h); return `<div class="hoja" data-pag="${i}" style="width:${w * E.escala}px;height:${hh * E.escala}px"><div class="num">${i + 1}</div><canvas></canvas><div class="capa ${E.herr !== "elegir" ? "agregando" : ""}" data-pag="${i}"></div></div>`; }).join("");
+  cont.innerHTML = m.hojas.map((h, i) => { const [w, hh] = tamHoja(h); return `<div class="hoja" data-pag="${i}" style="width:${w * E.escala}px;height:${hh * E.escala}px"><div class="num">${i + 1}</div><canvas></canvas><div class="capa ${E.modo === "diseno" && !E.probar ? "disenando" : E.herr !== "elegir" ? "agregando" : ""}" data-pag="${i}"></div></div>`; }).join("");
   renderizadas.clear();
   observador?.disconnect();
   observador = new IntersectionObserver((ents) => {
@@ -246,6 +267,8 @@ async function armarHojas() {
   }, { root: cont, rootMargin: "800px 0px" });
   $$(".hoja", cont).forEach((h) => observador.observe(h));
   cont.onpointerdown = alApretar;
+  cont.onpointermove = (e) => { if (E.modo === "diseno" && !E.probar && !e.buttons) pasarPorEncima(e); };
+  if (tieneDiseno() || E.modo === "diseno") prepararDiseno();
 }
 function tamHoja(h) { const w = h.caja[2] - h.caja[0], hh = h.caja[3] - h.caja[1]; return h.rot % 180 ? [hh, w] : [w, hh]; }
 function calcularEscala() {
@@ -266,14 +289,23 @@ async function verHoja(i) {
   const div = $(`.hoja[data-pag="${i}"]`); if (!div || renderizadas.has(i)) return;
   renderizadas.set(i, true);
   dibujarCapa(i);
+  await pintarHoja(i);
+}
+const turnoPintar = new Map();
+async function pintarHoja(i) {
+  const div = $(`.hoja[data-pag="${i}"]`); if (!div) return;
+  const turno = (turnoPintar.get(i) || 0) + 1; turnoPintar.set(i, turno);
   try {
-    const page = await E.pdf.getPage(i + 1);
+    const page = await paginaVer(i);
+    if (turnoPintar.get(i) !== turno || !renderizadas.has(i)) return;
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const vp = page.getViewport({ scale: E.escala * dpr });
-    const c = div.querySelector("canvas");
-    if (!renderizadas.has(i)) return;
+    const c = document.createElement("canvas");
     c.width = Math.floor(vp.width); c.height = Math.floor(vp.height);
     await page.render({ canvasContext: c.getContext("2d"), canvas: c, viewport: vp, annotationMode: pdfjsLib.AnnotationMode.DISABLE }).promise;
+    if (turnoPintar.get(i) !== turno || !renderizadas.has(i)) return;
+    const viejo = div.querySelector("canvas"); if (viejo) viejo.replaceWith(c); else div.prepend(c);
+    div.querySelector(".fantasma-d")?.remove();
   } catch (e) { if (!/cancel/i.test(e?.message)) console.warn(e); }
 }
 function ocultarHoja(i) {
@@ -309,7 +341,7 @@ function dibujarCapa(i) {
   const capa = $(`.capa[data-pag="${i}"]`); if (!capa) return;
   const h = E.m.hojas[i];
   const its = E.m.items.filter((it) => it.pagina === i), ls = E.m.links.filter((l) => l.pagina === i);
-  capa.innerHTML = [...ls, ...its].map((o) => htmlCampo(o, h)).join("");
+  capa.innerHTML = [...ls, ...its].map((o) => htmlCampo(o, h)).join("") + (E.modo === "diseno" && !E.probar ? htmlCapaDiseno(i) : "");
   if (E.probar) prepararPrueba(capa);
 }
 function htmlCampo(o, h) {
@@ -353,6 +385,7 @@ function refrescarUno(o) {
 function puntoEn(capa, e) { const r = capa.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; }
 function alApretar(e) {
   if (E.probar || e.button > 0) return;
+  if (E.modo === "diseno") return apretarDiseno(e);
   const capa = e.target.closest(".capa"); if (!capa) return;
   const pag = +capa.dataset.pag, h = E.m.hojas[pag];
   const campoEl = e.target.closest(".campo"), tir = e.target.closest(".tirador");
@@ -480,7 +513,7 @@ function htmlAjustes(o) {
     h += `<div class="campo-aj"><span>Va a</span>${chips("tipoLink", [["web", "Una web"], ["pagina", "Otra hoja"], ["mail", "Un mail"]], o.tipo)}</div>`;
     if (o.tipo === "web") h += `<div class="campo-aj"><span>Dirección</span><input type="url" data-k="url" value="${esc(o.url)}" placeholder="www.ejemplo.com" inputmode="url"></div>${o.url ? `<button class="link-b" id="abrirLink">Probar el link ↗</button>` : ""}`;
     else if (o.tipo === "mail") h += `<div class="campo-aj"><span>Mail</span><input type="email" data-k="url" value="${esc(o.url)}" placeholder="nombre@mail.com"></div>`;
-    else if (o.tipo === "pagina") h += `<div class="campo-aj"><span>Hoja</span><div class="fila"><input type="number" min="1" max="${m.hojas.length}" data-k="irA" value="${o.irA != null ? o.irA + 1 : ""}" placeholder="Nº"><span class="pista-t">de ${m.hojas.length}</span>${o.irA != null ? `<button class="chico" id="irHoja">Ir a esa hoja</button>` : ""}</div></div>`;
+    else if (o.tipo === "pagina") h += `<div class="campo-aj"><span>Elegí la hoja${o.irA != null ? ` · <b>Hoja ${o.irA + 1}</b>` : ""}</span><div class="miniaturas">${m.hojas.map((hh, i) => { const [w, al] = tamHoja(hh); return `<button class="mini-h ${o.irA === i ? "activo" : ""}" data-hoja="${i}" style="aspect-ratio:${w}/${al}" title="Hoja ${i + 1}"><img alt=""><i>${i + 1}</i></button>`; }).join("")}</div>${o.irA != null ? `<button class="chico" id="irHoja">Ir a esa hoja</button>` : ""}</div>`;
     else h += `<p class="pista-t">Este link hace otra cosa (${esc(o.accion || "?")}). Si elegís adónde va, se reemplaza.</p>`;
   } else if (t === "otro") {
     h += `<p class="pista-t">Esta app no edita este campo. Se puede mover o borrar.</p>`;
@@ -538,6 +571,7 @@ function dibujarPanel() {
     $("#limpiarPrueba").onclick = () => { E.prueba = {}; E.fotos = {}; refrescar(); };
     bar.classList.add("oculto"); return;
   }
+  if (E.modo === "diseno") return panelDiseno(panel, bar);
   if (!o) {
     const m = E.m, cuenta = (t) => m.items.filter((i) => i.tipo === t).length;
     const res = [["texto", "textos"], ["casilla", "casillas"], ["opcion", "opciones"], ["lista", "listas"], ["foto", "fotos"]].filter(([t]) => cuenta(t)).map(([t, n]) => `<li><b>${cuenta(t)}</b> ${n}</li>`).join("");
@@ -599,6 +633,9 @@ function conectarAjustes(raiz, o, enVentana = false) {
   if (q("#otraOpcion")) q("#otraOpcion").onclick = () => otraOpcion(o);
   if (q("#abrirLink")) q("#abrirLink").onclick = () => window.open(normalizarURL(o.url), "_blank", "noopener");
   if (q("#irHoja")) q("#irHoja").onclick = () => { cerrarVentana(); irAHoja(o.irA); };
+  raiz.querySelectorAll("[data-hoja]").forEach((b) => (b.onclick = () => { poner("irA", +b.dataset.hoja + 1); tras(); }));
+  const mins = raiz.querySelector(".miniaturas");
+  if (mins) { conectarMiniaturas(mins); const a = mins.querySelector(".activo"); if (a) requestAnimationFrame(() => { mins.scrollTop = a.offsetTop - mins.offsetTop - 40; }); }
 }
 function dibujarPanelSiNoEscribe() { const a = document.activeElement; if (!a || !$("#panel")?.contains(a) || a.type === "checkbox" || a.tagName === "BUTTON") dibujarPanel(); }
 function actualizarSelbar(o) { const n = $("#selbar .selnom"); if (n) n.textContent = esLink(o) ? textoLink(o) : o.nombre || ""; }
@@ -734,6 +771,477 @@ function irACampo(o) {
   setTimeout(() => { verHoja(o.pagina); refrescar(); }, 350);
 }
 
+/* ---------- diseño: mover, borrar y cambiar lo que está dibujado ---------- */
+const HERR_DISENO = `<button class="herr" id="herrSubidos">${svgIco('<path d="M12 16V4M7 9l5-5 5 5"/><path d="M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/>')}<span>Subidos</span></button>`;
+const NOMBRE_EL = { texto: "Texto", forma: "Forma", imagen: "Imagen", grupo: "Ícono", subido: "Subido" };
+const destruir = (pdf) => { try { return (pdf?.loadingTask || pdf)?.destroy?.()?.catch?.(() => {}); } catch {} };
+const tieneDiseno = () => E.m && Object.values(E.m.diseno || {}).some(hayCambios);
+function limpiarDiseno() {
+  for (const v of E.vistas.values()) destruir(v.pdf);
+  E.vistas = new Map(); E.minis = new Map(); E.elems = new Map(); E.docLib = null; E.dsel = null; E.cargandoLib = null;
+}
+function usados(m) {
+  const ids = new Set();
+  for (const d of Object.values(m.diseno || {})) {
+    for (const a of d.a || []) ids.add(a.rec);
+    for (const c of Object.values(d.c || {})) if (c.texto?.letra?.startsWith("sub:")) ids.add(c.texto.letra.slice(4));
+  }
+  const r = {}; for (const id of ids) if (m.recursos?.[id]) r[id] = m.recursos[id];
+  return r;
+}
+async function prepararDiseno() {
+  if (E.docLib) return E.docLib;
+  if (!E.cargandoLib) E.cargandoLib = PDFDocument.load(E.m.bytes, { ignoreEncryption: true, updateMetadata: false, throwOnInvalidObject: false }).then((d) => (E.docLib = d));
+  return E.cargandoLib;
+}
+function elementos(i) {
+  if (!E.docLib) return [];
+  if (!E.elems.has(i)) { try { E.elems.set(i, analizar(E.docLib.getPage(i)).elementos); } catch (e) { console.warn(e); E.elems.set(i, []); } }
+  return E.elems.get(i);
+}
+const disenoDe = (i, crear = false) => { const d = E.m.diseno[i]; if (d || !crear) return d; return (E.m.diseno[i] = { c: {}, a: [] }); };
+/** Hoja para ver: la original o la armada con los cambios. */
+async function paginaVer(i) {
+  const d = E.m.diseno?.[i];
+  if (!hayCambios(d)) return E.pdf.getPage(i + 1);
+  await prepararDiseno();
+  const clave = JSON.stringify(d);
+  let v = E.vistas.get(i);
+  if (!v || v.clave !== clave) {
+    const bytes = await vistaHoja(PDFDocument, E.docLib, i, d, E.m.recursos);
+    const pdf = await pdfjsLib.getDocument({ ...OPC_PDF, data: bytes }).promise;
+    const viejo = E.vistas.get(i);
+    if (JSON.stringify(E.m.diseno?.[i]) !== clave) { destruir(pdf); return paginaVer(i); }
+    E.vistas.set(i, (v = { clave, pdf }));
+    if (viejo) setTimeout(() => destruir(viejo.pdf), 3000);
+  }
+  return v.pdf.getPage(1);
+}
+/** Algo cambió en la hoja: se vuelve a dibujar y se renuevan sus miniaturas. */
+function cambioDeHoja(i) {
+  E.minis.delete(i);
+  if (renderizadas.has(i)) pintarHoja(i);
+}
+async function cambiarModo(modo) {
+  if (modo === E.modo) return;
+  E.modo = modo; E.sel = null; E.dsel = null; E.herr = "elegir";
+  if (modo === "diseno") { aviso("Abriendo el diseño…"); await prepararDiseno(); E.subidos = await subidos.lista().catch(() => []); aviso("Tocá algo de la hoja para cambiarlo"); }
+  pEditor();
+}
+
+/* cajas en la hoja */
+function medidaLetra(e, c) {
+  const cual = letraParaTexto(e, c);
+  if (cual === "orig") return (l) => { const r = codificarOriginal(e.info, l); if (!r?.codes) return l.length * 0.5; return r.codes.reduce((a, k) => a + (e.info.anchos.has(k) ? e.info.anchos.get(k) : e.info.defecto) / 1000, 0); };
+  const fam = { serif: "Times New Roman", mono: "Courier New" }[cual] || "Arial";
+  const g = (medidaLetra.ctx ||= document.createElement("canvas").getContext("2d"));
+  g.font = `100px "${fam}"`;
+  return (l) => g.measureText(l).width / 100;
+}
+function cajaEl(i, e) {
+  const c = E.m.diseno?.[i]?.c?.[e.n];
+  let caja = e.caja;
+  if (c?.texto) caja = cajaTextoNuevo(e, c.texto, medidaLetra(e, c.texto));
+  if (c?.caja) { const M = matrizCaja(e.caja, c.caja); caja = [caja[0] * M[0] + M[4], caja[1] * M[3] + M[5], caja[2] * M[0] + M[4], caja[3] * M[3] + M[5]]; }
+  return caja;
+}
+const borrado = (i, n) => !!E.m.diseno?.[i]?.c?.[n]?.borrar;
+function cosasDe(i) {
+  const h = E.m.hojas[i], areaHoja = ancho(h.caja) * alto(h.caja);
+  const out = [];
+  for (const e of elementos(i)) {
+    if (borrado(i, e.n)) continue;
+    const caja = cajaEl(i, e);
+    const area = ancho(caja) * alto(caja);
+    if (area > areaHoja * 0.8 || (ancho(caja) < 0.5 && alto(caja) < 0.5)) continue;
+    out.push({ k: "e" + e.n, n: e.n, tipo: e.tipo, caja, area: Math.max(area, 4) });
+  }
+  for (const a of E.m.diseno?.[i]?.a || []) out.push({ k: "a" + a.id, a: a.id, tipo: "subido", caja: a.caja, area: 1, arriba: true });
+  return out;
+}
+function cosaEn(i, x, y) {
+  const tol = 3 / E.escala, h = E.m.hojas[i], grande = ancho(h.caja) * alto(h.caja) * 0.3, borde = 7 / E.escala;
+  const dentro = cosasDe(i).filter((c) => x >= c.caja[0] - tol && x <= c.caja[2] + tol && y >= c.caja[1] - tol && y <= c.caja[3] + tol)
+    // lo muy grande (fondos, recuadros) se toma desde el borde, así se puede arrastrar para elegir adentro
+    .filter((c) => c.area < grande || Math.min(x - c.caja[0], c.caja[2] - x, y - c.caja[1], c.caja[3] - y) < borde);
+  const sub = dentro.filter((c) => c.arriba).pop();
+  if (sub) return sub;
+  return dentro.sort((a, b) => a.area - b.area)[0] || null;
+}
+function seleccion() {
+  const s = E.dsel; if (!s) return [];
+  const todas = cosasDe(s.pag);
+  return s.ks.map((k) => todas.find((c) => c.k === k)).filter(Boolean);
+}
+const unir = (cajas) => cajas.length ? [Math.min(...cajas.map((c) => c[0])), Math.min(...cajas.map((c) => c[1])), Math.max(...cajas.map((c) => c[2])), Math.max(...cajas.map((c) => c[3]))] : null;
+function cajaPx(i, r) { return cajaPantalla(E.m.hojas[i], r); }
+function htmlCapaDiseno(i) {
+  let h = `<i class="encima oculto"></i>`;
+  if (!E.dsel || E.dsel.pag !== i) return h;
+  const sel = seleccion(); if (!sel.length) return h;
+  for (const c of sel) { const b = cajaPx(i, c.caja); h += `<i class="d-sel" style="left:${b.x}px;top:${b.y}px;width:${b.w}px;height:${b.h}px"></i>`; }
+  const B = unir(sel.map((c) => c.caja)), b = cajaPx(i, B);
+  const extra = E.dsel.conCampos === false ? 0 : (E.dsel.campos || []).length;
+  h += `<div class="d-grupo" style="left:${b.x}px;top:${b.y}px;width:${b.w}px;height:${b.h}px">${["x0y0", "x1y0", "x0y1", "x1y1"].map((k) => `<i class="tirador" data-esq="${k}"></i>`).join("")}<span class="etiqueta">${sel.length > 1 ? `${sel.length} cosas` : NOMBRE_EL[sel[0].tipo]}${extra ? ` + ${extra} ${extra > 1 ? "campos" : "campo"}` : ""}</span></div>`;
+  return h;
+}
+function pasarPorEncima(e) {
+  const capa = e.target.closest?.(".capa"); 
+  $$(".encima:not(.oculto)").forEach((x) => { if (!capa || !capa.contains(x)) x.classList.add("oculto"); });
+  if (!capa || e.target.closest(".d-grupo")) return;
+  const i = +capa.dataset.pag, h = E.m.hojas[i];
+  const q = aPDF(h, ...puntoEn(capa, e));
+  const c = cosaEn(i, ...q), m = capa.querySelector(".encima"); if (!m) return;
+  if (!c) { m.classList.add("oculto"); return; }
+  const b = cajaPx(i, c.caja);
+  Object.assign(m.style, { left: b.x + "px", top: b.y + "px", width: b.w + "px", height: b.h + "px" });
+  m.classList.remove("oculto");
+}
+/** Campos y links que quedan dentro de la caja (se mueven junto con el dibujo). */
+function camposDentro(i, B) {
+  const t = 2;
+  return [...E.m.items, ...E.m.links].filter((o) => o.pagina === i && o.rect[0] >= B[0] - t && o.rect[1] >= B[1] - t && o.rect[2] <= B[2] + t && o.rect[3] <= B[3] + t).map((o) => o.id);
+}
+
+function apretarDiseno(e) {
+  const capa = e.target.closest(".capa"); if (!capa) return;
+  const i = +capa.dataset.pag, h = E.m.hojas[i];
+  const p0 = puntoEn(capa, e), q0 = aPDF(h, ...p0);
+  const tir = e.target.closest(".tirador"), enGrupo = e.target.closest(".d-grupo");
+  let sel = E.dsel?.pag === i ? seleccion() : [];
+  if (!tir && !enGrupo) {
+    const c = cosaEn(i, ...q0);
+    if (c) {
+      if ((e.shiftKey || E.sumar) && E.dsel?.pag === i) { const ks = new Set(E.dsel.ks); ks.has(c.k) ? ks.delete(c.k) : ks.add(c.k); E.dsel = { pag: i, ks: [...ks], campos: [] }; refrescar(); return; }
+      E.dsel = { pag: i, ks: [c.k], campos: camposDentro(i, c.caja), conCampos: true }; sel = seleccion(); refrescar();
+    } else return marco(e, capa, i, p0, q0);
+  }
+  if (!sel.length) return;
+  e.preventDefault();
+  capa.setPointerCapture(e.pointerId);
+  const B0 = unir(sel.map((c) => c.caja));
+  const campos = (E.dsel.conCampos === false ? [] : E.dsel.campos || []).map(buscar).filter(Boolean);
+  const rects0 = campos.map((o) => [...o.rect]);
+  const libre = tir && sel.length === 1 && sel[0].tipo === "forma";
+  let movido = false, B1 = B0, ghost = null;
+  const grupo = capa.querySelector(".d-grupo"), b0 = cajaPx(i, B0);
+  const mover = (ev) => {
+    if (!movido && Math.hypot(ev.clientX - e.clientX, ev.clientY - e.clientY) < 4) return;
+    if (!movido) { movido = true; ghost = fantasmaDe(capa, i, b0); capa.querySelectorAll(".d-sel").forEach((x) => x.remove()); }
+    const q = aPDF(h, ...puntoEn(capa, ev));
+    if (tir) {
+      const k = tir.dataset.esq;
+      const ax = k[1] === "0" ? B0[2] : B0[0], ay = k[3] === "0" ? B0[3] : B0[1];
+      let w = Math.max(2, Math.abs(q[0] - ax)), hh = Math.max(2, Math.abs(q[1] - ay));
+      if (!libre) { const s = Math.max(w / ancho(B0), hh / alto(B0)); w = ancho(B0) * s; hh = alto(B0) * s; }
+      const x0 = q[0] < ax ? ax - w : ax, y0 = q[1] < ay ? ay - hh : ay;
+      B1 = [x0, y0, x0 + w, y0 + hh];
+    } else { const dx = q[0] - q0[0], dy = q[1] - q0[1]; B1 = [B0[0] + dx, B0[1] + dy, B0[2] + dx, B0[3] + dy]; }
+    const b = cajaPx(i, B1);
+    Object.assign(grupo.style, { left: b.x + "px", top: b.y + "px", width: b.w + "px", height: b.h + "px" });
+    if (ghost) Object.assign(ghost.style, { left: b.x + "px", top: b.y + "px", width: b.w + "px", height: b.h + "px" });
+  };
+  const soltar = () => {
+    capa.removeEventListener("pointermove", mover); capa.removeEventListener("pointerup", soltar); capa.removeEventListener("pointercancel", soltar);
+    if (!movido) {
+      const c = enGrupo && !tir ? cosaEn(i, ...q0) : null;
+      if (c && !(sel.length === 1 && sel[0].k === c.k)) { E.dsel = { pag: i, ks: [c.k], campos: camposDentro(i, c.caja), conCampos: true }; refrescar(); }
+      else if (window.innerWidth < 900 && enGrupo) abrirAjustesDiseno();
+      return;
+    }
+    const M = matrizCaja(B0, B1);
+    const ap = (r) => { const x0 = r[0] * M[0] + M[4], y0 = r[1] * M[3] + M[5], x1 = r[2] * M[0] + M[4], y1 = r[3] * M[3] + M[5]; return [Math.min(x0, x1), Math.min(y0, y1), Math.max(x0, x1), Math.max(y0, y1)]; };
+    cambiar(() => {
+      const d = disenoDe(i, true);
+      for (const c of sel) {
+        if (c.a) { const a = d.a.find((x) => x.id === c.a); if (a) a.caja = ap(a.caja); continue; }
+        const e0 = elementos(i)[c.n], cc = (d.c[c.n] ||= {});
+        // la caja guardada es la de lo original, movida igual que lo que se ve
+        cc.caja = ap(cc.caja || e0.caja);
+      }
+      campos.forEach((o, k) => { o.rect = ap(rects0[k]); if (!esLink(o)) o.aspecto = o.aspecto === "orig" && tir ? "nuevo" : o.aspecto; });
+    }, { redibujar: false });
+    cambioDeHoja(i); refrescar();
+  };
+  capa.addEventListener("pointermove", mover); capa.addEventListener("pointerup", soltar); capa.addEventListener("pointercancel", soltar);
+}
+/** Copia de lo que se ve, para arrastrarla mientras se mueve. */
+function fantasmaDe(capa, i, b) {
+  const div = capa.parentElement, cv = div.querySelector("canvas"); if (!cv || !cv.width) return null;
+  const k = cv.width / div.clientWidth;
+  const c = document.createElement("canvas"); c.className = "fantasma-d";
+  c.width = Math.max(1, Math.round(b.w * k)); c.height = Math.max(1, Math.round(b.h * k));
+  c.getContext("2d").drawImage(cv, b.x * k, b.y * k, b.w * k, b.h * k, 0, 0, c.width, c.height);
+  Object.assign(c.style, { left: b.x + "px", top: b.y + "px", width: b.w + "px", height: b.h + "px" });
+  div.insertBefore(c, capa);
+  return c;
+}
+/** Arrastrar en un lugar vacío elige todo lo que queda adentro. */
+function marco(e, capa, i, p0, q0) {
+  e.preventDefault();
+  capa.setPointerCapture(e.pointerId);
+  const f = document.createElement("div"); f.className = "fantasma marco"; capa.append(f);
+  let p1 = p0;
+  const mover = (ev) => { p1 = puntoEn(capa, ev); Object.assign(f.style, { left: Math.min(p0[0], p1[0]) + "px", top: Math.min(p0[1], p1[1]) + "px", width: Math.abs(p1[0] - p0[0]) + "px", height: Math.abs(p1[1] - p0[1]) + "px" }); };
+  const soltar = () => {
+    capa.removeEventListener("pointermove", mover); capa.removeEventListener("pointerup", soltar); capa.removeEventListener("pointercancel", soltar);
+    f.remove();
+    if (Math.hypot(p1[0] - p0[0], p1[1] - p0[1]) < 6) { if (E.dsel) { E.dsel = null; refrescar(); } return; }
+    const q1 = aPDF(E.m.hojas[i], ...p1);
+    const B = [Math.min(q0[0], q1[0]), Math.min(q0[1], q1[1]), Math.max(q0[0], q1[0]), Math.max(q0[1], q1[1])];
+    const ks = cosasDe(i).filter((c) => c.caja[0] >= B[0] && c.caja[1] >= B[1] && c.caja[2] <= B[2] && c.caja[3] <= B[3]).map((c) => c.k);
+    E.dsel = ks.length ? { pag: i, ks, campos: camposDentro(i, B), conCampos: true } : null;
+    refrescar();
+    if (!ks.length) aviso("No quedó nada adentro");
+  };
+  capa.addEventListener("pointermove", mover); capa.addEventListener("pointerup", soltar); capa.addEventListener("pointercancel", soltar);
+}
+
+/* panel */
+function panelDiseno(panel, bar) {
+  const sel = E.dsel ? seleccion() : [];
+  if (!sel.length) {
+    const hojas = Object.entries(E.m.diseno || {}).filter(([, d]) => hayCambios(d)).map(([k]) => +k);
+    panel.innerHTML = `<div class="panel-vacio"><b>Tocá algo de la hoja</b><p>Textos, íconos, formas e imágenes. Arrastrá en un lugar vacío para elegir varias cosas juntas, como un botón.</p><button class="btn ancho" id="pSubidos">Subidos</button>
+      ${hojas.length ? `<h3 class="sub-t">Hojas cambiadas</h3><div class="cambiadas">${hojas.map((k) => `<div class="cambiada"><button class="link-b" data-ir="${k}">Hoja ${k + 1}</button><button class="chico" data-limpiar="${k}">Como estaba</button></div>`).join("")}</div>` : ""}</div>`;
+    $("#pSubidos").onclick = () => pSubidos();
+    panel.querySelectorAll("[data-ir]").forEach((b) => (b.onclick = () => irAHoja(+b.dataset.ir)));
+    panel.querySelectorAll("[data-limpiar]").forEach((b) => (b.onclick = () => { const k = +b.dataset.limpiar; cambiar(() => { delete E.m.diseno[k]; }, { redibujar: false }); cambioDeHoja(k); refrescar(); aviso(`Hoja ${k + 1} como estaba`, { texto: "Deshacer", fn: deshacer }); }));
+    bar.classList.add("oculto"); E.sumar = false; return;
+  }
+  panel.innerHTML = htmlAjustesDiseno(sel);
+  conectarAjustesDiseno(panel, sel);
+  bar.innerHTML = `<span class="chip">${sel.length > 1 ? sel.length + " cosas" : NOMBRE_EL[sel[0].tipo]}</span><b class="selnom">${sel.length === 1 && sel[0].tipo === "texto" ? esc(textoDe(sel[0])) : ""}</b><button class="chico ${E.sumar ? "activo" : ""}" id="sbSumar">＋ Sumar</button><button class="chico" id="sbAjustes">Ajustes</button><button class="ico" id="sbBorrar" title="Borrar">${svgIco('<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>')}</button>`;
+  bar.classList.remove("oculto");
+  $("#sbAjustes").onclick = abrirAjustesDiseno; $("#sbBorrar").onclick = () => borrarSeleccion();
+  $("#sbSumar").onclick = () => { E.sumar = !E.sumar; refrescar(); aviso(E.sumar ? "Tocá más cosas para sumarlas" : "Listo"); };
+}
+function textoDe(c) { const e = elementos(E.dsel.pag)[c.n]; const cc = E.m.diseno?.[E.dsel.pag]?.c?.[c.n]; return cc?.texto?.t ?? e?.texto ?? ""; }
+function abrirAjustesDiseno() {
+  const sel = seleccion(); if (!sel.length) return;
+  ventana(`<div class="ventana-cab"><b>Ajustes</b><button class="ico" id="cerrarAj">✕</button></div><div id="ajustesV">${htmlAjustesDiseno(sel)}</div>`);
+  $("#cerrarAj").onclick = cerrarVentana;
+  conectarAjustesDiseno($("#ajustesV"), sel, true);
+}
+function htmlAjustesDiseno(sel) {
+  const i = E.dsel.pag, d = E.m.diseno?.[i] || { c: {}, a: [] };
+  const uno = sel.length === 1 ? sel[0] : null;
+  let h = `<div class="aj-cab"><span class="chip">${uno ? NOMBRE_EL[uno.tipo] : sel.length + " cosas"}</span></div>`;
+  if (uno?.tipo === "texto") {
+    const e = elementos(i)[uno.n], c = d.c[uno.n]?.texto || {};
+    const t = c.t ?? e.texto, letra = c.letra || "orig";
+    const faltan = letra === "orig" ? faltanEnOriginal(e.info, t) : [];
+    const letras = [...LETRAS_TEXTO, ...E.subidos.filter((s) => s.tipo === "letra").map((s) => ["sub:" + s.id, esc(s.nombre)])];
+    if (letra.startsWith("sub:") && !letras.some(([v]) => v === letra)) letras.push([letra, esc(E.m.recursos[letra.slice(4)]?.nombre || "Subida")]);
+    h += `<div class="campo-aj"><span>Texto</span><textarea rows="${Math.min(5, t.split("\n").length + 1)}" data-dk="t">${esc(t)}</textarea></div>`;
+    if (faltan == null) h += `<p class="pista-t">Esta letra no se puede volver a usar. Se escribe con otra.</p>`;
+    else if (faltan.length) h += `<p class="pista-t aviso-t">A esta letra le faltan: <b>${esc(faltan.join(" "))}</b>. Se escribe con otra parecida.</p>`;
+    h += `<div class="campo-aj"><span>Letra</span>${chips("dletra", letras, letra)}</div>`;
+    h += `<div class="campo-aj"><span>Tamaño</span><input type="number" class="corto" min="1" max="300" step="0.5" data-dk="tam" value="${+(c.tam || e.tamVisto).toFixed(1)}"></div>`;
+  }
+  if (uno && (uno.tipo === "texto" || uno.tipo === "forma")) h += `<div class="campo-aj"><span>Color</span>${colores("dcolor", d.c[uno.n]?.color || "")}</div>`;
+  h += `<div class="acciones-aj"><button class="btn" id="dCambiar">${uno?.tipo === "subido" ? "Cambiar por otro" : "Cambiar por algo subido"}</button>`;
+  if (uno?.tipo === "subido") h += `<button class="btn" id="dDup">Duplicar</button>`;
+  const hayCambio = sel.some((c) => c.n != null && d.c[c.n]);
+  if (hayCambio) h += `<button class="btn" id="dVolver">Como estaba</button>`;
+  h += `<button class="btn peligro" id="dBorrar">Borrar</button></div>`;
+  const campos = E.dsel.campos?.length || 0;
+  if (campos) h += interruptor("conCampos", `Mover también ${campos > 1 ? `los ${campos} campos y links` : "el campo o link"} de encima`, E.dsel.conCampos !== false);
+  h += `<p class="pista-t">Arrastralo para moverlo. Las esquinas lo agrandan. Con Shift + clic sumás más cosas.</p>`;
+  return h;
+}
+function conectarAjustesDiseno(raiz, sel, enVentana = false) {
+  const i = E.dsel.pag, uno = sel.length === 1 ? sel[0] : null;
+  const rehacerPanel = () => { if (enVentana) { const s = seleccion(); if (!s.length) return cerrarVentana(); $("#ajustesV").innerHTML = htmlAjustesDiseno(s); conectarAjustesDiseno($("#ajustesV"), s, true); } else dibujarPanelSiNoEscribe(); };
+  const ponerTexto = (k, v, grupo) => {
+    cambiar(() => {
+      const cc = (disenoDe(i, true).c[uno.n] ||= {}), e = elementos(i)[uno.n];
+      cc.texto ||= { t: e.texto };
+      if (k === "tam") { const n = parseFloat(v); if (n > 0) cc.texto.tam = n; }
+      else cc.texto[k] = v;
+      if (cc.texto.t === e.texto && !cc.texto.tam && (!cc.texto.letra || cc.texto.letra === "orig")) delete cc.texto;
+      if (!Object.keys(cc).length) delete disenoDe(i).c[uno.n];
+    }, { grupo: grupo ? "dt" + i + uno.n + k : null, redibujar: false });
+    cambioDeHoja(i); refrescar();
+  };
+  raiz.querySelectorAll("[data-dk]").forEach((inp) => {
+    const k = inp.dataset.dk;
+    let t; inp.oninput = () => { clearTimeout(t); t = setTimeout(() => ponerTexto(k, inp.value, true), 350); };
+    inp.onchange = () => { clearTimeout(t); ponerTexto(k, inp.value, true); rehacerPanel(); };
+  });
+  raiz.querySelectorAll('[data-set="dletra"]').forEach((b) => (b.onclick = () => { usarRecurso(b.dataset.v); ponerTexto("letra", b.dataset.v); rehacerPanel(); }));
+  const ponerColor = (v) => { cambiar(() => { const cc = (disenoDe(i, true).c[uno.n] ||= {}); cc.color = v; }, { redibujar: false }); cambioDeHoja(i); refrescar(); rehacerPanel(); };
+  raiz.querySelectorAll('[data-set="dcolor"]').forEach((b) => (b.onclick = () => ponerColor(b.dataset.v)));
+  raiz.querySelectorAll('[data-k="dcolor"]').forEach((inp) => (inp.onchange = () => ponerColor(inp.value)));
+  const cc = raiz.querySelector('[data-k="conCampos"]'); if (cc) cc.onchange = () => { E.dsel.conCampos = cc.checked; refrescar(); };
+  const q = (s) => raiz.querySelector(s);
+  if (q("#dCambiar")) q("#dCambiar").onclick = () => { if (enVentana) cerrarVentana(); pSubidos({ reemplazar: true }); };
+  if (q("#dBorrar")) q("#dBorrar").onclick = () => { if (enVentana) cerrarVentana(); borrarSeleccion(); };
+  if (q("#dVolver")) q("#dVolver").onclick = () => {
+    cambiar(() => { const d = disenoDe(i); for (const c of sel) if (c.n != null) delete d.c[c.n]; }, { redibujar: false });
+    E.dsel.ks = sel.map((c) => c.k); cambioDeHoja(i); refrescar(); rehacerPanel(); aviso("Como estaba", { texto: "Deshacer", fn: deshacer });
+  };
+  if (q("#dDup")) q("#dDup").onclick = () => {
+    const d = disenoDe(i, true), a = d.a.find((x) => x.id === uno.a); if (!a) return;
+    const n = { ...a, id: nuevoId(), caja: a.caja.map((v, k) => v + (k % 2 ? -10 : 10)) };
+    cambiar(() => d.a.push(n), { redibujar: false }); E.dsel = { pag: i, ks: ["a" + n.id], campos: [] }; cambioDeHoja(i); refrescar();
+  };
+}
+function borrarSeleccion() {
+  const sel = seleccion(); if (!sel.length) return;
+  const i = E.dsel.pag;
+  cambiar(() => {
+    const d = disenoDe(i, true);
+    for (const c of sel) {
+      if (c.a) d.a = d.a.filter((x) => x.id !== c.a);
+      else d.c[c.n] = { borrar: true };
+    }
+  }, { redibujar: false });
+  E.dsel = null; cambioDeHoja(i); refrescar();
+  aviso(sel.length > 1 ? `${sel.length} cosas borradas` : "Borrado", { texto: "Deshacer", fn: deshacer });
+}
+function tecladoDiseno(e, mod) {
+  const sel = seleccion(); if (!sel.length) return;
+  if (e.key === "Delete" || e.key === "Backspace") { e.preventDefault(); borrarSeleccion(); return; }
+  if (!e.key.startsWith("Arrow")) return;
+  e.preventDefault();
+  const i = E.dsel.pag, h = E.m.hojas[i], paso = e.shiftKey ? 10 : 1;
+  const B = unir(sel.map((c) => c.caja));
+  const [ax, ay] = aPantalla(h, B[0], B[1]);
+  const dd = { ArrowLeft: [-paso, 0], ArrowRight: [paso, 0], ArrowUp: [0, -paso], ArrowDown: [0, paso] }[e.key];
+  const p = aPDF(h, ax + dd[0] * E.escala, ay + dd[1] * E.escala), dx = p[0] - B[0], dy = p[1] - B[1];
+  const mv = (r) => [r[0] + dx, r[1] + dy, r[2] + dx, r[3] + dy];
+  const campos = (E.dsel.conCampos === false ? [] : E.dsel.campos || []).map(buscar).filter(Boolean);
+  cambiar(() => {
+    const d = disenoDe(i, true);
+    for (const c of sel) {
+      if (c.a) { const a = d.a.find((x) => x.id === c.a); if (a) a.caja = mv(a.caja); }
+      else { const cc = (d.c[c.n] ||= {}); cc.caja = mv(cc.caja || elementos(i)[c.n].caja); }
+    }
+    for (const o of campos) o.rect = mv(o.rect);
+  }, { grupo: "dmover" + i, redibujar: false });
+  refrescar(); clearTimeout(tecladoDiseno.t); tecladoDiseno.t = setTimeout(() => cambioDeHoja(i), 250);
+}
+
+/* subidos */
+function usarRecurso(clave) {
+  if (!clave?.startsWith?.("sub:")) return;
+  const id = clave.slice(4), s = E.subidos.find((x) => x.id === id);
+  if (s && !E.m.recursos[id]) { const { ver, fecha, ...r } = s; E.m.recursos[id] = r; }
+}
+function hojaVisible() {
+  const cont = $("#hojas"); if (!cont) return 0;
+  const medio = cont.scrollTop + cont.clientHeight / 2;
+  let mejor = 0, dist = Infinity;
+  $$(".hoja", cont).forEach((d) => { const c = d.offsetTop + d.offsetHeight / 2, x = Math.abs(c - medio); if (x < dist) { dist = x; mejor = +d.dataset.pag; } });
+  return mejor;
+}
+async function pSubidos({ reemplazar = false } = {}) {
+  E.subidos = await subidos.lista().catch(() => E.subidos);
+  const sel = reemplazar ? seleccion() : [];
+  const esTexto = sel.length === 1 && sel[0].tipo === "texto";
+  const tiles = await Promise.all(E.subidos.map(async (s) => {
+    const dentro = s.tipo === "letra" ? `<span class="aa" style="font-family:'${await subidos.cargarLetra(s)}'">Aa</span>` : `<img src="${s.ver}" alt="">`;
+    return `<div class="subido" data-s="${s.id}"><button class="subido-b" data-usar="${s.id}" title="${esc(s.nombre)}">${dentro}<small>${esc(s.nombre)}</small></button><button class="ico quitar" data-quitar="${s.id}" title="Quitar de Subidos">✕</button></div>`;
+  }));
+  const v = ventana(`<div class="ventana-cab"><b>${reemplazar ? "Cambiar por…" : "Subidos"}</b><button class="ico" id="cx">✕</button></div>
+    <button class="abrir chico-abrir" id="subir">${svgIco('<path d="M12 16V4M7 9l5-5 5 5"/><path d="M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/>')}<b>Subir</b><small>SVG, PNG, JPG o letras TTF y OTF</small></button>
+    ${tiles.length ? `<div class="subidos">${tiles.join("")}</div>` : `<p class="nota">Lo que subas queda acá para usarlo en cualquier PDF.</p>`}`, "ventana-subidos");
+  $("#cx").onclick = cerrarVentana;
+  $("#subir").onclick = () => elegirSubidos(() => pSubidos({ reemplazar }));
+  v.querySelectorAll("[data-usar]").forEach((b) => (b.onclick = () => {
+    const s = E.subidos.find((x) => x.id === b.dataset.usar); if (!s) return;
+    if (s.tipo === "letra") {
+      const t = E.dsel ? seleccion().filter((c) => c.tipo === "texto") : [];
+      if (!t.length) return aviso("Elegí un texto para usar esta letra");
+      cerrarVentana(); usarRecurso("sub:" + s.id);
+      const i = E.dsel.pag;
+      cambiar(() => { const d = disenoDe(i, true); for (const c of t) { const cc = (d.c[c.n] ||= {}); cc.texto ||= { t: elementos(i)[c.n].texto }; cc.texto.letra = "sub:" + s.id; } }, { redibujar: false });
+      cambioDeHoja(i); refrescar(); return;
+    }
+    cerrarVentana(); colocar(s, reemplazar ? seleccion() : []);
+  }));
+  v.querySelectorAll("[data-quitar]").forEach((b) => (b.onclick = async () => {
+    const s = E.subidos.find((x) => x.id === b.dataset.quitar); if (!s) return;
+    await subidos.borrar(s.id); E.subidos = E.subidos.filter((x) => x !== s);
+    b.closest(".subido").remove();
+    aviso("Quitado de Subidos", { texto: "Deshacer", fn: async () => { await subidos.guardar(s); pSubidos({ reemplazar }); } });
+  }));
+}
+function elegirSubidos(luego) {
+  const inp = document.createElement("input"); inp.type = "file"; inp.multiple = true; inp.accept = subidos.ACEPTA;
+  inp.onchange = () => subirArchivos([...inp.files]).then(luego); inp.click();
+}
+async function subirArchivos(files) {
+  let ok = 0; const mal = [];
+  for (const f of files.filter(subidos.esSubible)) {
+    aviso("Subiendo…");
+    try { const s = await subidos.leerArchivo(f); await subidos.guardar(s); ok++; } catch (e) { console.warn(e); mal.push(/TTF|PDF/.test(e.message) ? `${f.name}: ${e.message}` : `No se pudo subir ${f.name}`); }
+  }
+  E.subidos = await subidos.lista().catch(() => E.subidos);
+  aviso([ok ? (ok > 1 ? `${ok} subidos` : "Subido") : "", ...mal].filter(Boolean).join(" · "));
+  return ok;
+}
+/** Pone lo subido en la hoja, o en lugar de lo elegido. */
+function colocar(s, enLugarDe = []) {
+  const i = enLugarDe.length ? E.dsel.pag : hojaVisible(), h = E.m.hojas[i];
+  const prop = (s.w || 1) / (s.h || 1);
+  let caja;
+  if (enLugarDe.length) {
+    const B = unir(enLugarDe.map((c) => c.caja)), w = ancho(B), hh = alto(B);
+    const W = Math.min(w, hh * prop), H = W / prop;
+    caja = [B[0] + (w - W) / 2, B[1] + (hh - H) / 2, B[0] + (w + W) / 2, B[1] + (hh + H) / 2];
+  } else {
+    const W = s.tipo === "vector" ? ancho(h.caja) * 0.2 : Math.min(ancho(h.caja) * 0.3, (s.w || 200) * 0.75), H = W / prop;
+    const cx = (h.caja[0] + h.caja[2]) / 2, cy = (h.caja[1] + h.caja[3]) / 2;
+    caja = [cx - W / 2, cy - H / 2, cx + W / 2, cy + H / 2];
+  }
+  usarRecurso("sub:" + s.id);
+  const nuevo = { id: nuevoId(), rec: s.id, caja };
+  cambiar(() => {
+    const d = disenoDe(i, true);
+    for (const c of enLugarDe) { if (c.a) d.a = d.a.filter((x) => x.id !== c.a); else d.c[c.n] = { borrar: true }; }
+    d.a.push(nuevo);
+  }, { redibujar: false });
+  E.dsel = { pag: i, ks: ["a" + nuevo.id], campos: [] };
+  cambioDeHoja(i); refrescar();
+  if (!enLugarDe.length) irAHoja(i);
+}
+
+/* miniaturas de las hojas (para elegir adónde va un link) */
+const colaMinis = [];
+let haciendoMinis = false;
+function conectarMiniaturas(cont) {
+  const obs = new IntersectionObserver((ents) => {
+    for (const en of ents) if (en.isIntersecting) { obs.unobserve(en.target); pedirMini(+en.target.dataset.hoja, en.target.querySelector("img")); }
+  }, { root: cont.closest(".panel,.ventana") || null, rootMargin: "200px" });
+  cont.querySelectorAll("[data-hoja]").forEach((b) => obs.observe(b));
+}
+function pedirMini(i, img) {
+  if (E.minis.has(i)) { img.src = E.minis.get(i); return; }
+  colaMinis.push([i, img]);
+  if (!haciendoMinis) hacerMinis();
+}
+async function hacerMinis() {
+  haciendoMinis = true;
+  while (colaMinis.length) {
+    const [i, img] = colaMinis.shift();
+    if (!img.isConnected) continue;
+    if (!E.minis.has(i)) {
+      try {
+        const page = await paginaVer(i);
+        const vp0 = page.getViewport({ scale: 1 }), vp = page.getViewport({ scale: 180 / Math.max(vp0.width, vp0.height) });
+        const c = document.createElement("canvas"); c.width = Math.ceil(vp.width); c.height = Math.ceil(vp.height);
+        const g = c.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height);
+        await page.render({ canvasContext: g, canvas: c, viewport: vp, annotationMode: pdfjsLib.AnnotationMode.DISABLE }).promise;
+        E.minis.set(i, c.toDataURL("image/jpeg", 0.75));
+      } catch (e) { console.warn(e); continue; }
+    }
+    if (img.isConnected) img.src = E.minis.get(i);
+  }
+  haciendoMinis = false;
+}
+
 /* ---------- revisar y arreglar ---------- */
 function pRevisar() {
   const lista = revisar(E.m);
@@ -825,7 +1333,8 @@ document.addEventListener("keydown", (e) => {
   if (mod && e.key.toLowerCase() === "y" && !escribiendo) { e.preventDefault(); rehacer(); return; }
   if (mod && e.key.toLowerCase() === "s") { e.preventDefault(); guardar(); return; }
   if (escribiendo) return;
-  if (e.key === "Escape") { if (!$("#velo").classList.contains("oculto")) cerrarVentana(); else if (E.herr !== "elegir") elegirHerramienta("elegir"); else if (E.sel) { E.sel = null; refrescar(); } return; }
+  if (e.key === "Escape") { if (!$("#velo").classList.contains("oculto")) cerrarVentana(); else if (E.modo === "diseno") { if (E.dsel) { E.dsel = null; refrescar(); } } else if (E.herr !== "elegir") elegirHerramienta("elegir"); else if (E.sel) { E.sel = null; refrescar(); } return; }
+  if (E.modo === "diseno") return tecladoDiseno(e, mod);
   const o = buscar(E.sel); if (!o) return;
   if (e.key === "Delete" || e.key === "Backspace") { e.preventDefault(); borrar(o); }
   else if (mod && e.key.toLowerCase() === "d") { e.preventDefault(); duplicar(o); }
