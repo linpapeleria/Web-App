@@ -7,6 +7,7 @@ import { JUEGOS, GRUPOS_JUEGOS, RONDAS, Partida } from "./ojo.js";
 import { PLANTILLAS, CONSEJOS, vistaSVG, armarPDF } from "./cortar.js";
 import { coloresConLuz, paletaDe, esferaSVG } from "./color.js";
 import { NATIVO, guardarArchivo } from "./nativo.js";
+import { POSES, dibujarManiqui, espejar, ARTICULACIONES, copiarPose } from "./maniqui.js";
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -20,6 +21,7 @@ const fecha = (t) => new Date(t).toLocaleDateString("es-AR", { day: "numeric", m
 
 const HERRAMIENTAS = [
   { id: "cronometro", nombre: "Cronómetro de poses", ico: "⏱" },
+  { id: "maniqui", nombre: "Maniquí 3D", ico: "♟" },
   { id: "girar", nombre: "Girar formas", ico: "◇" },
   { id: "ojo", nombre: "Juegos de precisión", ico: "◎" },
   { id: "cortar", nombre: "Plantillas para cortar", ico: "✂" },
@@ -281,6 +283,7 @@ const volverDe = (q, def = "#/") => (q.get("ej") ? "#/ej/" + q.get("ej") : def);
 async function hCronometro(q) {
   const serie = (q.get("s") || "").split(",").map(Number).filter((t) => t > 0);
   let tiempo = serie[0] || +q.get("t") || 60, cantidad = serie.length || +q.get("n") || 10, sonido = localStorage.getItem("crono-sonido") !== "no";
+  let mirar = localStorage.getItem("crono-mirar") || "real", soloMias = localStorage.getItem("crono-mias") === "si";
   const ej = q.get("ej"), e = ejercicio(ej);
   const TIEMPOS = [30, 60, 120, 180, 300, 600, 1200], CANT = [1, 5, 10, 20];
   if (!TIEMPOS.includes(tiempo)) TIEMPOS.push(tiempo), TIEMPOS.sort((a, b) => a - b);
@@ -290,15 +293,23 @@ async function hCronometro(q) {
       <div class="contenido">${e ? `<p class="sub">${esc(e.titulo)}</p>` : ""}
         ${serie.length ? `<h2>Vueltas</h2><p class="pista">${serie.map(etq).join(", ")}. El tiempo baja en cada vuelta.</p>` : `<h2>Tiempo por pose</h2><div class="fila">${TIEMPOS.map((t) => `<button class="chico ${t === tiempo ? "activo" : ""}" data-t="${t}">${etq(t)}</button>`).join("")}</div>
         <h2>Cantidad</h2><div class="fila">${CANT.map((n) => `<button class="chico ${n === cantidad ? "activo" : ""}" data-n="${n}">${n}</button>`).join("")}</div>`}
-        <h2>Tus fotos (opcional)</h2>
-        <p class="pista">Si elegís fotos tuyas, va mostrando una por pose. Si no, mirá algo real y cambiá de ángulo en cada pose.</p>
-        <div class="fila"><button class="btn" id="cFotos">${estado.cronoFotos.length ? `${estado.cronoFotos.length} fotos · cambiar` : "Elegir fotos"}</button>${estado.cronoFotos.length ? `<button class="chico" id="cQuitar">Quitar</button>` : ""}</div>
+        <h2>Qué mirar</h2>
+        <div class="fila">${[["real", "Algo real"], ["fotos", "Mis fotos"], ["maniqui", "Maniquí 3D"]].map(([k, t]) => `<button class="chico ${mirar === k ? "activo" : ""}" data-m="${k}">${t}</button>`).join("")}</div>
+        ${mirar === "fotos" ? `<p class="pista">Va mostrando una foto tuya por pose.</p>
+        <div class="fila"><button class="btn" id="cFotos">${estado.cronoFotos.length ? `${estado.cronoFotos.length} fotos · cambiar` : "Elegir fotos"}</button>${estado.cronoFotos.length ? `<button class="chico" id="cQuitar">Quitar</button>` : ""}</div>`
+        : mirar === "maniqui" ? `<p class="pista">Una pose distinta en cada vuelta, desde un ángulo al azar. Arrastrá para girarlo.</p>
+        ${posesMias().length ? `<label class="chk"><input type="checkbox" id="cMias" ${soloMias ? "checked" : ""}><span>Solo mis poses (${posesMias().length})</span></label>` : ""}
+        <button class="chico" data-ir="#/h/maniqui">Ver y posar el maniquí</button>`
+        : `<p class="pista">Mirá algo real y cambiá de objeto o de ángulo en cada pose.</p>`}
+        <details class="mas-refs"><summary>Buscar referencias</summary><h2>Bases de poses</h2><div class="lista-ej">${listaLinks(BASES_POSES)}</div><h2>Bancos de fotos</h2><div class="lista-ej">${listaLinks(BANCOS_FOTOS)}</div></details>
         <label class="chk"><input type="checkbox" id="cSon" ${sonido ? "checked" : ""}><span>Sonido al cambiar</span></label>
         <button class="btn principal ancho grande" id="cEmpezar">Empezar</button>
       </div></section>`;
     $$("[data-t]").forEach((b) => b.onclick = () => { tiempo = +b.dataset.t; config(); });
     $$("[data-n]").forEach((b) => b.onclick = () => { cantidad = +b.dataset.n; config(); });
-    $("#cFotos").onclick = async () => { const fs = await elegirImagen({ varias: true }); if (!fs.length) return; estado.cronoFotos.forEach((u) => URL.revokeObjectURL(u)); estado.cronoFotos = fs.map((f) => URL.createObjectURL(f)); config(); };
+    $("#cMias")?.addEventListener("change", (ev) => { soloMias = ev.target.checked; localStorage.setItem("crono-mias", soloMias ? "si" : "no"); });
+    $$("[data-m]").forEach((b) => b.onclick = () => { mirar = b.dataset.m; localStorage.setItem("crono-mirar", mirar); config(); });
+    $("#cFotos")?.addEventListener("click", async () => { const fs = await elegirImagen({ varias: true }); if (!fs.length) return; estado.cronoFotos.forEach((u) => URL.revokeObjectURL(u)); estado.cronoFotos = fs.map((f) => URL.createObjectURL(f)); config(); });
     $("#cQuitar")?.addEventListener("click", () => { estado.cronoFotos.forEach((u) => URL.revokeObjectURL(u)); estado.cronoFotos = []; config(); });
     $("#cSon").onchange = (ev) => { sonido = ev.target.checked; localStorage.setItem("crono-sonido", sonido ? "si" : "no"); };
     $("#cEmpezar").onclick = correr;
@@ -307,7 +318,10 @@ async function hCronometro(q) {
   const pip = (f = 880, d = 0.18) => { if (!sonido) return; try { audio ||= new (window.AudioContext || window.webkitAudioContext)(); const o = audio.createOscillator(), g = audio.createGain(); o.frequency.value = f; g.gain.setValueAtTime(0.18, audio.currentTime); g.gain.exponentialRampToValueAtTime(0.001, audio.currentTime + d); o.connect(g).connect(audio.destination); o.start(); o.stop(audio.currentTime + d); } catch {} };
   const correr = async () => {
     let pose = 0, fin = 0, resto = tiempo * 1000, pausa = false, lock = null;
-    const fotos = [...estado.cronoFotos].sort(() => Math.random() - 0.5);
+    const fotos = mirar === "fotos" ? [...estado.cronoFotos].sort(() => Math.random() - 0.5) : [];
+    const poses = (soloMias && posesMias().length ? posesMias() : todasLasPoses()).sort(() => Math.random() - 0.5);
+    let giro = 0, alto = 8, cv = null, poseAct = null;
+    const pintar = () => cv && dibujarManiqui(cv, poseAct, giro, alto);
     try { lock = await navigator.wakeLock?.request("screen"); } catch {}
     app.innerHTML = `<section class="pantalla crono">
       <div class="crono-ref" id="cRef"></div>
@@ -315,7 +329,17 @@ async function hCronometro(q) {
       <div class="crono-bot"><button class="ico grande" id="cPau">❚❚</button><button class="ico grande" id="cSig">⏭</button><button class="ico grande" id="cFin">✕</button></div></div></section>`;
     const ref = $("#cRef");
     const mostrarPose = () => {
-      ref.innerHTML = fotos.length ? `<img src="${fotos[pose % fotos.length]}" alt="">` : serie.length ? `<div class="crono-grande">Vuelta ${pose + 1}</div><p>${pose ? "El mismo objeto, más rápido" : "Mirá algo real"}</p>` : `<div class="crono-grande">Pose ${pose + 1}</div><p>${pose ? "Cambiá de objeto o de ángulo" : "Mirá algo real"}</p>`;
+      if (mirar === "maniqui") {
+        const base = poses[pose % poses.length];
+        poseAct = Math.random() < 0.5 ? espejar(base) : base;
+        giro = Math.round(Math.random() * 360); alto = 4 + Math.round(Math.random() * 22);
+        ref.innerHTML = `<canvas class="maniqui" id="cMan" aria-label="${esc(base.nombre)}"></canvas>`;
+        cv = $("#cMan"); requestAnimationFrame(pintar);
+        let x0 = null, y0 = 0;
+        cv.onpointerdown = (ev) => { x0 = ev.clientX; y0 = ev.clientY; cv.setPointerCapture(ev.pointerId); };
+        cv.onpointermove = (ev) => { if (x0 === null) return; giro += (ev.clientX - x0) * 0.6; alto = Math.max(-30, Math.min(60, alto + (ev.clientY - y0) * 0.3)); x0 = ev.clientX; y0 = ev.clientY; pintar(); };
+        cv.onpointerup = cv.onpointercancel = () => { x0 = null; };
+      } else ref.innerHTML = fotos.length ? `<img src="${fotos[pose % fotos.length]}" alt="">` : serie.length ? `<div class="crono-grande">Vuelta ${pose + 1}</div><p>${pose ? "El mismo objeto, más rápido" : "Mirá algo real"}</p>` : `<div class="crono-grande">Pose ${pose + 1}</div><p>${pose ? "Cambiá de objeto o de ángulo" : "Mirá algo real"}</p>`;
       if (serie.length) tiempo = serie[pose];
       $("#cP").textContent = `${pose + 1} de ${cantidad}`; resto = tiempo * 1000; fin = performance.now() + resto;
     };
@@ -337,12 +361,119 @@ async function hCronometro(q) {
     $("#cSig").onclick = siguiente;
     $("#cFin").onclick = () => { pose = Math.max(pose, 0); terminar(); };
     mostrarPose(); const iv = setInterval(tic, 100); tic();
-    alSalirDe(() => { clearInterval(iv); lock?.release?.().catch(() => {}); });
+    const alCambiar = () => pintar(); window.addEventListener("resize", alCambiar);
+    alSalirDe(() => { clearInterval(iv); lock?.release?.().catch(() => {}); window.removeEventListener("resize", alCambiar); });
   };
   config();
 }
 
 // Girar formas
+// Maniquí 3D: ver, posar y guardar poses
+const MIAS = "maniqui-mias";
+const posesMias = () => { try { return JSON.parse(localStorage.getItem(MIAS) || "[]"); } catch { return []; } };
+const guardarMias = (l) => localStorage.setItem(MIAS, JSON.stringify(l));
+const todasLasPoses = () => [...POSES, ...posesMias().map((p) => ({ ...p, mia: true }))];
+const BASES_POSES = [
+  ["Line of Action", "https://line-of-action.com/", "Fotos de poses con cronómetro"],
+  ["PoseMyArt", "https://posemy.art/", "Maniquí 3D para posar en el navegador"],
+  ["Posemaniacs", "https://www.posemaniacs.com/tools/thirtyseconds", "Poses 3D de 30 segundos"],
+  ["SketchDaily", "https://www.sketchdaily.net/", "Poses, manos y caras con tiempo"],
+];
+const BANCOS_FOTOS = [
+  ["Unsplash", "https://unsplash.com/", "Fotos gratis de todo tipo"],
+  ["Pexels", "https://www.pexels.com/", "Fotos y videos gratis"],
+  ["Pixabay", "https://pixabay.com/", "Fotos gratis"],
+  ["Wikimedia Commons", "https://commons.wikimedia.org/", "Fotos y obras de dominio público"],
+];
+const listaLinks = (l) => l.map(([n, u, d]) => `<a class="fila-ej" href="${u}" target="_blank" rel="noopener"><div><b>${esc(n)}</b><small>${esc(d)}</small></div><i>↗</i></a>`).join("");
+
+function hManiqui(q) {
+  let lista = todasLasPoses(), i = Math.min(+q.get("p") || 0, lista.length - 1), giro = 30, alto = 8, espejo = false;
+  let posando = false, sel = "hombroD", edit = null, pasos = [], rehacer = [], borrada = null, pant = {};
+  const actual = () => (edit || (espejo ? espejar(lista[i]) : lista[i]));
+  app.innerHTML = `<section class="pantalla">${barra("Maniquí 3D", volverDe(q))}
+    <div class="contenido maniqui-pant"><p class="sub" id="mNom"></p>
+      <canvas class="maniqui" id="mCv" aria-label="Maniquí"></canvas>
+      <p class="pista" id="mPista"></p>
+      <div id="mCtl"></div>
+      <details class="mas-refs"><summary>Más referencias</summary>
+        <h2>Bases de poses</h2><div class="lista-ej">${listaLinks(BASES_POSES)}</div>
+        <h2>Bancos de fotos</h2><div class="lista-ej">${listaLinks(BANCOS_FOTOS)}</div>
+        <p class="pista">Se abren en el navegador. Usalas para mirar, no para calcar.</p>
+      </details>
+    </div></section>`;
+  const cv = $("#mCv");
+  const pintar = () => { pant = dibujarManiqui(cv, actual(), giro, alto, {}, posando ? sel : null) || {}; };
+  const nombre = () => { const p = lista[i]; $("#mNom").textContent = posando ? (edit.nombre ? "Posando · " + edit.nombre : "Pose nueva") : `${i + 1} de ${lista.length} · ${p.nombre}${p.mia ? " · tuya" : ""}`; };
+  const slider = (id, txt, v, min, max) => `<label class="desliz"><span>${txt}</span><input type="range" id="${id}" min="${min}" max="${max}" value="${Math.round(v)}"><b id="${id}v">${Math.round(v)}°</b></label>`;
+  const ctlVer = () => {
+    const p = lista[i];
+    $("#mPista").textContent = "Arrastrá para girarlo. Dibujalo desde un ángulo, después girá y dibujalo otra vez.";
+    $("#mCtl").innerHTML = `<div class="fila centrada"><button class="ico" id="mAnt" aria-label="Pose anterior">◀</button><button class="chico" id="mAzar">Otra al azar</button><button class="chico ${espejo ? "activo" : ""}" id="mEsp">Del otro lado</button><button class="ico" id="mSig" aria-label="Pose siguiente">▶</button></div>
+      <div class="fila centrada"><button class="btn" id="mPosar">${p.mia ? "✎ Cambiar esta pose" : "✎ Posar desde esta"}</button><button class="btn" id="mNueva">+ Pose nueva</button>${p.mia ? `<button class="chico peligro" id="mBorrar">Borrar</button>` : ""}</div>
+      ${borrada ? `<div class="aviso-linea">Borraste "${esc(borrada.pose.nombre)}". <button class="chico" id="mDesBorrar">Deshacer</button></div>` : ""}`;
+    $("#mAnt").onclick = () => { i = (i - 1 + lista.length) % lista.length; borrada = null; mostrar(); };
+    $("#mSig").onclick = () => { i = (i + 1) % lista.length; borrada = null; mostrar(); };
+    $("#mAzar").onclick = () => { let n; do n = Math.floor(Math.random() * lista.length); while (n === i && lista.length > 1); i = n; giro = Math.round(Math.random() * 360); alto = 4 + Math.round(Math.random() * 22); borrada = null; mostrar(); };
+    $("#mEsp").onclick = () => { espejo = !espejo; mostrar(); };
+    $("#mPosar").onclick = () => empezarPose(copiarPose(actual()), p.mia ? p.id : null);
+    $("#mNueva").onclick = () => empezarPose({ nombre: "" }, null);
+    $("#mBorrar")?.addEventListener("click", () => { const mias = posesMias(), k = mias.findIndex((m) => m.id === p.id); if (k < 0) return; borrada = { pose: mias[k], k }; mias.splice(k, 1); guardarMias(mias); lista = todasLasPoses(); i = Math.min(i, lista.length - 1); mostrar(); });
+    $("#mDesBorrar")?.addEventListener("click", () => { const mias = posesMias(); mias.splice(borrada.k, 0, borrada.pose); guardarMias(mias); lista = todasLasPoses(); i = lista.findIndex((x) => x.id === borrada.pose.id); borrada = null; mostrar(); });
+  };
+  let idEdit = null;
+  const empezarPose = (p, id) => { edit = p; idEdit = id; delete edit.mia; posando = true; pasos = []; rehacer = []; borrada = null; mostrar(); };
+  const ctlPosar = () => {
+    const r = edit[sel] || [0, 0, 0], nom = ARTICULACIONES.find((a) => a[0] === sel)[1];
+    $("#mPista").textContent = "Tocá una articulación del maniquí o elegila abajo. Arrastrá en vacío para girarlo.";
+    $("#mCtl").innerHTML = `<div class="fila partes">${ARTICULACIONES.map(([k, t]) => `<button class="chico ${k === sel ? "activo" : ""}" data-art="${k}">${t}</button>`).join("")}</div>
+      <h2>${esc(nom)}</h2>
+      ${slider("mX", "Adelante · atrás", r[0], -180, 180)}${slider("mY", "Girar", r[1], -180, 180)}${slider("mZ", "De costado", r[2], -180, 180)}
+      ${sel === "cadera" ? `<label class="desliz"><span>Subir · bajar</span><input type="range" id="mAlt" min="-80" max="40" value="${Math.round((edit.altura || 0) * 100)}"><b></b></label>` : ""}
+      <div class="fila"><button class="chico" id="mDes" ${pasos.length ? "" : "disabled"}>↶ Deshacer</button><button class="chico" id="mReh" ${rehacer.length ? "" : "disabled"}>↷ Rehacer</button><button class="chico" id="mCero">Enderezar ${esc(nom.toLowerCase())}</button></div>
+      <label class="campo"><span>Nombre</span><input id="mNomb" maxlength="40" value="${esc(edit.nombre || "")}" placeholder="Mi pose"></label>
+      <div class="fila"><button class="btn principal" id="mGuardar">${idEdit ? "Guardar cambios" : "Guardar pose"}</button>${idEdit ? `<button class="btn" id="mComoNueva">Guardar como nueva</button>` : ""}<button class="btn" id="mCancelar">Salir sin guardar</button></div>`;
+    $$("[data-art]").forEach((b) => b.onclick = () => { sel = b.dataset.art; mostrar(); });
+    let antes = null;
+    const mover = (k, ev) => { if (!antes) antes = copiarPose(edit); const v = [...(edit[sel] || [0, 0, 0])]; v[k] = +ev.target.value; edit[sel] = v; $("#" + ev.target.id + "v").textContent = v[k] + "°"; pintar(); };
+    const soltar = () => { if (antes) { pasos.push(antes); rehacer = []; antes = null; $("#mDes").disabled = false; $("#mReh").disabled = true; } };
+    ["mX", "mY", "mZ"].forEach((id, k) => { const el = $("#" + id); el.oninput = (ev) => mover(k, ev); el.onchange = soltar; });
+    $("#mAlt")?.addEventListener("input", (ev) => { if (!antes) antes = copiarPose(edit); edit.altura = +ev.target.value / 100; pintar(); });
+    $("#mAlt")?.addEventListener("change", soltar);
+    $("#mDes").onclick = () => { rehacer.push(copiarPose(edit)); edit = pasos.pop(); mostrar(); };
+    $("#mReh").onclick = () => { pasos.push(copiarPose(edit)); edit = rehacer.pop(); mostrar(); };
+    $("#mCero").onclick = () => { pasos.push(copiarPose(edit)); rehacer = []; delete edit[sel]; if (sel === "cadera") delete edit.altura; mostrar(); };
+    $("#mNomb").oninput = (ev) => { edit.nombre = ev.target.value; nombre(); };
+    const guardar = (comoNueva) => {
+      const mias = posesMias(), n = (edit.nombre || "").trim() || `Mi pose ${mias.length + 1}`;
+      const p = { ...copiarPose(edit), nombre: n };
+      if (idEdit && !comoNueva) { p.id = idEdit; const k = mias.findIndex((m) => m.id === idEdit); if (k >= 0) mias[k] = p; else mias.push(p); }
+      else { p.id = "m" + Date.now().toString(36); mias.push(p); }
+      guardarMias(mias); lista = todasLasPoses(); i = lista.findIndex((x) => x.id === p.id); posando = false; edit = null; espejo = false; mostrar();
+    };
+    $("#mGuardar").onclick = () => guardar(false);
+    $("#mComoNueva")?.addEventListener("click", () => guardar(true));
+    $("#mCancelar").onclick = () => { posando = false; edit = null; mostrar(); };
+  };
+  const mostrar = () => { nombre(); (posando ? ctlPosar : ctlVer)(); pintar(); };
+  let x0 = null, y0 = 0, movio = false;
+  cv.onpointerdown = (ev) => { x0 = ev.clientX; y0 = ev.clientY; movio = false; cv.setPointerCapture(ev.pointerId); };
+  cv.onpointermove = (ev) => { if (x0 === null) return; if (Math.abs(ev.clientX - x0) + Math.abs(ev.clientY - y0) > 2) movio = true; if (!movio) return; giro += (ev.clientX - x0) * 0.6; alto = Math.max(-30, Math.min(60, alto + (ev.clientY - y0) * 0.3)); x0 = ev.clientX; y0 = ev.clientY; pintar(); };
+  cv.onpointerup = (ev) => {
+    if (posando && !movio) { // tocar una articulación la elige
+      const b = cv.getBoundingClientRect(), x = ev.clientX - b.left, y = ev.clientY - b.top;
+      let mejor = null, dm = 28;
+      for (const [k] of ARTICULACIONES) { const c = pant[k]; if (!c) continue; const d = Math.hypot(c.x - x, c.y - y); if (d < dm) { dm = d; mejor = k; } }
+      if (mejor && mejor !== sel) { sel = mejor; mostrar(); }
+    }
+    x0 = null;
+  };
+  cv.onpointercancel = () => { x0 = null; };
+  const alCambiar = () => pintar(); window.addEventListener("resize", alCambiar);
+  alSalirDe(() => window.removeEventListener("resize", alCambiar));
+  mostrar();
+}
+
 async function hGirar(q) {
   estado.girar ||= consignaNueva();
   let visto = false, gx = 0, gy = 0;
@@ -555,7 +686,7 @@ async function hCortar(q) {
   pintar();
 }
 
-const HERR_PANTALLAS = { cortar: hCortar, cronometro: hCronometro, girar: hGirar, ojo: hOjo, memoria: hMemoria, valores: hValores, luz: hLuz, paleta: hPaleta };
+const HERR_PANTALLAS = { cortar: hCortar, cronometro: hCronometro, maniqui: hManiqui, girar: hGirar, ojo: hOjo, memoria: hMemoria, valores: hValores, luz: hLuz, paleta: hPaleta };
 
 /* ---------- arranque ---------- */
 if (!NATIVO && "serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("sw.js").catch(() => {});

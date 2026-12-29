@@ -156,6 +156,7 @@ body { overflow-y: auto; }
 .pantalla.crono { height: 100%; min-height: 0; background: #fff; }
 .crono-ref { flex: 1; min-height: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 12px; text-align: center; color: var(--suave); }
 .crono-ref img { max-width: 100%; max-height: 100%; object-fit: contain; border-radius: 10px; }
+.crono-ref canvas.maniqui { width: 100%; height: 100%; touch-action: none; cursor: grab; }
 .crono-grande { font-family: var(--display); font-size: 54px; color: var(--morado); }
 .crono-pie { flex: none; display: flex; align-items: center; gap: 14px; padding: 12px 18px calc(14px + env(safe-area-inset-bottom)); border-top: 1px solid var(--linea); background: var(--crema); }
 .crono-pie.solo { justify-content: space-between; }
@@ -213,3 +214,16 @@ body { overflow-y: auto; }
 .consejos li { margin: 4px 0; }
 a.btn { color: inherit; }
 .pista a { color: var(--morado); font-weight: 700; }
+.maniqui-pant canvas.maniqui { width: 100%; height: min(62vh, 520px); touch-action: none; cursor: grab; background: #fff; border: 1px solid var(--linea); border-radius: 16px; }
+.fila.centrada { justify-content: center; }
+.desliz { display: grid; grid-template-columns: 120px 1fr 48px; align-items: center; gap: 8px; margin: 6px 0; font-size: 14px; }
+.desliz b { font-size: 13px; color: var(--suave); text-align: right; font-weight: 600; }
+.campo { display: flex; flex-direction: column; gap: 4px; margin: 12px 0 8px; font-size: 13px; color: var(--suave); }
+.campo input { font: inherit; font-size: 15px; color: var(--tinta); padding: 10px 12px; border: 1px solid var(--linea); border-radius: 12px; background: #fff; }
+.chico.peligro { color: #B3412E; border-color: #E8C3BB; }
+.chico:disabled { opacity: .4; cursor: default; }
+.fila.partes { gap: 6px; margin-top: 8px; }
+.aviso-linea { margin-top: 10px; padding: 10px 14px; border-radius: 12px; background: var(--lila); font-size: 14px; display: flex; align-items: center; gap: 10px; justify-content: space-between; }
+.mas-refs { margin-top: 18px; border-top: 1px solid var(--linea); padding-top: 10px; }
+.mas-refs summary { cursor: pointer; font-weight: 700; color: var(--morado); padding: 6px 0; }
+a.fila-ej { color: inherit; text-decoration: none; }
