@@ -4662,13 +4662,30 @@ const loadImg = src => new Promise((ok, no) => { const i = new Image(); i.onload
    chiquitas del pulso se borran y la letra sale más prolija. Funciona con el lápiz de siempre:
    se toman los movimientos del dedo y se le pasan al lápiz ya suavizados. */
 {
-  const ST = { id: null, s: null };
+  // ST.s es la punta del trazo (suavizada) y ST.t donde está el dedo; un bucle por cuadro acerca la punta al dedo,
+  // así el trazo sigue avanzando aunque el dedo se quede quieto y termina justo donde lo levantas
+  const ST = { id: null, s: null, t: null, src: null, raf: 0 };
   const amount = () => Math.min(0.9, (R.toolPrefs.pen?.stab || 0) / 100);
   const fire = (type, src, x, y) => {
+    const tgt = src.target?.isConnected ? src.target : document.elementFromPoint(x, y) || container;
     const ev = new PointerEvent(type, { bubbles: true, cancelable: true, composed: true, clientX: x, clientY: y,
       screenX: src.screenX + (x - src.clientX), screenY: src.screenY + (y - src.clientY), pointerId: src.pointerId, pointerType: src.pointerType,
       isPrimary: src.isPrimary, pressure: src.pressure, buttons: src.buttons, button: src.button, width: src.width, height: src.height, tiltX: src.tiltX, tiltY: src.tiltY });
-    (src.target?.isConnected ? src.target : document.elementFromPoint(x, y) || container).dispatchEvent(ev);
+    // el lápiz de PDF.js usa offsetX/offsetY: algunos navegadores del celu los calculan mal en un toque armado
+    // (el trazo salía corrido del dedo), así que se sacan del toque de verdad
+    if (tgt === src.target) {
+      const r = tgt.getBoundingClientRect(), kx = r.width ? (tgt.offsetWidth || r.width) / r.width : 1, ky = r.height ? (tgt.offsetHeight || r.height) / r.height : 1;
+      try { Object.defineProperties(ev, { offsetX: { value: src.offsetX + (x - src.clientX) * kx }, offsetY: { value: src.offsetY + (y - src.clientY) * ky } }); } catch {}
+    }
+    tgt.dispatchEvent(ev);
+  };
+  const stopLoop = () => { cancelAnimationFrame(ST.raf); ST.raf = 0; };
+  const loop = () => {
+    ST.raf = 0;
+    if (ST.id == null || !ST.s || !ST.src) return;
+    const f = 1 - amount(), dx = ST.t[0] - ST.s[0], dy = ST.t[1] - ST.s[1];
+    if (Math.hypot(dx, dy) > 0.4) { ST.s = [ST.s[0] + dx * f, ST.s[1] + dy * f]; fire("pointermove", ST.src, ST.s[0], ST.s[1]); }
+    ST.raf = requestAnimationFrame(loop);
   };
   const down = new Set();
   window.addEventListener("pointerdown", e => { if (e.isTrusted) down.add(e.pointerId); }, true);
@@ -4676,26 +4693,24 @@ const loadImg = src => new Promise((ok, no) => { const i = new Image(); i.onload
   window.addEventListener("pointerdown", e => {
     if (!e.isTrusted || R.tool !== "pen" || !(amount() > 0) || R.toolPrefs.pen?.straight || !e.target.closest?.("#viewer .page")) return;
     // segundo dedo de verdad (zoom): no se estabiliza. Si quedó colgado un trazo viejo, se empieza de cero
-    if (ST.id != null && down.has(ST.id) && ST.id !== e.pointerId) { ST.id = null; ST.s = null; return; }
-    ST.id = e.pointerId; ST.s = [e.clientX, e.clientY];
+    if (ST.id != null && down.has(ST.id) && ST.id !== e.pointerId) { stopLoop(); ST.id = null; ST.s = null; return; }
+    stopLoop();
+    ST.id = e.pointerId; ST.s = [e.clientX, e.clientY]; ST.t = [e.clientX, e.clientY]; ST.src = e;
+    ST.raf = requestAnimationFrame(loop);
   }, true);
   window.addEventListener("pointermove", e => {
     if (!e.isTrusted || ST.id !== e.pointerId || !ST.s) return;
     e.stopImmediatePropagation(); e.preventDefault();
-    const a = amount(), list = e.getCoalescedEvents?.();
-    const raw = list?.length ? list : [e], step = Math.max(1, Math.ceil(raw.length / 6));
-    for (let i = 0; i < raw.length; i++) {
-      const c = raw[i];
-      ST.s = [ST.s[0] + (c.clientX - ST.s[0]) * (1 - a), ST.s[1] + (c.clientY - ST.s[1]) * (1 - a)];
-      if ((i + 1) % step === 0 || i === raw.length - 1) fire("pointermove", e, ST.s[0], ST.s[1]);
-    }
+    ST.t = [e.clientX, e.clientY]; ST.src = e;
   }, true);
   const end = e => {
     if (!e.isTrusted || ST.id !== e.pointerId) return;
-    const s = ST.s; ST.id = null; ST.s = null;
+    stopLoop();
+    const s = ST.s; ST.id = null; ST.s = null; ST.src = null;
     if (!s || e.type === "pointercancel") return;
-    // el último punto suavizado y después el levantar real: la herramienta cierra el trazo seguro
-    fire("pointermove", e, s[0], s[1]);
+    // la punta llega hasta donde levantaste el dedo y después pasa el levantar real: la herramienta cierra el trazo
+    const x = e.clientX, y = e.clientY, n = Math.min(8, Math.ceil(Math.hypot(x - s[0], y - s[1]) / 3));
+    for (let i = 1; i <= n; i++) fire("pointermove", e, s[0] + (x - s[0]) * i / n, s[1] + (y - s[1]) * i / n);
   };
   window.addEventListener("pointerup", end, true); window.addEventListener("pointercancel", end, true);
 }
