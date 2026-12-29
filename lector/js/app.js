@@ -4645,8 +4645,9 @@ const loadImg = src => new Promise((ok, no) => { const i = new Image(); i.onload
       const og = out.getContext("2d"); og.scale(k, k); og.translate(-L, -T);
       for (const [x, y, rot] of marks) drawGraffitiMark(og, p.style, x, y, s, p.color, img, rot);
       const file = new File([await new Promise(r => out.toBlob(r, "image/png"))], "grafiti.png", { type: "image/png" });
-      await addStampAt(file, +pg.dataset.pageNumber - 1, L / b.width, T / b.height, (Rr - L) / b.width, (B - T) / b.height);
+      const ed = await addStampAt(file, +pg.dataset.pageNumber - 1, L / b.width, T / b.height, (Rr - L) / b.width, (B - T) / b.height);
       R.ui?.unselectAll?.();
+      await stampShown(ed);
       if (R.tool === "graffiti") await setMode(ED.NONE);
       markDirty();
       } finally { done(); requestAnimationFrame(() => requestAnimationFrame(() => cv.remove())); }
@@ -4925,8 +4926,11 @@ async function pressCommit(pageIndex, st, aspect) {
   const og = out.getContext("2d"); og.translate(-L * PW, -T * PH);
   for (const s of ses.strokes) pressPaint(og, s, PW, PH);
   const file = new File([await new Promise(r => out.toBlob(r, "image/png"))], "trazo.png", { type: "image/png" });
-  if (ses.ed) { await setMode(ED.STAMP); try { R.ui.setSelected(ses.ed); await sleep(40); R.ui.delete(); } catch (err) { console.warn(err); } }
+  // primero se pone la imagen nueva y recién cuando se ve se saca la anterior: así los trazos de antes no desaparecen un rato
+  const old = ses.ed;
   ses.ed = await addStampAt(file, pageIndex, L, T, Rr - L, B - T);
+  await stampShown(ses.ed);
+  if (old) { try { R.ui.unselectAll?.(); R.ui.setSelected(old); await sleep(40); R.ui.delete(); } catch (err) { console.warn(err); } }
   try { let ed, n = 0; while (R.ui?.hasSelection && (ed = R.ui.firstSelectedEditor) && n++ < 500) R.ui.unselect(ed); } catch {}
   // la tanda entera cuenta como un solo "deshacer"
   const added = H.undo.splice(ses.hist);
@@ -5146,11 +5150,13 @@ function zbInput(cv) {
       if (Math.abs(dy) < Math.abs(dx) * 0.06) z = [z[0], a[1]]; else if (Math.abs(dx) < Math.abs(dy) * 0.06) z = [a[0], z[1]];
       g.clearRect(0, 0, b.width, b.height); draw(g, a[0], a[1], z[0], z[1]);
     };
-    const stop = () => { removeEventListener("pointermove", move); removeEventListener("pointerup", up); removeEventListener("pointercancel", up); cv.remove(); st = null; };
+    const stop = keep => { removeEventListener("pointermove", move); removeEventListener("pointerup", up); removeEventListener("pointercancel", up); if (!keep) cv.remove(); st = null; };
     const up = async ev => {
       if (ev.pointerId !== e.pointerId) return;
-      stop();
-      if (Math.hypot(z[0] - a[0], z[1] - a[1]) < 4) return;
+      if (Math.hypot(z[0] - a[0], z[1] - a[1]) < 4) { stop(); return; }
+      // la línea dibujada se queda a la vista hasta que la guardada ya se ve: antes desaparecía unos segundos
+      stop(true);
+      try {
       // el resaltado recto se hace con el resaltador de verdad: queda debajo de la tinta, sin taparla
       if (hl && await straightHighlight(pg, b, a, z, e.pointerType)) { markDirty(); return; }
       const pad = Math.max(lw, 8), L = Math.max(0, Math.min(a[0], z[0]) - pad), T = Math.max(0, Math.min(a[1], z[1]) - pad);
@@ -5158,10 +5164,12 @@ function zbInput(cv) {
       const k = Math.max(3, dpr), out = document.createElement("canvas"); out.width = Math.max(1, Math.ceil((Rr - L) * k)); out.height = Math.max(1, Math.ceil((B - T) * k));
       const og = out.getContext("2d"); og.scale(k, k); og.translate(-L, -T); draw(og, a[0], a[1], z[0], z[1]);
       const file = new File([await new Promise(r => out.toBlob(r, "image/png"))], "linea.png", { type: "image/png" });
-      await addStampAt(file, n - 1, L / b.width, T / b.height, (Rr - L) / b.width, (B - T) / b.height);
+      const ed = await addStampAt(file, n - 1, L / b.width, T / b.height, (Rr - L) / b.width, (B - T) / b.height);
       R.ui?.unselectAll?.();
+      await stampShown(ed);
       if (R.tool === tool) { await setMode(TOOL_MODE[tool]); applyToolParams(false); }
       markDirty();
+      } finally { requestAnimationFrame(() => requestAnimationFrame(() => cv.remove())); }
     };
     st = { stop };
     addEventListener("pointermove", move, { passive: false }); addEventListener("pointerup", up); addEventListener("pointercancel", up);
@@ -5255,6 +5263,15 @@ function perfectShape(pts) {
       const out = []; for (let i = 0; i <= 10; i++) { const a = rot + i * Math.PI / 5; const rr = i % 2 ? ri : ro; out.push([cx + rr * Math.cos(a), cy + rr * Math.sin(a)]); }
       return { kind: "estrella", pts: out };
     }
+  }
+  // rectángulo a mano: casi todo el trazo va pegado al borde de su caja y pasa cerca de las cuatro esquinas.
+  // Así se reconoce aunque las esquinas salgan redondeadas o el final se pase un poco del principio.
+  if (w > diag * 0.12 && h > diag * 0.12) {
+    const edge = ([x, y]) => Math.min(x - x0, x1 - x, y - y0, y1 - y);
+    const near = pts.filter(q => edge(q) < diag * 0.05).length / pts.length;
+    const box = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+    const hits = box.every(([bx, by]) => pts.some(([x, y]) => Math.hypot(x - bx, y - by) < diag * 0.1));
+    if (near >= 0.85 && hits) return { kind: "rectángulo", pts: [[x0, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0]] };
   }
   if (corners === 3) {
     const v = poly.slice(0, 3);
@@ -5750,6 +5767,14 @@ async function waitNewEditor(pageIndex, before) {
     await sleep(50);
   }
   return ed?.width ? ed : null;
+}
+/** Espera a que la imagen recién puesta ya se vea en la hoja (como mucho 2 segundos). */
+async function stampShown(ed) {
+  for (let i = 0; ed && i < 40; i++) {
+    const c = ed.div?.querySelector("canvas, img");
+    if (c && (c.width || c.naturalWidth) && c.getBoundingClientRect().width > 0) return;
+    await sleep(50);
+  }
 }
 function placeEditor(ed, x, y, w, h) {
   Object.assign(ed, { x, y, width: w, height: h });
