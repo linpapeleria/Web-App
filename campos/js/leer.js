@@ -288,6 +288,7 @@ export async function leerModelo(bytes, nombreArchivo) {
   info.linksOrig = links.map((l) => l.orig);
   for (const it of items) if (it.orig?.c && !info.widgets.includes(it.orig.c)) info.widgets.push(it.orig.c);
   return {
+    diseno: {}, recursos: {},
     nombre: nombreArchivo || "documento.pdf",
     bytes, hojas, items, links, info,
     titulo: doc.getTitle() || "",
