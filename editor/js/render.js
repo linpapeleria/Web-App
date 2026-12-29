@@ -3,6 +3,7 @@ import * as M from "./medios.js";
 import * as L from "./letras.js";
 import * as MV from "./movimiento.js";
 import * as C from "./color.js";
+import * as LT from "./lottie.js";
 import { duracionTotal as duracionDe } from "./proyecto.js";
 
 export const PRESETS = {
@@ -538,7 +539,8 @@ function dibujarTransicion(ctx, W, H, tr, t, obtenerFuente) {
 }
 
 /** Fuente para la vista previa: el reproductor del clip o la imagen. */
-export function fuenteVista(clip) {
+export function fuenteVista(clip, lt = 0) {
+  if (clip.tipo === "lottie") return LT.fuente(clip, lt);
   if (clip.tipo === "imagen") { const img = M.imagen(clip.medioId); return img ? { fuente: img, w: img.naturalWidth, h: img.naturalHeight } : null; }
   if (clip.tipo === "video") { const v = M.videoDe(clip); return v && v.readyState >= 2 ? { fuente: v, w: v.videoWidth, h: v.videoHeight } : null; }
   return null;

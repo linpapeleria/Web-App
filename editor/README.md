@@ -59,3 +59,8 @@ De terceros: [mp4-muxer](https://github.com/Vanilagy/mp4-muxer) (MIT), [mux.js](
 - Animación de letras (`clip.animTexto`: de a letra, palabra o renglón; al entrar, al salir y en bucle) y texto que recorta el video (`clip.recorte`: mostrar o agujero).
 - Seguir movimiento: busca la zona del clip en el video de abajo y guarda fotogramas clave (15 por segundo).
 - Borrar y juntar (ripple), Bajar con la voz (`clip.bajarConVoz`, ducking al exportar y en la vista previa) y grupos (`tipo: "grupo"` con `capas`, como una secuencia anidada).
+
+## Abrir proyectos de Adobe y Lottie
+- `js/adobe.js`: After Effects `.aep` (contenedor RIFX: composiciones, capas, tiempos, archivos usados, sólidos, textos, precomposiciones como grupos y fotogramas de posición, ancla, tamaño, giro y opacidad), Premiere `.prproj` (XML comprimido) y XML de Final Cut (xmeml). Formas, efectos, máscaras, expresiones, padres, cámaras y luces no se traen: la app lo dice al abrir. La lectura de `.aep` sigue el formato de lectores abiertos (aep-reader, aftereffects-aep-parser) y falta probarla con más archivos reales.
+- `js/lottie.js` + `vendor/lottie_canvas.min.js` (lottie-web 5.13, MIT): animaciones Lottie (Bodymovin) como clip, enteras o separadas en capas (`clip.soloCapas`).
+- Los archivos que usa el proyecto se buscan por nombre en la biblioteca; los que faltan se pueden subir en el momento.

@@ -15,6 +15,8 @@ import * as X from "./extras.js";
 import * as PK from "./packs.js";
 import { tomarPendientes } from "./al-editor.js";
 import * as C from "./color.js";
+import * as AD from "./adobe.js";
+import * as LT from "./lottie.js";
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, props = {}, ...hijos) => {
@@ -109,6 +111,7 @@ async function abrir(id) {
   if (!p) return aviso("No encontré ese proyecto");
   estado.proyecto = p; estado.sel = null; estado.t = 0; estado.deshacer = []; estado.rehacer = [];
   await M.cargarTodos(p);
+  if (JSON.stringify(p.pistas).includes('"tipo":"lottie"')) await LT.cargar().catch(() => aviso("No pude cargar el lector de animaciones"));
   $("inicio").classList.add("oculto"); $("editor").classList.remove("oculto");
   $("nombreProyecto").value = p.nombre;
   history.pushState({ editor: true }, "");
@@ -1018,7 +1021,7 @@ $("subirLut").onchange = async (e) => {
   let ultimo = "", mal = 0;
   for (const f of fs) { try { ultimo = await C.subirCube(f); } catch { mal++; } }
   const c = clipSel();
-  if (ultimo && c && (c.tipo === "video" || c.tipo === "imagen" || c.tipo === "ajuste")) cambio(() => { c.grade = c.grade || C.gradeVacio(); c.grade.lut = { id: ultimo, fuerza: 1 }; });
+  if (ultimo && c && ["video", "imagen", "ajuste", "lottie", "grupo"].includes(c.tipo)) cambio(() => { c.grade = c.grade || C.gradeVacio(); c.grade.lut = { id: ultimo, fuerza: 1 }; });
   else dibujarInspector();
   aviso(ultimo ? (mal ? `Listo · ${mal} no se pudieron leer` : "LUT listo") : "No pude leer ese .cube", 4000);
 };
@@ -1071,7 +1074,7 @@ function dibujarInspector() {
   if (String(estado.sel).startsWith("sub:")) return inspectorSub(cuerpo, +estado.sel.slice(4));
   const c = clipSel();
   if (!c) { $("inspTitulo").textContent = "Ajustes"; cuerpo.append(el("div", { class: "vacio" }, "Tocá un clip para editarlo.")); return; }
-  $("inspTitulo").textContent = { video: "Video", imagen: "Foto", audio: "Audio", texto: "Texto", censura: "Zona tapada", ajuste: "Capa de ajuste", grupo: "Grupo" }[c.tipo];
+  $("inspTitulo").textContent = { video: "Video", imagen: "Foto", audio: "Audio", texto: "Texto", censura: "Zona tapada", ajuste: "Capa de ajuste", grupo: "Grupo", lottie: "Animación" }[c.tipo];
   const visual = c.tipo !== "audio" && c.tipo !== "censura";
   if (c.tipo === "censura") {
     cuerpo.append(
@@ -1109,7 +1112,7 @@ function dibujarInspector() {
   }
   if (c.tipo === "grupo") cuerpo.append(grupo("Grupo", el("div", { class: "aviso-chico" }, `${(c.capas || []).reduce((n, k) => n + k.clips.length, 0)} clips adentro. Se mueve, se anima y se colorea como uno solo.`),
     el("button", { class: "btn ancho", onclick: () => desagrupar(c) }, "Desagrupar")));
-  if (c.tipo === "imagen" || c.tipo === "texto" || c.tipo === "ajuste" || c.tipo === "grupo") cuerpo.append(deslizador("Duración", c.dur, 0.3, 30, 0.1, v => v.toFixed(1) + " s", v => c.dur = v));
+  if (["imagen", "texto", "ajuste", "grupo", "lottie"].includes(c.tipo)) cuerpo.append(deslizador("Duración", c.dur, 0.3, 30, 0.1, v => v.toFixed(1) + " s", v => c.dur = v));
   if (visual) {
     if (c.tipo !== "texto" && c.tipo !== "ajuste" && c.tipo !== "grupo") cuerpo.append(grupo("Encuadre", segmentos([["llenar", "Llenar"], ["ajustar", "Entero"], ["borroso", "Fondo borroso"]], c.ajuste === "ajustar" && c.fondoBorroso ? "borroso" : c.ajuste, v => { c.ajuste = v === "llenar" ? "llenar" : "ajustar"; c.fondoBorroso = v === "borroso"; })));
     cuerpo.append(grupo("Espejar", el("div", { class: "fila" },
@@ -1153,7 +1156,7 @@ function dibujarInspector() {
       c.invertir ? el("div", { class: "aviso-chico" }, "En la vista previa se ve a saltos; el MP4 sale fluido. El sonido de este clip se silencia.") : null));
     cuerpo.append(grupo("", el("button", { class: "btn ancho", onclick: () => congelarCuadro(c) }, "Congelar este cuadro")));
   }
-  if (c.tipo === "video" || c.tipo === "imagen" || c.tipo === "ajuste" || c.tipo === "grupo") {
+  if (["video", "imagen", "ajuste", "grupo", "lottie"].includes(c.tipo)) {
     const { pista } = P.buscarClip(estado.proyecto, c.id);
     const previo = c.tipo !== "ajuste" && pista.clips.find(x => x !== c && (x.tipo === "video" || x.tipo === "imagen") && Math.abs(x.ini + x.dur - c.ini) < 0.05);
     if (previo) {
@@ -1174,7 +1177,7 @@ function dibujarInspector() {
       grupo("", segmentos([[false, "Adentro"], [true, "Afuera"]], !!m.invertir, v => m.invertir = v)));
     cuerpo.append(masc);
   }
-  if (c.tipo === "video" || c.tipo === "imagen" || c.tipo === "ajuste") {
+  if (["video", "imagen", "ajuste", "grupo", "lottie"].includes(c.tipo)) {
     if (!c.croma) c.croma = { activo: false, color: "#00b140", tol: 0.3, suave: 0.1 };
     const cr = c.croma;
     const croma = el("details", { class: "mas-ajustes", open: cr.activo }, el("summary", {}, "Chroma (sacar fondo verde o azul)"),
@@ -1241,7 +1244,7 @@ function cortarSel() {
     if (b.tipo === "grupo") for (const k of b.capas) k.clips = k.clips.filter(h => h.ini + h.dur > corte).map(h => ({ ...h, ini: h.ini - corte }));
     c.dur = corte; c.animSalida = ""; c.fadeOut = 0;
     b.ini = t; b.dur -= corte; b.animEntrada = ""; b.fadeIn = 0;
-    if (b.tipo === "video" || b.tipo === "audio") { b.entrada = MV.tiempoFuente(c, corte); if (c.rampa) { c.rampa = ""; b.rampa = ""; } }
+    if (b.tipo === "video" || b.tipo === "audio" || b.tipo === "lottie") { b.entrada = MV.tiempoFuente(c, corte); if (c.rampa) { c.rampa = ""; b.rampa = ""; } }
     if (c.claves?.length) {
       const enCorte = MV.valoresClave(c, corte);
       b.claves = [{ ...enCorte, t: 0, curva: "suave" }, ...c.claves.filter(k => k.t > corte).map(k => ({ ...k, t: k.t - corte }))];
@@ -1888,6 +1891,239 @@ document.addEventListener("keydown", (e) => {
   else if (k === "arrowleft") irA(estado.t - (e.shiftKey ? 1 : 1 / 30));
   else if (k === "home") irA(0);
 });
+
+/* ===================== Proyectos de Adobe y Lottie ===================== */
+function dialogo(titulo, ...hijos) {
+  const d = el("dialog", { class: "dialogo" }, el("h3", {}, titulo), ...hijos.filter(Boolean));
+  d.addEventListener("close", () => d.remove());
+  document.body.append(d); d.showModal(); return d;
+}
+const elegir = (titulo, opciones) => new Promise(ok => {
+  const d = dialogo(titulo, el("div", { class: "ck-lista" }, ...opciones.map((o, i) => el("button", { class: "ck-item", onclick: () => { d.close(); ok(i); } }, el("span", {}, o)))),
+    el("div", { class: "fila fin" }, el("button", { class: "chico", onclick: () => { d.close(); ok(-1); } }, "Cancelar")));
+});
+const sinExt = (n) => String(n || "").toLowerCase().replace(/\.[^.]+$/, "");
+/** Busca en la biblioteca los archivos que usa el proyecto; deja subir los que faltan. */
+async function enlazarArchivos(nombres) {
+  const unicos = [...new Set(nombres.filter(Boolean))];
+  if (!unicos.length) return new Map();
+  for (;;) {
+    const medios = await P.listarMedios();
+    const mapa = new Map();
+    for (const n of unicos) { const m = medios.find(x => x.nombre.toLowerCase() === n.toLowerCase()) || medios.find(x => sinExt(x.nombre) === sinExt(n)); if (m) mapa.set(n, m); }
+    const faltan = unicos.filter(n => !mapa.has(n));
+    if (!faltan.length) return mapa;
+    const r = await new Promise(ok => {
+      const inp = el("input", { type: "file", multiple: true, hidden: true, accept: "video/*,image/*,audio/*,.svg", onchange: async () => { const fs = [...inp.files]; d.close(); for (const f of fs) { try { aviso(`Subiendo ${f.name}…`, 0); await M.importar(f); } catch {} } aviso("Listo", 1200); ok("otra"); } });
+      const d = dialogo("Faltan archivos", el("div", { class: "aviso-chico" }, `El proyecto usa ${unicos.length} ${unicos.length === 1 ? "archivo" : "archivos"}. Tenés ${mapa.size}. Subí los que faltan (con el mismo nombre) o seguí sin ellos.`),
+        el("div", { class: "ck-lista" }, ...unicos.map(n => el("div", { class: "ck-item" }, el("span", {}, (mapa.has(n) ? "✓ " : "✗ ") + n)))),
+        inp, el("div", { class: "fila fin" }, el("button", { class: "chico", onclick: () => { d.close(); ok("seguir"); } }, "Seguir sin ellos"), el("button", { class: "btn", onclick: () => inp.click() }, "Subir los que faltan")));
+      d.addEventListener("cancel", () => ok("seguir"));
+    });
+    if (r === "seguir") return mapa;
+  }
+}
+function pistaNueva(p, tipo, nombre) {
+  const n = { id: P.uid(), tipo, nombre: String(nombre || (tipo === "visual" ? "Capa" : "Audio")).slice(0, 28), clips: [] };
+  if (tipo === "visual") { const ult = p.pistas.map(x => x.tipo).lastIndexOf("visual"); p.pistas.splice(ult + 1, 0, n); } else p.pistas.push(n);
+  return n;
+}
+function tipoClip(m) { return m.tipo === "video" ? "video" : m.tipo === "imagen" ? "imagen" : m.tipo === "audio" ? "audio" : null; }
+function mostrarInforme(titulo, traido, faltante) {
+  dialogo(titulo, el("div", { class: "aviso-chico" }, traido),
+    faltante.length ? el("div", {}, el("b", {}, "No se pudo traer:"), el("div", { class: "ck-lista" }, ...[...new Set(faltante)].slice(0, 40).map(t => el("div", { class: "ck-item" }, el("span", {}, t))))) : null,
+    el("div", { class: "fila fin" }, el("button", { class: "btn", onclick: (e) => e.target.closest("dialog").close() }, "Entendido")));
+}
+$("abrirAdobe").onchange = async (e) => {
+  const f = e.target.files[0]; e.target.value = ""; if (!f) return;
+  const tipo = AD.tipoAdobe(f);
+  try {
+    if (tipo === "lottie") return await abrirLottie(f);
+    if (tipo === "aep") return await abrirAep(f);
+    if (tipo === "prproj" || tipo === "xml") return await abrirPremiere(f, tipo);
+    if (tipo === "aepx") return aviso("Guardalo como .aep (Archivo › Guardar como › Guardar una copia) y abrilo acá.", 5000);
+    aviso("Ese archivo no es un proyecto de Adobe ni una animación Lottie.", 4000);
+  } catch (err) { console.error(err); aviso(err.message || "No pude abrir ese proyecto", 5000); }
+};
+async function medioLottie(f, json) {
+  await LT.cargar();
+  const blob = new Blob([JSON.stringify(json)], { type: "application/json" });
+  const m = { id: P.uid(), nombre: f.name, tipo: "lottie", dur: (json.op - json.ip) / json.fr, ancho: json.w, alto: json.h, blob, mini: null, creado: Date.now() };
+  // miniatura: un cuadro del medio
+  try {
+    const cv = document.createElement("canvas"); cv.width = json.w; cv.height = json.h;
+    const a = window.lottie.loadAnimation({ renderer: "canvas", loop: false, autoplay: false, animationData: JSON.parse(JSON.stringify(json)), rendererSettings: { context: cv.getContext("2d"), clearCanvas: true } });
+    a.goToAndStop(Math.floor((json.op - json.ip) / 2), true); m.mini = await M.miniatura(cv, json.w, json.h); a.destroy();
+  } catch {}
+  return M.registrar(m, json);
+}
+async function abrirLottie(f) {
+  const json = AD.leerLottie(await f.text());
+  const modo = await elegir("¿Cómo la querés?", ["Como una sola animación (se ve igual)", "Separada en capas (para mover, recolorear o cambiar el tiempo de cada una)"]);
+  if (modo < 0) return;
+  const m = await medioLottie(f, json);
+  const p = P.proyectoNuevo({ ancho: Math.round(json.w), alto: Math.round(json.h) }, json.nm || f.name.replace(/\.[^.]+$/, ""));
+  p.fps = Math.round(json.fr) || 30; p.fondo = "#000000";
+  const dur = (json.op - json.ip) / json.fr, faltan = [];
+  const base = { medioId: m.id, ajuste: "ajustar", entrada: 0 };
+  if (modo === 0) p.pistas[0].clips.push(P.clipBase("lottie", { ...base, ini: 0, dur }));
+  else {
+    p.pistas = p.pistas.filter(x => x.tipo === "audio");
+    const capas = LT.capasSeparables(json).reverse();
+    for (const c of capas) {
+      const pi = pistaNueva(p, "visual", c.nombre); pi.oculta = c.oculta;
+      const ini = (c.ip - json.ip) / json.fr, d = (c.op - c.ip) / json.fr;
+      if (d > 0) pi.clips.push(P.clipBase("lottie", { ...base, ini, dur: d, entrada: ini, soloCapas: c.inds }));
+    }
+  }
+  const sinImg = (json.assets || []).filter(a => a.p && !a.e && !String(a.p).startsWith("data:")).map(a => `Imagen "${a.p}": no viene adentro del .json. Exportala con "Incluir en JSON" (Bodymovin › Assets).`);
+  faltan.push(...sinImg);
+  await P.guardarProyecto(p); await abrir(p.id);
+  if (faltan.length) mostrarInforme("Animación abierta", "Se ve como en After. Lo que dice abajo no se pudo traer.", faltan);
+  else aviso(modo === 0 ? "Animación lista" : "Animación lista, separada en capas", 3000);
+}
+async function abrirPremiere(f, tipo) {
+  aviso("Leyendo el proyecto…", 0);
+  const secs = tipo === "prproj" ? await AD.leerPrproj(await f.arrayBuffer()) : AD.leerFcpXml(await f.text());
+  if (!secs.length) return aviso("No encontré secuencias con clips en ese archivo.", 4000);
+  let i = 0;
+  if (secs.length > 1) { i = await elegir("¿Qué secuencia abro?", secs.map(s => `${s.nombre} · ${s.pistas.reduce((n, p) => n + p.clips.length, 0)} clips`)); if (i < 0) return; }
+  const s = secs[i];
+  const mapa = await enlazarArchivos(s.pistas.flatMap(p => p.clips.map(c => c.archivo)));
+  const p = P.proyectoNuevo({ ancho: s.ancho, alto: s.alto }, s.nombre); p.fps = Math.round(s.fps) || 30;
+  p.pistas = [];
+  const faltan = [...s.avisos]; let n = 0, nv = 0, na = 0;
+  for (const pi0 of s.pistas) {
+    const pi = pistaNueva(p, pi0.tipo === "video" ? "visual" : "audio", pi0.tipo === "video" ? `Video ${++nv}` : `Audio ${++na}`);
+    for (const c of pi0.clips) {
+      const m = mapa.get(c.archivo); if (!m) { faltan.push(`${c.archivo}: falta el archivo`); continue; }
+      const t = tipoClip(m); if (!t) continue;
+      if (pi.tipo === "audio" && t !== "audio" && t !== "video") continue;
+      const clip = P.clipBase(pi.tipo === "audio" ? "audio" : t, { medioId: m.id, ini: +c.ini.toFixed(3), dur: +c.dur.toFixed(3), entrada: +c.entrada.toFixed(3), vel: c.vel || 1 });
+      if (pi.tipo === "visual" && t === "video") clip.vol = 0; // el sonido viene en su propia pista
+      if (c.velIgnorada) faltan.push(`${c.nombre}: el cambio de velocidad no se trae`);
+      pi.clips.push(clip); n++;
+    }
+  }
+  if (!p.pistas.some(x => x.tipo === "visual")) p.pistas.unshift({ id: P.uid(), tipo: "visual", nombre: "Video", clips: [] });
+  faltan.push("Efectos, transiciones, títulos y color de Premiere no se traen.");
+  await P.guardarProyecto(p); await abrir(p.id);
+  mostrarInforme("Proyecto de Premiere abierto", `Traje ${n} ${n === 1 ? "clip" : "clips"} con sus tiempos y cortes.`, faltan);
+}
+/* ---- After Effects ---- */
+async function abrirAep(f) {
+  aviso("Leyendo el proyecto de After…", 0);
+  const aep = AD.leerAep(await f.arrayBuffer());
+  const comps = aep.comps.filter(c => c.capas.length);
+  if (!comps.length) return aviso("No encontré composiciones con capas en ese proyecto.", 4000);
+  const usadas = new Set(comps.flatMap(c => c.capas.map(l => l.fuente)));
+  const orden = comps.slice().sort((a, b) => (usadas.has(a.id) ? 1 : 0) - (usadas.has(b.id) ? 1 : 0) || b.capas.length - a.capas.length);
+  let i = 0;
+  if (orden.length > 1) { i = await elegir("¿Qué composición abro?", orden.map(c => `${c.nombre} · ${c.ancho}×${c.alto} · ${c.dur.toFixed(1)} s · ${c.capas.length} capas`)); if (i < 0) return; }
+  const comp = orden[i], porId = new Map(aep.comps.map(c => [c.id, c]));
+  // archivos que se usan (también adentro de precomposiciones)
+  const nombres = [], visto = new Set();
+  const juntar = (c) => { if (visto.has(c.id)) return; visto.add(c.id); for (const l of c.capas) { const ft = aep.archivos.get(l.fuente); if (ft && !ft.solido && !ft.provisorio) nombres.push(base0(ft.ruta) || ft.nombre); const sub = porId.get(l.fuente); if (sub) juntar(sub); } };
+  juntar(comp);
+  const mapa = await enlazarArchivos(nombres);
+  const p = P.proyectoNuevo({ ancho: comp.ancho, alto: comp.alto }, comp.nombre); p.fps = Math.round(comp.fps) || 30;
+  p.fondo = "#" + comp.fondo.map(v => v.toString(16).padStart(2, "0")).join("");
+  p.pistas = p.pistas.filter(x => x.tipo === "audio");
+  const faltan = [], cuenta = { n: 0 };
+  const capas = await capasAep(comp, aep, porId, mapa, faltan, cuenta, 0);
+  for (const { clip, nombre, oculta, audio } of capas) { const pi = pistaNueva(p, audio ? "audio" : "visual", nombre); pi.oculta = oculta; pi.clips.push(clip); }
+  if (!p.pistas.some(x => x.tipo === "visual")) p.pistas.unshift({ id: P.uid(), tipo: "visual", nombre: "Video", clips: [] });
+  faltan.push("Para que se vea igual que en After (formas, efectos, máscaras), exportala con Bodymovin como Lottie (.json) y abrila acá.");
+  await P.guardarProyecto(p); await abrir(p.id);
+  mostrarInforme("Proyecto de After abierto", `Traje ${cuenta.n} ${cuenta.n === 1 ? "capa" : "capas"} de "${comp.nombre}" con sus tiempos y su movimiento (posición, tamaño, giro y opacidad).`, faltan);
+}
+const base0 = (r) => String(r || "").split(/[\\/]/).pop();
+async function solidoPng(ft) {
+  const w = Math.max(2, Math.min(4096, ft.ancho || 100)), h = Math.max(2, Math.min(4096, ft.alto || 100));
+  const cv = document.createElement("canvas"); cv.width = w; cv.height = h;
+  const g = cv.getContext("2d"); const [r, gg, b] = (ft.color || [1, 1, 1]).map(v => Math.round(Math.max(0, Math.min(1, v)) * 255));
+  g.fillStyle = `rgb(${r},${gg},${b})`; g.fillRect(0, 0, w, h);
+  const blob = await new Promise(ok => cv.toBlob(ok, "image/png"));
+  return M.importar(new File([blob], (ft.nombre || "Sólido") + ".png", { type: "image/png" }));
+}
+/** Convierte las capas de una composición en clips del editor (de abajo hacia arriba). */
+async function capasAep(comp, aep, porId, mapa, faltan, cuenta, nivel) {
+  const out = [], W = comp.ancho, H = comp.alto;
+  for (const l of comp.capas.slice().reverse()) {
+    const etiqueta = `"${l.nombre || "capa"}"`;
+    if (["camara", "luz", "3d"].includes(l.tipo)) { faltan.push(`${etiqueta}: cámaras, luces y 3D no se traen`); continue; }
+    if (l.tipo === "nula") continue;
+    if (l.tipo === "forma") { faltan.push(`${etiqueta}: capa de formas (usá Lottie para traerla igual)`); continue; }
+    const ini0 = l.inicio + l.entra * l.estiramiento, fin0 = l.inicio + (l.sale ?? comp.dur) * l.estiramiento;
+    const ini = Math.max(0, ini0), fin = Math.min(comp.dur, fin0);
+    if (!(fin > ini)) continue;
+    const ft = aep.archivos.get(l.fuente), sub = porId.get(l.fuente);
+    let clip = null, fw = W, fh = H, audio = false;
+    const comun = { ini: +ini.toFixed(3), dur: +(fin - ini).toFixed(3) };
+    if (l.tipo === "texto") {
+      clip = P.clipTexto({ ...comun, texto: l.texto?.texto || l.nombre || "Texto", tam: 90 });
+      if (l.texto?.fuente && L.todas().some(x => x.nombre === l.texto.fuente)) clip.fuente = l.texto.fuente;
+      else if (l.texto?.fuente) faltan.push(`${etiqueta}: la letra "${l.texto.fuente}" no está en el editor (podés subirla)`);
+      faltan.push(`${etiqueta}: el tamaño y la animación del texto de After no se traen`);
+    } else if (l.tipo === "ajuste") {
+      clip = P.clipAjuste(comun);
+      if (l.efectos.length) faltan.push(`${etiqueta}: capa de ajuste sin sus efectos (${l.efectos.join(", ")})`);
+    } else if (sub && nivel < 2) {
+      const hijos = await capasAep(sub, aep, porId, mapa, faltan, cuenta, nivel + 1);
+      const capas = hijos.filter(h => !h.audio).map(h => ({ nombre: h.nombre, clips: [{ ...h.clip, ini: +(h.clip.ini - (ini - ini0)).toFixed(3) }] }));
+      clip = P.clipBase("grupo", { ...comun, capas });
+      fw = sub.ancho; fh = sub.alto;
+      if (sub.ancho !== W || sub.alto !== H) faltan.push(`${etiqueta}: precomposición de otro tamaño (${sub.ancho}×${sub.alto}); revisá su lugar`);
+    } else if (ft?.solido) {
+      const m = await solidoPng(ft); clip = P.clipBase("imagen", { ...comun, medioId: m.id }); fw = m.ancho; fh = m.alto;
+    } else if (ft) {
+      const m = mapa.get(base0(ft.ruta) || ft.nombre);
+      if (!m) { faltan.push(`${etiqueta}: falta el archivo ${base0(ft.ruta) || ft.nombre}`); continue; }
+      const t = tipoClip(m); if (!t) continue;
+      clip = P.clipBase(t, { ...comun, medioId: m.id, entrada: +Math.max(0, (ini - l.inicio) / l.estiramiento).toFixed(3), vel: +(1 / (l.estiramiento || 1)).toFixed(4) });
+      fw = m.ancho || W; fh = m.alto || H; audio = t === "audio";
+    } else { faltan.push(`${etiqueta}: no encontré qué muestra`); continue; }
+    if (!audio && clip.tipo !== "ajuste") aplicarTransformacion(clip, l, { W, H, fw, fh, ini0: l.inicio, estir: l.estiramiento || 1, ini }, faltan, etiqueta);
+    if (l.padre) faltan.push(`${etiqueta}: sigue a otra capa (padre); se trae sin seguirla`);
+    if (l.efectos.length && clip.tipo !== "ajuste") faltan.push(`${etiqueta}: efectos (${l.efectos.join(", ")})`);
+    if (l.mascaras) faltan.push(`${etiqueta}: máscaras de After`);
+    if (l.mate) faltan.push(`${etiqueta}: recorte con otra capa (mate)`);
+    if (l.fusion) clip.fusion = { 4: "multiplicar", 6: "pantalla", 9: "superponer", 10: "luzSuave", 3: "oscurecer", 7: "aclarar", 5: "sumar", 16: "diferencia" }[l.fusion] || "";
+    out.push({ clip, nombre: l.nombre, oculta: !l.visible, audio }); cuenta.n++;
+  }
+  return out;
+}
+/** Posición, tamaño, giro y opacidad de After pasados a valores y fotogramas clave del editor. */
+function aplicarTransformacion(clip, l, { W, H, fw, fh, ini0, estir, ini }, faltan, etiqueta) {
+  const tr = AD.transformacion(l);
+  const esTexto = clip.tipo === "texto";
+  const valores = (tau) => {
+    const pos = tr.pos ? AD.valorEn(tr.pos, tau, [W / 2, H / 2]) : [AD.valorEn(tr.px, tau, [W / 2])[0], AD.valorEn(tr.py, tau, [H / 2])[0]];
+    const an = esTexto ? [0, 0] : AD.valorEn(tr.ancla, tau, [fw / 2, fh / 2]);
+    const es = AD.valorEn(tr.escala, tau, [100, 100]).map(v => v / 100);
+    const rot = AD.valorEn(tr.rot, tau, [0])[0], op = AD.valorEn(tr.opac, tau, [100])[0] / 100;
+    const th = rot * Math.PI / 180, dx = esTexto ? 0 : (fw / 2 - an[0]) * es[0], dy = esTexto ? 0 : (fh / 2 - an[1]) * es[1];
+    const cx = pos[0] + dx * Math.cos(th) - dy * Math.sin(th), cy = pos[1] + dx * Math.sin(th) + dy * Math.cos(th);
+    const k0 = Math.min(W / fw, H / fh);
+    const s = (Math.abs(es[0]) + Math.abs(es[1])) / 2;
+    return { x: cx / W, y: cy / H, escala: esTexto || clip.tipo === "grupo" ? s : s / k0, rot, opac: Math.max(0, Math.min(1, op)), espejoH: es[0] < 0, espejoV: es[1] < 0 };
+  };
+  if (!esTexto && clip.tipo !== "grupo") clip.ajuste = "ajustar";
+  // el segundo de la capa en el que empieza el clip
+  const tau0 = (ini - ini0) / estir;
+  const v0 = valores(tau0);
+  Object.assign(clip, { x: v0.x, y: v0.y, escala: v0.escala, rot: v0.rot, opac: v0.opac, espejoH: v0.espejoH, espejoV: v0.espejoV });
+  const props = [tr.pos, tr.px, tr.py, tr.ancla, tr.escala, tr.rot, tr.opac].filter(Boolean);
+  if (props.some(p => p.expresion)) faltan.push(`${etiqueta}: expresiones (no se ejecutan)`);
+  const tiempos = new Map();
+  for (const p of props) for (const k of p.claves) if (k.v) { const lt = (k.t - tau0) * estir; if (lt >= -0.001 && lt <= clip.dur + 0.001) { const q = +lt.toFixed(3); const prev = tiempos.get(q); tiempos.set(q, prev === "salto" || k.sale === 3 ? "salto" : prev === "suave" || k.sale === 2 ? "suave" : "lineal"); } }
+  if (!tiempos.size) return;
+  // que arranque y termine como en After, aunque las claves estén antes o después del clip
+  if (!tiempos.has(0)) tiempos.set(0, "lineal");
+  const ult = Math.max(...tiempos.keys());
+  if (ult < clip.dur - 0.01 && props.some(p => p.claves.some(k => (k.t - tau0) * estir > clip.dur))) tiempos.set(+clip.dur.toFixed(3), "lineal");
+  clip.claves = [...tiempos.entries()].sort((a, b) => a[0] - b[0]).map(([t, curva]) => { const v = valores(tau0 + t / estir); return { t: Math.max(0, Math.min(clip.dur, t)), curva, x: v.x, y: v.y, escala: v.escala, rot: v.rot, opac: v.opac }; });
+}
 
 /* ===================== Arranque ===================== */
 (async () => {

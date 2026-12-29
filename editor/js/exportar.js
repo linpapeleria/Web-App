@@ -2,6 +2,7 @@
 import * as M from "./medios.js";
 import * as R from "./render.js";
 import * as MV from "./movimiento.js";
+import * as LT from "./lottie.js";
 import { mezclar } from "./audio.js";
 import { duracionTotal, clipsPlanos } from "./proyecto.js";
 
@@ -43,6 +44,7 @@ function buscar(v, t) {
  */
 export async function exportar(proyecto, opciones = {}) {
   if (!window.VideoEncoder) throw new Error("Este navegador no puede armar videos. Probá con Chrome actualizado.");
+  if (JSON.stringify(proyecto.pistas).includes('"tipo":"lottie"')) await LT.cargar();
   const { Muxer, ArrayBufferTarget } = await import("../vendor/mp4-muxer.mjs");
   const prog = opciones.progreso || (() => {});
   const W = proyecto.ancho - proyecto.ancho % 2, H = proyecto.alto - proyecto.alto % 2, FPS = proyecto.fps || 30;
@@ -103,7 +105,8 @@ export async function exportar(proyecto, opciones = {}) {
         buscando.push(buscar(v, ts));
       }
       await Promise.all(buscando);
-      R.dibujarCuadro(ctx, proyecto, t, (c) => {
+      R.dibujarCuadro(ctx, proyecto, t, (c, lt) => {
+        if (c.tipo === "lottie") return LT.fuente(c, lt);
         if (c.tipo === "imagen") { const img = M.imagen(c.medioId); return img ? { fuente: img, w: img.naturalWidth, h: img.naturalHeight } : null; }
         const v = propios.get(c.id); return v ? { fuente: v, w: v.videoWidth, h: v.videoHeight } : null;
       });

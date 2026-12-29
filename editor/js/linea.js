@@ -77,7 +77,7 @@ export function crearLinea(opc) {
     d.className = `clip ${c.tipo}` + (estado.sel === c.id ? " sel" : "");
     d.style.left = t2x(c.ini) + "px"; d.style.width = Math.max(6, c.dur * pps) + "px";
     const m = M.ficha(c.medioId);
-    if (m && (c.tipo === "video" || c.tipo === "imagen")) { const u = M.miniUrl(m); if (u) d.style.backgroundImage = `url(${u})`; }
+    if (m && (c.tipo === "video" || c.tipo === "imagen" || c.tipo === "lottie")) { const u = M.miniUrl(m); if (u) d.style.backgroundImage = `url(${u})`; }
     d.innerHTML = `<span class="etq"></span><i class="borde izq"></i><i class="borde der"></i>`;
     d.querySelector(".etq").textContent = etiqueta(c);
     if (c.tipo === "audio") ondas(d, c);
@@ -174,7 +174,7 @@ export function crearLinea(opc) {
     el.setPointerCapture?.(e.pointerId);
     const x0 = e.clientX, orig = { ini: c.ini, dur: c.dur, entrada: c.entrada };
     const m = M.ficha(c.medioId);
-    const maxFuente = (c.tipo === "video" || c.tipo === "audio") && m ? m.dur : Infinity;
+    const maxFuente = (c.tipo === "video" || c.tipo === "audio" || c.tipo === "lottie") && m ? m.dur : Infinity;
     const lista = bordes(c.id);
     let movio = false, guardado = false;
     const mover = (ev) => {

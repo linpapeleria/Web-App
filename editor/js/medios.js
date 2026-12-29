@@ -85,9 +85,18 @@ export async function cargar(id) {
   const m = await P.leerMedio(id);
   if (!m) return null;
   const e = { meta: m, url: URL.createObjectURL(m.blob), img: null };
+  if (m.tipo === "lottie") { try { e.json = JSON.parse(await m.blob.text()); } catch { e.json = null; } }
   cache.set(id, e);
   return e;
 }
+/** Suma a la biblioteca un medio armado a mano (por ejemplo, una animación Lottie). */
+export async function registrar(m, json) {
+  await P.guardarMedio(m);
+  cache.set(m.id, { meta: m, url: URL.createObjectURL(m.blob), img: null, json });
+  return m;
+}
+export const lottieDe = (id) => cache.get(id)?.json || null;
+export { miniatura };
 export const ficha = (id) => cache.get(id)?.meta || null;
 export const urlDe = (id) => cache.get(id)?.url || null;
 export function miniUrl(m) { if (!m.mini) return null; if (!m._mini) m._mini = URL.createObjectURL(m.mini); return m._mini; }
