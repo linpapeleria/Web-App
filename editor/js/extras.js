@@ -29,7 +29,7 @@ export function detectarRitmo(buf, desde = 0, hasta = buf.duration) {
 }
 
 /* ---------- efectos guardados ---------- */
-export const CAMPOS_EFECTO = ["animEntrada", "durEntrada", "animSalida", "durSalida", "animBucle", "bucleVel", "claves", "filtro", "mascara", "brillo", "zoomLento", "trans", "rampa", "croma"];
+export const CAMPOS_EFECTO = ["animEntrada", "durEntrada", "animSalida", "durSalida", "animBucle", "bucleVel", "claves", "filtro", "mascara", "brillo", "zoomLento", "trans", "rampa", "croma", "grade"];
 export function sacarEfecto(c, nombre) {
   const e = { nombre, version: 1 };
   for (const k of CAMPOS_EFECTO) if (c[k] !== undefined && c[k] !== "" && c[k] !== null) e[k] = JSON.parse(JSON.stringify(c[k]));

@@ -3,7 +3,7 @@ import * as M from "./medios.js";
 import * as R from "./render.js";
 import * as MV from "./movimiento.js";
 import { mezclar } from "./audio.js";
-import { duracionTotal } from "./proyecto.js";
+import { duracionTotal, clipsPlanos } from "./proyecto.js";
 
 const CALIDAD = { alta: 0.22, media: 0.12, liviana: 0.06 }; // bits por pixel por cuadro
 
@@ -87,14 +87,15 @@ export async function exportar(proyecto, opciones = {}) {
       const esperas = [];
       const quietos = new Map(MV.congeladosEn(proyecto, t).map(x => [x.c.id, x.lt]));
       const enUso = (c) => c.tipo === "video" && ((t >= c.ini && t < c.ini + c.dur) || quietos.has(c.id));
-      for (const pi of proyecto.pistas) if (pi.tipo === "visual" && !pi.oculta) for (const c of pi.clips) {
+      const planos = clipsPlanos(proyecto).filter(x => x.pi.tipo === "visual" && !x.pi.oculta).map(x => x.c);
+      for (const c of planos) {
         if (!enUso(c)) continue;
         const v = videoExport(c);
         if (v.readyState < 1) esperas.push(new Promise(ok => v.addEventListener("loadedmetadata", ok, { once: true })));
       }
       await Promise.all(esperas);
       const buscando = [];
-      for (const pi of proyecto.pistas) if (pi.tipo === "visual" && !pi.oculta) for (const c of pi.clips) {
+      for (const c of planos) {
         if (!enUso(c)) continue;
         const v = videoExport(c);
         const lt = t >= c.ini && t < c.ini + c.dur ? t - c.ini : quietos.get(c.id);

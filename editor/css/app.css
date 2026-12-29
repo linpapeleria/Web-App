@@ -257,3 +257,17 @@ details.mas-ajustes summary { cursor: pointer; color: var(--suave); padding: 6px
 .filtro-biblio { margin: 10px 0 4px; }
 .medio .cat { position: absolute; left: 4px; top: 4px; background: rgba(0,0,0,.65); padding: 1px 5px; border-radius: 6px; font-size: 9px; color: #fff; }
 .medio.transicion { outline: 2px solid var(--profundo); outline-offset: -2px; }
+/* color profesional */
+.color-pro canvas.curva, .color-pro canvas.medidor { width: 100%; max-width: 320px; aspect-ratio: 1; border-radius: 10px; display: block; margin: 8px 0; touch-action: none; cursor: crosshair; }
+.color-pro canvas.medidor { aspect-ratio: 26 / 15; cursor: default; }
+.color-pro .ruedas { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.color-pro .rueda-box { display: flex; flex-direction: column; align-items: center; gap: 4px; font-size: 12px; color: var(--suave); }
+.color-pro canvas.rueda { width: 100%; max-width: 110px; aspect-ratio: 1; border-radius: 50%; touch-action: none; cursor: pointer; }
+.color-pro .rueda-box input[type=range] { width: 100%; }
+/* color profesional */
+.color-pro canvas.curva, .color-pro canvas.medidor { width: 100%; max-width: 320px; aspect-ratio: 1; border-radius: 10px; display: block; margin: 8px 0; touch-action: none; cursor: crosshair; }
+.color-pro canvas.medidor { aspect-ratio: 26 / 15; cursor: default; }
+.color-pro .ruedas { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.color-pro .rueda-box { display: flex; flex-direction: column; align-items: center; gap: 4px; font-size: 12px; color: var(--suave); }
+.color-pro canvas.rueda { width: 100%; max-width: 110px; aspect-ratio: 1; border-radius: 50%; touch-action: none; cursor: pointer; }
+.color-pro .rueda-box input[type=range] { width: 100%; }

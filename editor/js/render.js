@@ -2,6 +2,8 @@
 import * as M from "./medios.js";
 import * as L from "./letras.js";
 import * as MV from "./movimiento.js";
+import * as C from "./color.js";
+import { duracionTotal as duracionDe } from "./proyecto.js";
 
 export const PRESETS = {
   "": { nombre: "Ninguno" },
@@ -18,6 +20,8 @@ export const PRESETS = {
   vivo: { nombre: "Vivo", saturacion: 0.5, contraste: 0.1, brillo: 0.03 },
 };
 export const FUSIONES = { "": ["Normal", "source-over"], pantalla: ["Pantalla (saca el negro)", "screen"], sumar: ["Sumar luz", "lighter"], multiplicar: ["Multiplicar (saca el blanco)", "multiply"], superponer: ["Superponer", "overlay"], luzSuave: ["Luz suave", "soft-light"], aclarar: ["Aclarar", "lighten"], oscurecer: ["Oscurecer", "darken"], sobreexponer: ["Sobreexponer", "color-dodge"], diferencia: ["Diferencia", "difference"], color: ["Color", "color"] };
+export const ANIM_TEXTO = { "": "Ninguna", aparecer: "Aparecer", subir: "Subir", bajar: "Bajar", pop: "Pop", rebote: "Rebote", caer: "Caer", girar: "Girar", zoomGrande: "Desde grande", desenfocar: "Desenfoque", estirar: "Estirar", escribir: "Máquina con cursor" };
+export const BUCLE_TEXTO = { "": "Ninguno", onda: "Onda", saltar: "Saltitos", temblor: "Temblor", latido: "Latido", balanceo: "Balanceo", arcoiris: "Arcoíris" };
 export const ANIMACIONES = { "": "Ninguna", aparecer: "Aparecer", zoom: "Zoom", zoomGrande: "Zoom desde grande", subir: "Subir", bajar: "Bajar", izquierda: "Desde la izquierda", derecha: "Desde la derecha", pop: "Pop", rebote: "Rebote", caer: "Caer", estirar: "Estirar", girar: "Girar", vuelta: "Vuelta entera", desenfocar: "Desenfoque", flash: "Destello", maquina: "Máquina de escribir" };
 
 function valoresFiltro(f) {
@@ -71,6 +75,7 @@ export function estadoAnim(clip, lt) {
   const junta = (a, b) => ({ opac: a.opac * b.opac, esc: a.esc * b.esc, dx: a.dx + b.dx, dy: a.dy + b.dy, rot: a.rot + b.rot, letras: Math.min(a.letras ?? 1, b.letras ?? 1), blur: Math.max(a.blur || 0, b.blur || 0), flash: Math.max(a.flash || 0, b.flash || 0), escX: (a.escX ?? 1) * (b.escX ?? 1) });
   if (clip.animSalida && resta < dSal) a = junta(a, animar(clip.animSalida, resta / dSal, true));
   if (clip.animBucle) a = junta(a, MV.bucle(clip.animBucle, lt, clip.bucleVel || 1));
+  if (clip.sacudida?.fuerza) a = junta(a, MV.sacudida(clip.sacudida, lt));
   return a;
 }
 
@@ -143,7 +148,8 @@ function dibujarVisual(ctx, W, H, clip, fuente, sw, sh, lt) {
     ctx.filter = `blur(${28 * W / 1080}px) brightness(0.85)`;
     ctx.drawImage(fuente, (W - bw) / 2, (H - bh) / 2, bw, bh); ctx.restore();
   }
-  const conCapa = f.temperatura || f.vineta || f.grano || masc || a.flash || clip.brillo;
+  const grade = C.activo(clip.grade) ? clip.grade : null;
+  const conCapa = f.temperatura || f.vineta || f.grano || masc || a.flash || clip.brillo || grade;
   ctx.save();
   ctx.globalAlpha = Math.max(0, Math.min(1, clip.opac * a.opac));
   if (clip.fusion && FUSIONES[clip.fusion]) ctx.globalCompositeOperation = FUSIONES[clip.fusion][1];
@@ -159,6 +165,7 @@ function dibujarVisual(ctx, W, H, clip, fuente, sw, sh, lt) {
     g.filter = cssFiltro(f, W / 1080);
     g.drawImage(fuente, 0, 0, cw, ch);
     g.filter = "none";
+    if (grade) { const res = C.aplicar(cv, cw, ch, grade); if (res !== cv) { g.globalCompositeOperation = "copy"; g.drawImage(res, 0, 0, cw, ch); g.globalCompositeOperation = "source-over"; } }
     if (f.temperatura) {
       g.globalCompositeOperation = "soft-light";
       g.globalAlpha = Math.min(1, Math.abs(f.temperatura) * 0.9);
@@ -239,6 +246,9 @@ function dibujarTexto(ctx, W, H, clip, lt) {
   ctx.textBaseline = "middle";
   ctx.textAlign = clip.alinear || "center";
   const ax = clip.alinear === "left" ? -ancho / 2 : clip.alinear === "right" ? ancho / 2 : 0;
+  const at = clip.animTexto;
+  const porPartes = at && (at.tipo || at.bucle);
+  const unidades = porPartes ? partesTexto(ctx, completas, at.unidad || "letra") : null;
   completas.forEach((l, i) => {
     const y = -total / 2 + alto * (i + 0.5);
     const w = ctx.measureText(l).width;
@@ -247,11 +257,74 @@ function dibujarTexto(ctx, W, H, clip, lt) {
       const x0 = clip.alinear === "left" ? ax : clip.alinear === "right" ? ax - w : -w / 2;
       cajaRedondeada(ctx, x0 - px * 0.3, y - alto / 2, w + px * 0.6, alto, px * 0.22);
     }
+    if (porPartes) return;
     const t = lineas[i];
     if (clip.borde) { ctx.lineWidth = clip.borde * px * 0.12; ctx.strokeStyle = clip.bordeColor; ctx.lineJoin = "round"; ctx.strokeText(t, ax, y); }
     ctx.fillStyle = clip.color; ctx.fillText(t, ax, y);
   });
+  if (porPartes) dibujarPartes(ctx, clip, lt, unidades, completas, total, alto, ancho, ax, px, W, H);
   ctx.restore();
+}
+/** Corta los renglones en letras, palabras o renglones, con su posición. */
+function partesTexto(ctx, completas, unidad) {
+  const out = [];
+  completas.forEach((l, li) => {
+    if (unidad === "renglon") { out.push({ li, ini: 0, txt: l }); return; }
+    if (unidad === "palabra") { const re = /\S+/g; let m; while ((m = re.exec(l))) out.push({ li, ini: m.index, txt: m[0] }); return; }
+    [...l].forEach((ch, k) => { if (ch.trim()) out.push({ li, ini: [...l].slice(0, k).join("").length, txt: ch }); });
+  });
+  return out;
+}
+function dibujarPartes(ctx, clip, lt, unidades, completas, total, alto, ancho, ax, px, W, H) {
+  const at = clip.animTexto, n = Math.max(1, unidades.length);
+  const dur = Math.max(0.2, at.dur || 1.2), paso = n > 1 ? dur * 0.65 / (n - 1) : 0, durU = Math.max(0.12, dur - paso * (n - 1));
+  const resta = clip.dur - lt;
+  const anchoDe = completas.map(l => ctx.measureText(l).width);
+  ctx.textAlign = "left";
+  unidades.forEach((u, i) => {
+    const l = completas[u.li], wl = anchoDe[u.li];
+    const x0 = clip.alinear === "left" ? ax : clip.alinear === "right" ? ax - wl : -wl / 2;
+    const x = x0 + ctx.measureText(l.slice(0, u.ini)).width, w = ctx.measureText(u.txt).width;
+    const y = -total / 2 + alto * (u.li + 0.5);
+    let a = { opac: 1, esc: 1, dx: 0, dy: 0, rot: 0, blur: 0, escX: 1 };
+    let mostrar = 1, cursor = false;
+    if (at.tipo === "escribir") { mostrar = lt >= i * paso ? 1 : 0; cursor = lt >= i * paso && lt < (i + 1) * paso; }
+    else if (at.tipo) {
+      a = animar(at.tipo, (lt - i * paso) / durU, false);
+      if (at.salida) { const j = n - 1 - i, k2 = (resta - j * paso) / durU; if (k2 < 1) { const b = animar(at.tipo, k2, true); a = { ...a, opac: a.opac * b.opac, esc: a.esc * b.esc, dx: a.dx + b.dx, dy: a.dy + b.dy, rot: a.rot + b.rot, blur: Math.max(a.blur || 0, b.blur || 0), escX: (a.escX ?? 1) * (b.escX ?? 1) }; } }
+    }
+    if (!mostrar || a.opac <= 0.001) return;
+    let dy = a.dy * H * 0.6, dx = a.dx * W * 0.3, rot = a.rot, esc = a.esc, color = clip.color;
+    const f = lt * (at.bucleVel || 1);
+    switch (at.bucle) {
+      case "onda": dy += Math.sin(f * 5 - i * 0.55) * px * 0.14; break;
+      case "saltar": dy -= Math.abs(Math.sin(f * 4 - i * 0.45)) * px * 0.22; break;
+      case "temblor": { const s = Math.floor(lt * 24) * 31 + i * 7; dx += (Math.sin(s * 12.9898) % 1) * px * 0.05; dy += (Math.sin(s * 78.233) % 1) * px * 0.05; break; }
+      case "latido": esc *= 1 + 0.12 * Math.max(0, Math.sin(f * 6 - i * 0.5)); break;
+      case "balanceo": rot += Math.sin(f * 3 - i * 0.6) * 0.18; break;
+      case "arcoiris": color = `hsl(${(f * 120 + i * 25) % 360} 85% 62%)`; break;
+    }
+    ctx.save();
+    ctx.globalAlpha *= Math.max(0, Math.min(1, a.opac));
+    ctx.translate(x + w / 2 + dx, y + dy); ctx.rotate(rot); ctx.scale(esc * (a.escX ?? 1), esc);
+    if (a.blur) ctx.filter = `blur(${a.blur * px * 0.25}px)`;
+    if (clip.borde) { ctx.lineWidth = clip.borde * px * 0.12; ctx.strokeStyle = clip.bordeColor; ctx.lineJoin = "round"; ctx.strokeText(u.txt, -w / 2, 0); }
+    ctx.fillStyle = color; ctx.fillText(u.txt, -w / 2, 0);
+    if (cursor) ctx.fillRect(w / 2 + px * 0.05, -px * 0.45, px * 0.07, px * 0.9);
+    ctx.restore();
+  });
+}
+/** Grupo (como una secuencia anidada): se arma aparte y se dibuja como una foto, con sus ajustes. */
+let nivelGrupo = 0;
+function dibujarGrupo(ctx, W, H, g0, lt, cam, obtenerFuente) {
+  if (nivelGrupo > 2) return;
+  nivelGrupo++;
+  const [cv, g] = capaCuadro("grupo" + nivelGrupo, W, H);
+  const sub = { pistas: (g0.capas || []).map(c => ({ tipo: "visual", clips: c.clips })), fondo: "rgba(0,0,0,0)", subs: { oculto: true, items: [] }, fps: 30 };
+  dibujarCuadro(g, sub, lt, obtenerFuente, true);
+  nivelGrupo--;
+  const c = MV.conCamara(MV.enMomento(g0, lt), cam);
+  dibujarVisual(ctx, W, H, { ...c, ajuste: "llenar" }, cv, W, H, lt);
 }
 
 /** Subtítulo del momento, con la palabra que se está diciendo resaltada. */
@@ -335,25 +408,79 @@ function dibujarCensura(ctx, W, H, c) {
 }
 
 /** Dibuja el cuadro del momento t. obtenerFuente(clip) devuelve {fuente, w, h}. */
-export function dibujarCuadro(ctx, proyecto, t, obtenerFuente) {
+/* capas de trabajo del tamaño del cuadro */
+const capasCuadro = {};
+function capaCuadro(nombre, W, H) {
+  let c = capasCuadro[nombre];
+  if (!c) c = capasCuadro[nombre] = document.createElement("canvas");
+  if (c.width !== W || c.height !== H) { c.width = W; c.height = H; }
+  const g = c.getContext("2d"); g.setTransform(1, 0, 0, 1, 0, 0); g.globalAlpha = 1; g.globalCompositeOperation = "source-over"; g.filter = "none"; g.clearRect(0, 0, W, H);
+  return [c, g];
+}
+/** Un clip (texto o visual) en el momento lt, ya con fotogramas clave y cámara. */
+function dibujarUno(g, W, H, c0, lt, cam, obtenerFuente) {
+  const c = MV.conCamara(MV.enMomento(c0, lt), cam);
+  if (c.tipo === "texto") dibujarTexto(g, W, H, c, lt);
+  else { const s = obtenerFuente(c0, Math.max(0, Math.min(c0.dur, lt))); if (s) dibujarVisual(g, W, H, c, s.fuente, s.w, s.h, lt); }
+}
+/** Firma de la posición del clip, para saber si se movió. */
+function firma(c0, lt, cam) {
+  const c = MV.conCamara(MV.enMomento(c0, lt), cam), a = estadoAnim(c, lt);
+  return [c.x + a.dx, c.y + a.dy, c.escala * a.esc * (a.escX ?? 1), (c.rot || 0) + a.rot * 57.3, c.opac * a.opac].map(v => v.toFixed(4)).join();
+}
+/** Desenfoque de movimiento: varias tomas entre el cuadro anterior y este, promediadas. */
+function conDesenfoqueMov(ctx, W, H, c0, lt, t, dur, proyecto, obtenerFuente) {
+  const fps = proyecto.fps || 30, ventana = (c0.desenfoqueMov || 0) * 1.5 / fps, N = Math.round(4 + c0.desenfoqueMov * 6);
+  const camEn = (tt) => MV.camara(proyecto.camara, tt, dur);
+  if (firma(c0, lt, camEn(t)) === firma(c0, Math.max(0, lt - ventana), camEn(t - ventana))) return false;
+  const [acc, ga] = capaCuadro("movAcc", W, H);
+  for (let i = 0; i < N; i++) {
+    const d = ventana * (1 - i / (N - 1));
+    const [tmp, gt] = capaCuadro("movTmp", W, H);
+    dibujarUno(gt, W, H, c0, Math.max(0, lt - d), camEn(t - d), obtenerFuente);
+    ga.globalAlpha = 1 / (i + 1); ga.drawImage(tmp, 0, 0);
+  }
+  ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.drawImage(acc, 0, 0); ctx.restore();
+  return true;
+}
+/** Texto que recorta: el video se ve solo adentro de las letras (o las letras hacen un agujero). */
+function dibujarRecorte(ctx, W, H, c, lt, fondo) {
+  const [cap, gc] = capaCuadro("mateCap", W, H);
+  gc.drawImage(ctx.canvas, 0, 0, W, H);
+  const [mask, gm] = capaCuadro("mateMask", W, H);
+  dibujarTexto(gm, W, H, { ...c, color: "#ffffff", caja: false, sombra: false, bordeColor: "#ffffff" }, lt);
+  gc.globalCompositeOperation = c.recorte === "agujero" ? "destination-out" : "destination-in";
+  gc.drawImage(mask, 0, 0); gc.globalCompositeOperation = "source-over";
+  ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.globalAlpha = 1; ctx.fillStyle = c.recorteFondo || fondo || "#000"; ctx.fillRect(0, 0, W, H);
+  ctx.drawImage(cap, 0, 0); ctx.restore();
+}
+
+export function dibujarCuadro(ctx, proyecto, t, obtenerFuente, transparente) {
   const W = ctx.canvas.width, H = ctx.canvas.height;
   ctx.save();
-  ctx.fillStyle = proyecto.fondo || "#000"; ctx.fillRect(0, 0, W, H);
+  if (!transparente) { ctx.fillStyle = proyecto.fondo || "#000"; ctx.fillRect(0, 0, W, H); }
+  const dur = proyecto.camara?.tipo ? duracionDe(proyecto) : 1;
+  const cam = MV.camara(proyecto.camara, t, dur);
   for (const pi of proyecto.pistas) {
     if (pi.tipo !== "visual" || pi.oculta) continue;
     const trs = MV.transiciones(pi).filter(tr => t >= tr.ini && t < tr.fin);
     for (const c0 of pi.clips) {
       if (t < c0.ini || t >= c0.ini + c0.dur) continue;
       if (trs.some(tr => tr.p === c0 || tr.c === c0)) continue;
-      const lt = t - c0.ini, c = MV.enMomento(c0, lt);
-      if (c.tipo === "texto") dibujarTexto(ctx, W, H, c, lt);
+      const lt = t - c0.ini;
+      if (c0.tipo === "grupo") { dibujarGrupo(ctx, W, H, c0, lt, cam, obtenerFuente); continue; }
+      const c = c0.tipo === "censura" || c0.tipo === "ajuste" ? MV.enMomento(c0, lt) : MV.conCamara(MV.enMomento(c0, lt), cam);
+      if (c.tipo === "texto" && c.recorte) dibujarRecorte(ctx, W, H, c, lt, proyecto.fondo);
       else if (c.tipo === "censura") dibujarCensura(ctx, W, H, c);
       else if (c.tipo === "ajuste") dibujarAjuste(ctx, W, H, c, lt);
+      else if (c0.desenfoqueMov > 0 && conDesenfoqueMov(ctx, W, H, c0, lt, t, dur, proyecto, obtenerFuente)) continue;
+      else if (c.tipo === "texto") dibujarTexto(ctx, W, H, c, lt);
       else { const s = obtenerFuente(c0, lt); if (s) dibujarVisual(ctx, W, H, c, s.fuente, s.w, s.h, lt); }
     }
     for (const tr of trs) dibujarTransicion(ctx, W, H, tr, t, obtenerFuente);
   }
-  if (!proyecto.subs.oculto) dibujarSubtitulo(ctx, W, H, proyecto.subs, t);
+  if (!proyecto.subs?.oculto) dibujarSubtitulo(ctx, W, H, proyecto.subs, t);
   ctx.restore();
 }
 

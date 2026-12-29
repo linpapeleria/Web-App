@@ -66,6 +66,7 @@ export function crearLinea(opc) {
   function etiqueta(c) {
     if (c.tipo === "censura") return "▒ Zona tapada";
     if (c.tipo === "ajuste") return "◐ Capa de ajuste";
+    if (c.tipo === "grupo") return `▣ Grupo · ${(c.capas || []).reduce((n, k) => n + k.clips.length, 0)} clips`;
     if (c.tipo === "texto") return "T  " + (c.texto || "").replace(/\n/g, " ");
     const m = M.ficha(c.medioId);
     return (c.invertir ? "⟲ " : "") + (c.rampa ? "⤳ " : c.vel !== 1 ? `${c.vel}× ` : "") + (m?.nombre || c.tipo);

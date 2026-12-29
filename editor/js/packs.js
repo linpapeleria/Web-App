@@ -2,6 +2,7 @@
 import * as P from "./proyecto.js";
 import * as M from "./medios.js";
 import * as L from "./letras.js";
+import * as C from "./color.js";
 
 async function inflar(bytes) {
   const r = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("deflate-raw"));
@@ -42,7 +43,7 @@ export const CATEGORIAS = { transicion: "Transiciones", encima: "Para poner enci
 
 /** Suma un pack: .zip o archivos sueltos. Devuelve un resumen. */
 export async function subirPack(archivos, nombrePack, avance = () => {}) {
-  const r = { medios: 0, letras: 0, efectos: 0, fallas: 0 };
+  const r = { medios: 0, letras: 0, efectos: 0, luts: 0, fallas: 0 };
   const entradas = [];
   for (const f of archivos) {
     if (/\.zip$/i.test(f.name)) { avance(`Abriendo ${f.name}…`); for (const e of await leerZip(f)) entradas.push({ ruta: e.ruta, file: new File([e.datos], e.ruta.split("/").pop(), { type: MIME[e.ruta.split(".").pop().toLowerCase()] || "" }) }); }
@@ -55,6 +56,7 @@ export async function subirPack(archivos, nombrePack, avance = () => {}) {
     avance(`Sumando ${++i} de ${entradas.length}…`);
     try {
       if (/\.(ttf|otf|woff2?)$/i.test(file.name)) { await L.subirLetra(file); r.letras++; continue; }
+      if (/\.cube$/i.test(file.name)) { await C.subirCube(file); r.luts++; continue; }
       if (/\.json$/i.test(file.name)) {
         const d = JSON.parse(await file.text());
         if (d.ajustesRecursos) { entradas.ajustes = d.ajustesRecursos; continue; }

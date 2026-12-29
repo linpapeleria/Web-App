@@ -105,6 +105,19 @@ export function duracionTotal(p) {
   if (p.imagenes) fin = Math.max(fin, (p.paginas || 1) * PAG);
   return fin;
 }
+/** Todos los clips con su pista; los de adentro de un grupo, con su tiempo real en el video. */
+export function clipsPlanos(p) {
+  const out = [];
+  for (const pi of p.pistas) for (const c of pi.clips) {
+    if (c.tipo !== "grupo") { out.push({ c, pi }); continue; }
+    for (const capa of c.capas || []) for (const h of capa.clips) {
+      if (h.ini >= c.dur || h.ini + h.dur <= 0) continue;
+      const antes = Math.max(0, -h.ini); // la parte que quedó antes del inicio del grupo (después de cortar)
+      out.push({ c: { ...h, ini: c.ini + h.ini + antes, entrada: (h.entrada || 0) + antes * (h.vel || 1), dur: Math.min(h.dur - antes, c.dur - h.ini - antes), _grupo: c.id }, pi: { tipo: pi.tipo, oculta: pi.oculta, muda: pi.muda, nombre: pi.nombre }, grupo: c });
+    }
+  }
+  return out;
+}
 export function buscarClip(p, id) {
   for (const pi of p.pistas) { const c = pi.clips.find(x => x.id === id); if (c) return { clip: c, pista: pi }; }
   return null;

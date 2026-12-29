@@ -63,6 +63,49 @@ export function bucle(tipo, lt, vel = 1) {
   return r;
 }
 
+/* ---------- sacudida suave (After: wiggle) ---------- */
+function ruidoSuave(t, semilla) {
+  const i = Math.floor(t), f = t - i, u = f * f * (3 - 2 * f);
+  return ruido(i + semilla) * (1 - u) + ruido(i + 1 + semilla) * u;
+}
+/** s: { fuerza 0..1, vel (veces por segundo), giro, zoom }. */
+export function sacudida(s, lt) {
+  const r = { esc: 1, dx: 0, dy: 0, rot: 0, opac: 1 };
+  if (!s?.fuerza) return r;
+  const t = lt * (s.vel || 3), k = s.fuerza;
+  r.dx = (ruidoSuave(t, 11) - 0.5) * 0.08 * k;
+  r.dy = (ruidoSuave(t, 57) - 0.5) * 0.08 * k;
+  if (s.giro) r.rot = (ruidoSuave(t, 93) - 0.5) * 0.16 * k;
+  if (s.zoom) r.esc = 1 + ruidoSuave(t, 131) * 0.12 * k;
+  return r;
+}
+
+/* ---------- cámara 2.5D (parallax) ---------- */
+export const CAMARAS = { "": "Quieta", acercar: "Acercarse", alejar: "Alejarse", izquierda: "Ir a la izquierda", derecha: "Ir a la derecha", subir: "Subir", bajar: "Bajar", flotar: "Flotar", orbita: "Rodear" };
+/** Movimiento de la cámara en el momento t (u = t / duración). */
+export function camara(cam, t, dur) {
+  const r = { dx: 0, dy: 0, esc: 0 };
+  if (!cam?.tipo) return r;
+  const u = Math.max(0, Math.min(1, t / Math.max(0.1, dur))), k = cam.fuerza ?? 0.5, e = u < 0.5 ? 2 * u * u : 1 - Math.pow(-2 * u + 2, 2) / 2;
+  switch (cam.tipo) {
+    case "acercar": r.esc = 0.18 * k * e; break;
+    case "alejar": r.esc = 0.18 * k * (1 - e); break;
+    case "izquierda": r.dx = 0.08 * k * (0.5 - e); r.esc = 0.06 * k; break;
+    case "derecha": r.dx = -0.08 * k * (0.5 - e); r.esc = 0.06 * k; break;
+    case "subir": r.dy = 0.08 * k * (0.5 - e); r.esc = 0.06 * k; break;
+    case "bajar": r.dy = -0.08 * k * (0.5 - e); r.esc = 0.06 * k; break;
+    case "flotar": r.dx = Math.sin(t * 0.7) * 0.025 * k; r.dy = Math.cos(t * 0.55) * 0.018 * k; r.esc = 0.05 * k; break;
+    case "orbita": r.dx = Math.sin(t * 0.9) * 0.05 * k; r.esc = 0.07 * k + Math.cos(t * 0.9) * 0.03 * k; break;
+  }
+  return r;
+}
+/** El clip movido por la cámara, según su profundidad (-1 fondo … 1 frente). */
+export function conCamara(c, cam) {
+  if (!cam || (!cam.dx && !cam.dy && !cam.esc)) return c;
+  const k = 1 + (c.profundidad || 0), z = 1 + cam.esc * k;
+  return { ...c, x: 0.5 + (c.x - 0.5) * z + cam.dx * k, y: 0.5 + (c.y - 0.5) * z + cam.dy * k, escala: (c.escala ?? 1) * z };
+}
+
 /* ---------- curvas de velocidad (rampas) ---------- */
 export const RAMPAS = {
   "": { nombre: "Constante", p: [1, 1] },

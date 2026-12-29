@@ -94,7 +94,7 @@ export function miniUrl(m) { if (!m.mini) return null; if (!m._mini) m._mini = U
 
 export async function cargarTodos(proyecto) {
   const ids = new Set();
-  proyecto.pistas.forEach(pi => pi.clips.forEach(c => c.medioId && ids.add(c.medioId)));
+  proyecto.pistas.forEach(pi => pi.clips.forEach(c => { if (c.medioId) ids.add(c.medioId); (c.capas || []).forEach(k => k.clips.forEach(h => h.medioId && ids.add(h.medioId))); }));
   await Promise.all([...ids].map(id => cargar(id).catch(() => null)));
 }
 

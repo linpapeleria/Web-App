@@ -50,3 +50,12 @@ De terceros: [mp4-muxer](https://github.com/Vanilagy/mp4-muxer) (MIT), [mux.js](
 - **Fusión** en cada video o foto: Pantalla, Multiplicar, Superponer, Luz suave y más.
 - **Crear los tuyos:** en un video o foto, "Guardar como recurso" (Mi transición o Para poner encima) guarda el archivo con sus ajustes en Mis recursos. "Bajar este pack" arma un .zip con todo para guardarlo o pasarlo.
 - **Letras:** en Textos se pueden subir varias juntas o un .zip.
+
+## Color profesional (como Lumetri)
+- `js/color.js`: looks incluidos y LUTs `.cube` (3D o 1D, se guardan en prefs `luts`; también entran en packs), curvas (Todo, Rojo, Verde, Azul), ruedas de sombras, medios y luces, y medidores (histograma, forma de onda, vectorscopio). Se aplica con WebGL; sin WebGL, con la CPU. Orden: LUT → curvas → ruedas. Va en `clip.grade` (también en capas de ajuste y grupos).
+
+## Movimiento, texto y edición fina
+- Sacudida suave (`clip.sacudida`), desenfoque de movimiento (`clip.desenfoqueMov`, promedia tomas), profundidad (`clip.profundidad`) con cámara 2.5D del proyecto (`proyecto.camara`).
+- Animación de letras (`clip.animTexto`: de a letra, palabra o renglón; al entrar, al salir y en bucle) y texto que recorta el video (`clip.recorte`: mostrar o agujero).
+- Seguir movimiento: busca la zona del clip en el video de abajo y guarda fotogramas clave (15 por segundo).
+- Borrar y juntar (ripple), Bajar con la voz (`clip.bajarConVoz`, ducking al exportar y en la vista previa) y grupos (`tipo: "grupo"` con `capas`, como una secuencia anidada).

@@ -14,6 +14,7 @@ import * as MV from "./movimiento.js";
 import * as X from "./extras.js";
 import * as PK from "./packs.js";
 import { tomarPendientes } from "./al-editor.js";
+import * as C from "./color.js";
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, props = {}, ...hijos) => {
@@ -199,6 +200,15 @@ function dibujarVista() {
   const p = estado.proyecto; if (!p) return;
   R.dibujarCuadro(ctx, p, estado.t, R.fuenteVista);
   marcarSeleccion();
+  pedirMedidor();
+}
+/* medidores de color: se actualizan con la vista, como mucho 8 veces por segundo */
+let medidor = null, tMedidor = 0, medidorPend = false;
+function pedirMedidor() {
+  if (!medidor || !medidor.lienzo.isConnected) return;
+  const ahora = performance.now();
+  if (ahora - tMedidor < 120) { if (!medidorPend) { medidorPend = true; setTimeout(() => { medidorPend = false; pedirMedidor(); }, 130); } return; }
+  tMedidor = ahora; C.medir(vista, medidor.lienzo, medidor.tipo);
 }
 function actualizarTiempos() {
   $("tiempo").textContent = fmt(estado.t);
@@ -212,12 +222,28 @@ function clipsActivos(t) {
   for (const pi of estado.proyecto.pistas) for (const c of pi.clips) if (t >= c.ini && t < c.ini + c.dur) out.push({ c, pi });
   return out;
 }
+/* bajar la música cuando hay voz: se calcula una vez y se usa en la vista previa */
+let vozPrev = null, vozClave = "", vozCalc = false;
+async function actualizarVozPrev() {
+  const p = estado.proyecto; if (!p) return;
+  const planos = P.clipsPlanos(p).filter(x => !x.pi.muda && (x.c.tipo === "audio" || x.c.tipo === "video") && x.c.medioId && x.c.vol > 0).map(x => x.c);
+  if (!planos.some(c => c.bajarConVoz > 0)) { vozPrev = null; vozClave = ""; return; }
+  const voces = planos.filter(c => !(c.bajarConVoz > 0));
+  const clave = JSON.stringify(voces.map(c => [c.medioId, c.ini, c.dur, c.entrada, c.vel, c.vol]));
+  if (clave === vozClave || vozCalc) return;
+  vozCalc = true;
+  try {
+    const bufs = new Map(); for (const c of voces) bufs.set(c, await M.sonido(c.medioId));
+    const { actividadVoz } = await import("./audio.js");
+    vozPrev = actividadVoz(voces, bufs, P.duracionTotal(p) + 1); vozClave = clave;
+  } finally { vozCalc = false; }
+}
 /** Lleva cada reproductor al lugar justo. */
 function sincronizarMedios(forzar = false) {
   const p = estado.proyecto, t = estado.t;
   const activos = new Set();
   const quietos = new Map(MV.congeladosEn(p, t).map(x => [x.c.id, x.lt]));
-  for (const pi of p.pistas) for (const c of pi.clips) {
+  for (const { c, pi } of P.clipsPlanos(p)) {
     if (c.tipo !== "video" && c.tipo !== "audio") continue;
     const el = c.tipo === "video" ? M.videoDe(c) : M.audioDe(c);
     if (!el) continue;
@@ -234,7 +260,7 @@ function sincronizarMedios(forzar = false) {
     const fuente = MV.tiempoFuente(c, t - c.ini);
     const mudo = pi.muda || c.vol === 0 || !!c.rampa || !!c.invertir;
     if (c.invertir) { if (!el.paused) el.pause(); if (Math.abs(el.currentTime - fuente) > (estado.reproduciendo ? 0.12 : 0.04)) { el.currentTime = fuente; el.addEventListener("seeked", dibujarVista, { once: true }); } continue; }
-    el.muted = mudo; el.volume = Math.min(1, c.vol);
+    el.muted = mudo; el.volume = Math.max(0, Math.min(1, c.vol * (c.bajarConVoz > 0 && vozPrev ? 1 - c.bajarConVoz * (vozPrev[Math.floor(t * 50)] || 0) : 1)));
     const vel = Math.max(0.0625, Math.min(16, MV.velEn(c, t - c.ini)));
     if (Math.abs(el.playbackRate - vel) > 0.01) el.playbackRate = vel;
     if (estado.reproduciendo) {
@@ -262,6 +288,7 @@ function bucle(ts) {
   raf = requestAnimationFrame(bucle);
 }
 function reproducir() {
+  actualizarVozPrev().catch(() => {});
   const fin = P.duracionTotal(estado.proyecto);
   if (fin <= 0) return aviso("Sumá algo al video primero");
   if (estado.t >= fin - 0.05) estado.t = 0;
@@ -483,7 +510,7 @@ $("subirPack").onchange = async (e) => {
   const n = (prompt("Nombre del pack", sug) || sug).slice(0, 40);
   try {
     const r = await PK.subirPack(fs, n, (t) => aviso(t, 0));
-    aviso([r.medios && `${r.medios} ${r.medios === 1 ? "recurso" : "recursos"}`, r.letras && `${r.letras} ${r.letras === 1 ? "letra" : "letras"}`, r.efectos && `${r.efectos} ${r.efectos === 1 ? "efecto" : "efectos"}`].filter(Boolean).join(", ") + (r.fallas ? ` · ${r.fallas} no se pudieron` : "") || "No encontré nada para usar", 5000);
+    aviso([r.medios && `${r.medios} ${r.medios === 1 ? "recurso" : "recursos"}`, r.letras && `${r.letras} ${r.letras === 1 ? "letra" : "letras"}`, r.efectos && `${r.efectos} ${r.efectos === 1 ? "efecto" : "efectos"}`, r.luts && `${r.luts} LUT`].filter(Boolean).join(", ") + (r.fallas ? ` · ${r.fallas} no se pudieron` : "") || "No encontré nada para usar", 5000);
     filtroBiblio = "pack:" + n; dibujarBiblioteca(); dibujarTextos();
   } catch (er) { aviso(er.message, 5000); }
 };
@@ -598,6 +625,154 @@ function seccionClaves(c) {
     el("div", { class: "aviso-chico" }, ks.length ? "Mové el cursor y cambiá posición, tamaño, giro u opacidad: se guarda otro fotograma solo." : "Agregá uno, mové el cursor y cambiá el clip: se anima entre los dos."));
   const tramo = aca || prev;
   if (tramo && ks.indexOf(tramo) < ks.length - 1) box.append(grupo("Movimiento hasta el próximo", segmentos(Object.entries(MV.CURVAS_CLAVE), tramo.curva || "suave", v => tramo.curva = v)));
+  return box;
+}
+let movAbierto = false, letrasAbierto = false;
+function seccionMovimiento(c) {
+  const s = c.sacudida || { fuerza: 0, vel: 3, giro: false, zoom: false };
+  const cam = estado.proyecto.camara || { tipo: "", fuerza: 0.5 };
+  const usado = s.fuerza || c.desenfoqueMov || c.profundidad || cam.tipo;
+  const box = el("details", { class: "mas-ajustes", open: movAbierto }, el("summary", {}, "Movimiento y profundidad" + (usado ? " · en uso" : "")));
+  box.addEventListener("toggle", () => { movAbierto = box.open; });
+  box.append(...[
+    deslizador("Sacudida", s.fuerza, 0, 1, 0.01, v => v ? pct(v) : "No", v => { s.fuerza = v; c.sacudida = s; }),
+    s.fuerza ? deslizador("Ritmo de la sacudida", s.vel, 0.5, 12, 0.5, v => v + " por s", v => s.vel = v) : null,
+    s.fuerza ? grupo("", el("div", { class: "fila" },
+      el("button", { class: "chico" + (s.giro ? " activo" : ""), onclick: () => cambio(() => { s.giro = !s.giro; c.sacudida = s; }) }, "También gira"),
+      el("button", { class: "chico" + (s.zoom ? " activo" : ""), onclick: () => cambio(() => { s.zoom = !s.zoom; c.sacudida = s; }) }, "También acerca"))) : null,
+    deslizador("Desenfoque de movimiento", c.desenfoqueMov || 0, 0, 1, 0.05, v => v ? pct(v) : "No", v => c.desenfoqueMov = v),
+    el("div", { class: "aviso-chico" }, "Se nota cuando el clip se mueve rápido (animaciones, fotogramas clave, sacudida)."),
+    deslizador("Profundidad", c.profundidad || 0, -1, 1, 0.05, v => v < -0.05 ? "Fondo " + pct(-v) : v > 0.05 ? "Frente " + pct(v) : "En el medio", v => c.profundidad = v),
+    grupo("Cámara 2.5D (todo el video)", selector(Object.entries(MV.CAMARAS), cam.tipo, v => { estado.proyecto.camara = { ...cam, tipo: v }; })),
+    cam.tipo ? deslizador("Fuerza de la cámara", cam.fuerza ?? 0.5, 0.1, 1, 0.05, pct, v => { estado.proyecto.camara = { ...cam, fuerza: v }; }) : null,
+    el("div", { class: "aviso-chico" }, "Con cámara, lo que está al frente se mueve más que el fondo. Recortá a la persona o al producto (máscara o chroma) y ponelo al frente.")].filter(Boolean));
+  return box;
+}
+function seccionLetras(c) {
+  const at = c.animTexto || { tipo: "", unidad: "letra", dur: 1.2, bucle: "", salida: false, bucleVel: 1 };
+  const usa = (fn) => (v) => { fn(v); c.animTexto = at; };
+  const box = el("details", { class: "mas-ajustes", open: letrasAbierto || !!(at.tipo || at.bucle) }, el("summary", {}, "Animación de letras" + (at.tipo || at.bucle ? " · en uso" : "")));
+  box.addEventListener("toggle", () => { letrasAbierto = box.open; });
+  box.append(...[
+    grupo("De a", segmentos([["letra", "Letra"], ["palabra", "Palabra"], ["renglon", "Renglón"]], at.unidad || "letra", usa(v => at.unidad = v))),
+    grupo("Al entrar", selector(Object.entries(R.ANIM_TEXTO), at.tipo || "", usa(v => at.tipo = v))),
+    at.tipo ? deslizador("Dura", at.dur || 1.2, 0.2, 4, 0.1, v => v.toFixed(1) + " s", usa(v => at.dur = v)) : null,
+    at.tipo && at.tipo !== "escribir" ? grupo("", segmentos([[false, "Solo al entrar"], [true, "También al salir"]], !!at.salida, usa(v => at.salida = v))) : null,
+    grupo("En bucle", selector(Object.entries(R.BUCLE_TEXTO), at.bucle || "", usa(v => at.bucle = v))),
+    at.bucle ? deslizador("Ritmo", at.bucleVel || 1, 0.25, 3, 0.05, v => v.toFixed(2) + "×", usa(v => at.bucleVel = v)) : null,
+    grupo("Recortar el video con el texto", segmentos([["", "No"], ["mostrar", "Video en las letras"], ["agujero", "Letras caladas"]], c.recorte || "", v => c.recorte = v)),
+    c.recorte ? grupo("Color de afuera", el("div", { class: "fila" }, color(c.recorteFondo || estado.proyecto.fondo || "#000000", v => c.recorteFondo = v))) : null,
+    c.recorte ? el("div", { class: "aviso-chico" }, "Recorta todo lo que está abajo de este texto. Usá letras gruesas y grandes.") : null].filter(Boolean));
+  return box;
+}
+let colorAbierto = false, canalCurva = "rgb";
+const CANALES = [["rgb", "Todo"], ["r", "Rojo"], ["g", "Verde"], ["b", "Azul"]];
+const COLOR_CANAL = { rgb: "#ffffff", r: "#ff5a5a", g: "#5adc78", b: "#5a8cff" };
+function seccionColor(c) {
+  const gr = c.grade || C.gradeVacio();
+  const usar = () => { if (!c.grade) c.grade = gr; };
+  const box = el("details", { class: "mas-ajustes color-pro", open: colorAbierto }, el("summary", {}, "Color profesional" + (C.activo(c.grade) ? " · en uso" : "")));
+  box.addEventListener("toggle", () => { colorAbierto = box.open; if (box.open) pedirMedidor(); });
+  // looks y LUTs
+  const lista = C.listaLuts();
+  box.append(grupo("Look o LUT", el("div", { class: "chips" },
+    el("button", { class: !gr.lut?.id ? "activo" : "", onclick: () => cambio(() => { usar(); gr.lut = { id: "", fuerza: gr.lut?.fuerza ?? 1 }; }) }, "Ninguno"),
+    ...lista.map(l => el("button", { class: gr.lut?.id === l.id ? "activo" : "", onclick: () => cambio(() => { usar(); gr.lut = { id: l.id, fuerza: gr.lut?.fuerza ?? 1 }; }) }, l.nombre)),
+    el("button", { class: "chico", onclick: () => $("subirLut").click() }, "＋ Subir LUT (.cube)"))));
+  if (gr.lut?.id) {
+    box.append(deslizador("Fuerza del look", gr.lut.fuerza ?? 1, 0, 1, 0.01, pct, v => { usar(); gr.lut.fuerza = v; }));
+    if (gr.lut.id.startsWith("lut:")) box.append(grupo("", el("button", { class: "chico peligro", onclick: async () => { const id = gr.lut.id; if (!confirm(`¿Borrar el LUT "${C.nombreLut(id)}"? Se saca de todos los clips.`)) return; await C.borrarLut(id); cambio(() => { for (const pi of estado.proyecto.pistas) for (const x of pi.clips) if (x.grade?.lut?.id === id) x.grade.lut.id = ""; }); } }, "Borrar este LUT")));
+  }
+  // curvas
+  const curvaBox = el("div", { class: "curva-box" });
+  const lienzo = el("canvas", { class: "curva", width: 260, height: 260 });
+  const pintar = () => {
+    const g = lienzo.getContext("2d"), W = lienzo.width, H = lienzo.height;
+    g.clearRect(0, 0, W, H); g.fillStyle = "#15121a"; g.fillRect(0, 0, W, H);
+    g.strokeStyle = "rgba(255,255,255,0.1)"; g.lineWidth = 1;
+    for (let q = 1; q < 4; q++) { g.beginPath(); g.moveTo(W * q / 4, 0); g.lineTo(W * q / 4, H); g.moveTo(0, H * q / 4); g.lineTo(W, H * q / 4); g.stroke(); }
+    g.beginPath(); g.moveTo(0, H); g.lineTo(W, 0); g.stroke();
+    for (const [k] of CANALES) {
+      if (k === canalCurva) continue;
+      const pts = gr.curvas[k]; if (pts.length === 2 && !pts[0][1] && pts[1][1] === 1) continue;
+      const t = C.tablaCurva(pts); g.strokeStyle = COLOR_CANAL[k] + "55"; g.beginPath(); for (let i = 0; i < 256; i++) g[i ? "lineTo" : "moveTo"](i / 255 * W, H - t[i] * H); g.stroke();
+    }
+    const pts = gr.curvas[canalCurva], t = C.tablaCurva(pts);
+    g.strokeStyle = COLOR_CANAL[canalCurva]; g.lineWidth = 2; g.beginPath();
+    for (let i = 0; i < 256; i++) g[i ? "lineTo" : "moveTo"](i / 255 * W, H - t[i] * H);
+    g.stroke();
+    g.fillStyle = "#fff";
+    for (const [x, y] of pts) { g.beginPath(); g.arc(x * W, H - y * H, 6, 0, Math.PI * 2); g.fill(); }
+  };
+  let arrastre = -1;
+  const punto = (e) => { const r = lienzo.getBoundingClientRect(); return [Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)), Math.max(0, Math.min(1, 1 - (e.clientY - r.top) / r.height))]; };
+  lienzo.addEventListener("pointerdown", (e) => {
+    e.preventDefault(); lienzo.setPointerCapture(e.pointerId);
+    estado.historial(); usar();
+    const pts = gr.curvas[canalCurva], [x, y] = punto(e), r = lienzo.getBoundingClientRect(), tol = 16 / r.width;
+    arrastre = pts.findIndex(q => Math.hypot(q[0] - x, q[1] - y) < tol * 1.4);
+    if (arrastre < 0) { pts.push([x, y]); pts.sort((a, b) => a[0] - b[0]); arrastre = pts.findIndex(q => q[0] === x && q[1] === y); }
+    pintar(); dibujarVista();
+  });
+  lienzo.addEventListener("pointermove", (e) => {
+    if (arrastre < 0) return;
+    const pts = gr.curvas[canalCurva], [x, y] = punto(e), n = pts.length;
+    const minX = arrastre === 0 ? 0 : pts[arrastre - 1][0] + 0.01, maxX = arrastre === n - 1 ? 1 : pts[arrastre + 1][0] - 0.01;
+    pts[arrastre] = [arrastre === 0 ? 0 : arrastre === n - 1 ? 1 : Math.max(minX, Math.min(maxX, x)), y];
+    pintar(); dibujarVista();
+  });
+  const soltar = () => { if (arrastre < 0) return; arrastre = -1; guardar(); };
+  lienzo.addEventListener("pointerup", soltar); lienzo.addEventListener("pointercancel", soltar);
+  lienzo.addEventListener("dblclick", (e) => {
+    const pts = gr.curvas[canalCurva], [x, y] = punto(e), r = lienzo.getBoundingClientRect(), tol = 16 / r.width;
+    const i = pts.findIndex(q => Math.hypot(q[0] - x, q[1] - y) < tol * 1.4);
+    if (i > 0 && i < pts.length - 1) cambio(() => { pts.splice(i, 1); });
+  });
+  curvaBox.append(segmentos(CANALES, canalCurva, v => { canalCurva = v; }), lienzo,
+    el("div", { class: "fila" }, el("button", { class: "chico", onclick: () => cambio(() => { usar(); gr.curvas[canalCurva] = [[0, 0], [1, 1]]; }) }, "Enderezar esta curva"),
+      el("button", { class: "chico", onclick: () => cambio(() => { usar(); gr.curvas.rgb = [[0, 0], [0.25, 0.2], [0.75, 0.82], [1, 1]]; }) }, "Curva S")),
+    el("div", { class: "aviso-chico" }, "Tocá para sumar un punto y arrastralo. Doble toque lo saca."));
+  box.append(grupo("Curvas", curvaBox));
+  setTimeout(pintar);
+  // ruedas
+  const ruedas = el("div", { class: "ruedas" });
+  for (const [k, nombre] of [["sombras", "Sombras"], ["medios", "Medios"], ["luces", "Luces"]]) {
+    const w = gr[k] || (gr[k] = { x: 0, y: 0, l: 0 });
+    const cv = el("canvas", { class: "rueda", width: 120, height: 120 });
+    const pintarRueda = () => {
+      const g = cv.getContext("2d"), N = cv.width, R0 = N / 2 - 2, img = g.createImageData(N, N);
+      for (let py = 0; py < N; py++) for (let px = 0; px < N; px++) {
+        const x = (px - N / 2) / R0, y = (N / 2 - py) / R0, d = Math.hypot(x, y), i = (py * N + px) * 4;
+        if (d > 1) continue;
+        const o = C.offsetRueda(x, y); img.data[i] = 128 + o[0] * 230; img.data[i + 1] = 128 + o[1] * 230; img.data[i + 2] = 128 + o[2] * 230; img.data[i + 3] = 255;
+      }
+      g.putImageData(img, 0, 0);
+      g.strokeStyle = "rgba(0,0,0,0.35)"; g.beginPath(); g.moveTo(N / 2, 4); g.lineTo(N / 2, N - 4); g.moveTo(4, N / 2); g.lineTo(N - 4, N / 2); g.stroke();
+      const dx = N / 2 + w.x * R0, dy = N / 2 - w.y * R0;
+      g.lineWidth = 3; g.strokeStyle = "#fff"; g.beginPath(); g.arc(dx, dy, 7, 0, Math.PI * 2); g.stroke(); g.lineWidth = 1.5; g.strokeStyle = "#000"; g.stroke();
+    };
+    let mov = false;
+    const leer = (e) => { const r = cv.getBoundingClientRect(); let x = ((e.clientX - r.left) / r.width - 0.5) * 2.04, y = (0.5 - (e.clientY - r.top) / r.height) * 2.04; const d = Math.hypot(x, y); if (d > 1) { x /= d; y /= d; } w.x = +x.toFixed(3); w.y = +y.toFixed(3); pintarRueda(); dibujarVista(); };
+    cv.addEventListener("pointerdown", (e) => { e.preventDefault(); cv.setPointerCapture(e.pointerId); estado.historial(); usar(); mov = true; leer(e); });
+    cv.addEventListener("pointermove", (e) => { if (mov) leer(e); });
+    const fin = () => { if (mov) { mov = false; guardar(); box.querySelector("summary").textContent = "Color profesional · en uso"; } };
+    cv.addEventListener("pointerup", fin); cv.addEventListener("pointercancel", fin);
+    cv.addEventListener("dblclick", () => cambio(() => { w.x = 0; w.y = 0; }));
+    const luz = el("input", { type: "range", min: -1, max: 1, step: 0.01, value: w.l || 0 });
+    luz.addEventListener("input", () => { if (!tocando) { estado.historial(); tocando = true; } usar(); w.l = +luz.value; dibujarVista(); });
+    luz.addEventListener("change", () => { tocando = false; guardar(); });
+    ruedas.append(el("div", { class: "rueda-box" }, el("span", {}, nombre), cv, luz));
+    setTimeout(pintarRueda);
+  }
+  box.append(grupo("Ruedas de color", ruedas, el("div", { class: "aviso-chico" }, "Arrastrá el punto hacia un color; la barra de abajo da más o menos luz. Doble toque vuelve al centro.")));
+  // medidores
+  const med = el("canvas", { class: "medidor", width: 260, height: 150 });
+  const tipoMed = medidor?.tipo || "histograma";
+  medidor = { lienzo: med, tipo: tipoMed };
+  box.append(grupo("Medidores", el("div", { class: "segmentos" }, ...[["histograma", "Histograma"], ["onda", "Forma de onda"], ["vector", "Vectorscopio"]].map(([k, t]) => el("button", { class: tipoMed === k ? "activo" : "", onclick: (e) => { medidor.tipo = k; e.target.parentNode.querySelectorAll("button").forEach(b => b.classList.toggle("activo", b === e.target)); tMedidor = 0; pedirMedidor(); } }, t))), med,
+    el("div", { class: "aviso-chico" }, "Miden el cuadro que se ve ahora. En el vectorscopio, la línea naranja es el tono de piel.")));
+  box.append(el("button", { class: "chico", onclick: () => cambio(() => { delete c.grade; }) }, "Volver a cero el color"));
+  setTimeout(() => { tMedidor = 0; pedirMedidor(); });
   return box;
 }
 async function congelarCuadro(c) {
@@ -838,6 +1013,15 @@ function separarSonido(c) {
   });
   aviso("Listo: ahora el video y su sonido tienen velocidad propia");
 }
+$("subirLut").onchange = async (e) => {
+  const fs = [...e.target.files]; e.target.value = ""; if (!fs.length) return;
+  let ultimo = "", mal = 0;
+  for (const f of fs) { try { ultimo = await C.subirCube(f); } catch { mal++; } }
+  const c = clipSel();
+  if (ultimo && c && (c.tipo === "video" || c.tipo === "imagen" || c.tipo === "ajuste")) cambio(() => { c.grade = c.grade || C.gradeVacio(); c.grade.lut = { id: ultimo, fuerza: 1 }; });
+  else dibujarInspector();
+  aviso(ultimo ? (mal ? `Listo · ${mal} no se pudieron leer` : "LUT listo") : "No pude leer ese .cube", 4000);
+};
 $("subirLetra").onchange = async (e) => {
   const fs = [...e.target.files]; e.target.value = ""; if (!fs.length) return;
   let ok = 0, mal = 0;
@@ -887,7 +1071,7 @@ function dibujarInspector() {
   if (String(estado.sel).startsWith("sub:")) return inspectorSub(cuerpo, +estado.sel.slice(4));
   const c = clipSel();
   if (!c) { $("inspTitulo").textContent = "Ajustes"; cuerpo.append(el("div", { class: "vacio" }, "Tocá un clip para editarlo.")); return; }
-  $("inspTitulo").textContent = { video: "Video", imagen: "Foto", audio: "Audio", texto: "Texto", censura: "Zona tapada", ajuste: "Capa de ajuste" }[c.tipo];
+  $("inspTitulo").textContent = { video: "Video", imagen: "Foto", audio: "Audio", texto: "Texto", censura: "Zona tapada", ajuste: "Capa de ajuste", grupo: "Grupo" }[c.tipo];
   const visual = c.tipo !== "audio" && c.tipo !== "censura";
   if (c.tipo === "censura") {
     cuerpo.append(
@@ -923,9 +1107,11 @@ function dibujarInspector() {
     if (c.tipo === "video") cuerpo.append(grupo("", el("button", { class: "btn ancho", onclick: () => separarSonido(c) }, "Separar el sonido"), el("div", { class: "aviso-chico" }, "Así podés acelerar el video sin acelerar su sonido, o al revés.")));
     cuerpo.append(grupo("", el("button", { class: "btn ancho", onclick: () => usarParaSubs(c) }, "Usar esta voz para los subtítulos")));
   }
-  if (c.tipo === "imagen" || c.tipo === "texto" || c.tipo === "ajuste") cuerpo.append(deslizador("Duración", c.dur, 0.3, 30, 0.1, v => v.toFixed(1) + " s", v => c.dur = v));
+  if (c.tipo === "grupo") cuerpo.append(grupo("Grupo", el("div", { class: "aviso-chico" }, `${(c.capas || []).reduce((n, k) => n + k.clips.length, 0)} clips adentro. Se mueve, se anima y se colorea como uno solo.`),
+    el("button", { class: "btn ancho", onclick: () => desagrupar(c) }, "Desagrupar")));
+  if (c.tipo === "imagen" || c.tipo === "texto" || c.tipo === "ajuste" || c.tipo === "grupo") cuerpo.append(deslizador("Duración", c.dur, 0.3, 30, 0.1, v => v.toFixed(1) + " s", v => c.dur = v));
   if (visual) {
-    if (c.tipo !== "texto" && c.tipo !== "ajuste") cuerpo.append(grupo("Encuadre", segmentos([["llenar", "Llenar"], ["ajustar", "Entero"], ["borroso", "Fondo borroso"]], c.ajuste === "ajustar" && c.fondoBorroso ? "borroso" : c.ajuste, v => { c.ajuste = v === "llenar" ? "llenar" : "ajustar"; c.fondoBorroso = v === "borroso"; })));
+    if (c.tipo !== "texto" && c.tipo !== "ajuste" && c.tipo !== "grupo") cuerpo.append(grupo("Encuadre", segmentos([["llenar", "Llenar"], ["ajustar", "Entero"], ["borroso", "Fondo borroso"]], c.ajuste === "ajustar" && c.fondoBorroso ? "borroso" : c.ajuste, v => { c.ajuste = v === "llenar" ? "llenar" : "ajustar"; c.fondoBorroso = v === "borroso"; })));
     cuerpo.append(grupo("Espejar", el("div", { class: "fila" },
       el("button", { class: "chico" + (c.espejoH ? " activo" : ""), onclick: () => cambio(() => { c.espejoH = !c.espejoH; }) }, "⇋ Horizontal"),
       el("button", { class: "chico" + (c.espejoV ? " activo" : ""), onclick: () => cambio(() => { c.espejoV = !c.espejoV; }) }, "⇵ Vertical"),
@@ -951,9 +1137,15 @@ function dibujarInspector() {
         el("div", { class: "aviso-chico" }, "Se guarda con sus ajustes (fusión, chroma, tamaño, animación). Lo encontrás en Archivos › Mis recursos y lo podés bajar como pack.")));
     }
   }
+  if (c.tipo === "texto") cuerpo.append(seccionLetras(c));
+  if (visual && c.tipo !== "ajuste") cuerpo.append(seccionMovimiento(c));
   if (visual || c.tipo === "censura") cuerpo.append(seccionClaves(c));
+  if (c.tipo === "censura" || c.tipo === "imagen" || c.tipo === "texto" || (c.tipo === "video" && !esPrincipal(c))) cuerpo.append(grupo("Seguir algo que se mueve", el("button", { class: "btn ancho", onclick: () => seguirMovimiento(c) }, "Seguir movimiento desde acá"),
+    el("div", { class: "aviso-chico" }, c.tipo === "censura" ? "Poné la zona arriba de lo que querés tapar y tocá el botón: te sigue sola por el video de abajo." : "Poné esto arriba de lo que querés seguir (una cara, un producto) y tocá el botón: se pega y lo sigue.")));
   if (visual) cuerpo.append(seccionEfectos(c));
   if (c.tipo === "audio" || c.tipo === "video") cuerpo.append(seccionRitmo(c));
+  if (c.tipo === "audio" || c.tipo === "video") cuerpo.append(deslizador("Bajar con la voz", c.bajarConVoz || 0, 0, 0.95, 0.05, v => v ? "−" + pct(v) : "No", v => { c.bajarConVoz = v; vozClave = ""; }),
+    el("div", { class: "aviso-chico" }, "Para la música: baja sola cuando hablás (en los otros audios y videos)."));
   if (c.tipo === "video") {
     cuerpo.append(grupo("Curva de velocidad", el("div", { class: "chips" }, ...Object.entries(MV.RAMPAS).map(([k, v]) => el("button", { class: (c.rampa || "") === k ? "activo" : "", onclick: () => cambio(() => { c.rampa = k; }) }, v.nombre))),
       c.rampa ? el("div", { class: "aviso-chico" }, "Con curva, el sonido de este clip se silencia. Si lo querés, tocá Separar el sonido antes.") : null));
@@ -961,7 +1153,7 @@ function dibujarInspector() {
       c.invertir ? el("div", { class: "aviso-chico" }, "En la vista previa se ve a saltos; el MP4 sale fluido. El sonido de este clip se silencia.") : null));
     cuerpo.append(grupo("", el("button", { class: "btn ancho", onclick: () => congelarCuadro(c) }, "Congelar este cuadro")));
   }
-  if (c.tipo === "video" || c.tipo === "imagen" || c.tipo === "ajuste") {
+  if (c.tipo === "video" || c.tipo === "imagen" || c.tipo === "ajuste" || c.tipo === "grupo") {
     const { pista } = P.buscarClip(estado.proyecto, c.id);
     const previo = c.tipo !== "ajuste" && pista.clips.find(x => x !== c && (x.tipo === "video" || x.tipo === "imagen") && Math.abs(x.ini + x.dur - c.ini) < 0.05);
     if (previo) {
@@ -992,7 +1184,7 @@ function dibujarInspector() {
         el("button", { class: "chico", onclick: () => cambio(() => { cr.color = "#0047bb"; cr.activo = true; }) }, "Azul"))),
       deslizador("Tolerancia", cr.tol, 0, 1, 0.01, pct, v => cr.tol = v),
       deslizador("Suavidad", cr.suave, 0, 1, 0.01, pct, v => cr.suave = v));
-    if (c.tipo !== "ajuste") cuerpo.append(croma);
+    if (c.tipo !== "ajuste" && c.tipo !== "grupo") cuerpo.append(croma);
     const f = c.filtro;
     cuerpo.append(grupo("Filtros", el("div", { class: "chips" }, ...Object.entries(R.PRESETS).map(([k, v]) => el("button", { class: f.preset === k ? "activo" : "", onclick: () => cambio(() => { f.preset = k; }) }, v.nombre)))));
     const ajustes = el("details", { class: "mas-ajustes", open: true }, el("summary", {}, "Ajustes de color"),
@@ -1006,12 +1198,15 @@ function dibujarInspector() {
       deslizador("Grano", f.grano, 0, 1, 0.01, pct, v => f.grano = v),
       el("button", { class: "chico", onclick: () => cambio(() => { Object.assign(f, { brillo: 0, contraste: 0, saturacion: 0, temperatura: 0, tono: 0, desenfoque: 0, vineta: 0, grano: 0 }); }) }, "Volver a cero"));
     cuerpo.append(ajustes);
+    cuerpo.append(seccionColor(c));
   }
   cuerpo.append(grupo("", el("div", { class: "fila" },
     el("button", { class: "chico", onclick: cortarSel }, "✂ Cortar"), el("button", { class: "chico", onclick: duplicarSel }, "⧉ Duplicar"),
     visual ? el("button", { class: "chico", onclick: () => moverCapa(c, 1) }, "▲ Adelante") : null,
     visual ? el("button", { class: "chico", onclick: () => moverCapa(c, -1) }, "▼ Atrás") : null,
-    el("button", { class: "chico", onclick: borrarSel }, "🗑 Borrar"))));
+    el("button", { class: "chico", onclick: borrarSel }, "🗑 Borrar"),
+    el("button", { class: "chico", onclick: borrarYJuntar, title: "Borra y corre lo que viene después para que no quede hueco" }, "🗑 Borrar y juntar"),
+    visual || c.tipo === "censura" ? el("button", { class: "chico", onclick: () => abrirAgrupar(c) }, "▣ Agrupar…") : null)));
 }
 function cambiarVel(c, v) {
   // mantener el mismo pedazo del archivo: más rápido = más corto
@@ -1041,8 +1236,9 @@ function cortarSel() {
   if (t <= c.ini + 0.05 || t >= c.ini + c.dur - 0.05) return aviso("Poné el cursor en el medio del clip");
   cambio(() => {
     const { pista } = P.buscarClip(estado.proyecto, c.id);
-    const b = JSON.parse(JSON.stringify(c)); b.id = P.uid();
+    const b = JSON.parse(JSON.stringify(c)); b.id = P.uid(); nuevosIdsHijos(b);
     const corte = t - c.ini;
+    if (b.tipo === "grupo") for (const k of b.capas) k.clips = k.clips.filter(h => h.ini + h.dur > corte).map(h => ({ ...h, ini: h.ini - corte }));
     c.dur = corte; c.animSalida = ""; c.fadeOut = 0;
     b.ini = t; b.dur -= corte; b.animEntrada = ""; b.fadeIn = 0;
     if (b.tipo === "video" || b.tipo === "audio") { b.entrada = MV.tiempoFuente(c, corte); if (c.rampa) { c.rampa = ""; b.rampa = ""; } }
@@ -1058,12 +1254,153 @@ function duplicarSel() {
   const c = clipSel(); if (!c) return aviso("Tocá un clip primero");
   cambio(() => {
     const { pista } = P.buscarClip(estado.proyecto, c.id);
-    const b = JSON.parse(JSON.stringify(c)); b.id = P.uid(); b.ini = c.ini + c.dur;
+    const b = JSON.parse(JSON.stringify(c)); b.id = P.uid(); b.ini = c.ini + c.dur; nuevosIdsHijos(b);
     if (pista === estado.proyecto.pistas[0]) pista.clips.forEach(x => { if (x !== c && x.ini >= c.ini + c.dur - 0.01) x.ini += c.dur; });
     else if (!libre(pista, b.ini, b.dur)) { const p2 = pistaLibre(pista.tipo, b.ini, b.dur, pista); p2.clips.push(b); estado.sel = b.id; return; }
     pista.clips.push(b); estado.sel = b.id;
   });
 }
+function nuevosIdsHijos(g) { for (const k of g.capas || []) for (const h of k.clips) h.id = P.uid(); }
+const esPrincipal = (c) => P.buscarClip(estado.proyecto, c.id)?.pista === estado.proyecto.pistas.find(p => p.tipo === "visual");
+/** Borra el clip y corre lo que viene después en su pista, sin dejar hueco (ripple). */
+function borrarYJuntar() {
+  const c = clipSel(); if (!c) return aviso("Tocá un clip primero");
+  cambio(() => {
+    const { pista } = P.buscarClip(estado.proyecto, c.id);
+    pista.clips.splice(pista.clips.indexOf(c), 1);
+    pista.clips.forEach(x => { if (x.ini >= c.ini + c.dur - 0.01) x.ini = Math.max(0, x.ini - c.dur); });
+    M.soltar(c.id); estado.sel = null;
+  });
+  cerrarInspector(); aviso("Borrado y juntado");
+}
+/* ---------- grupos (como una secuencia anidada) ---------- */
+function abrirAgrupar(c) {
+  const p = estado.proyecto;
+  const lista = [];
+  p.pistas.forEach((pi, ip) => { if (pi.tipo === "visual") pi.clips.forEach(x => { if (x.tipo !== "grupo") lista.push({ x, pi, ip }); }); });
+  const solapa = (x) => x.ini < c.ini + c.dur - 0.01 && x.ini + x.dur > c.ini + 0.01;
+  const marcados = new Set(lista.filter(({ x }) => x === c || solapa(x)).map(({ x }) => x.id));
+  const nombre = (x) => ({ texto: "T " + (x.texto || "").slice(0, 24), censura: "Zona tapada", ajuste: "Capa de ajuste" }[x.tipo] || (M.ficha(x.medioId)?.nombre || x.tipo));
+  const dlg = el("dialog", { class: "dialogo" }, el("h3", {}, "Agrupar clips"), el("div", { class: "aviso-chico" }, "Elegí qué va junto. El grupo se mueve, se anima y se colorea como un solo clip."));
+  const box = el("div", { class: "ck-lista" });
+  for (const { x, pi } of lista.sort((a, b) => a.x.ini - b.x.ini)) {
+    const cb = el("input", { type: "checkbox", checked: marcados.has(x.id) });
+    cb.onchange = () => { if (cb.checked) marcados.add(x.id); else marcados.delete(x.id); };
+    box.append(el("label", { class: "ck-item" }, cb, el("span", {}, `${nombre(x)} · ${pi.nombre} · ${fmt(x.ini)}`)));
+  }
+  dlg.append(box, el("div", { class: "fila fin" }, el("button", { class: "chico", onclick: () => { dlg.close(); dlg.remove(); } }, "Cancelar"),
+    el("button", { class: "btn", onclick: () => { if (marcados.size < 1) return; dlg.close(); dlg.remove(); agrupar([...marcados]); } }, "Agrupar")));
+  document.body.append(dlg); dlg.showModal();
+}
+function agrupar(ids) {
+  cambio(() => {
+    const p = estado.proyecto, elegidos = [];
+    p.pistas.forEach((pi, ip) => pi.clips.forEach(x => { if (ids.includes(x.id)) elegidos.push({ x, pi, ip }); }));
+    if (!elegidos.length) return;
+    const ini = Math.min(...elegidos.map(e => e.x.ini)), fin = Math.max(...elegidos.map(e => e.x.ini + e.x.dur));
+    const capas = [];
+    for (const pi of p.pistas) {
+      const de = elegidos.filter(e => e.pi === pi); if (!de.length) continue;
+      capas.push({ nombre: pi.nombre, clips: de.map(e => ({ ...e.x, ini: +(e.x.ini - ini).toFixed(3) })) });
+      pi.clips = pi.clips.filter(x => !ids.includes(x.id));
+    }
+    const g = P.clipBase("grupo", { ini, dur: +(fin - ini).toFixed(3), capas });
+    const destino = elegidos.sort((a, b) => a.ip - b.ip)[0].pi;
+    (libre(destino, ini, g.dur) ? destino : pistaLibre("visual", ini, g.dur, destino)).clips.push(g);
+    estado.sel = g.id;
+  });
+  aviso("Agrupado. Tocá Desagrupar para separarlo.", 3500);
+}
+function desagrupar(g) {
+  cambio(() => {
+    const p = estado.proyecto, { pista } = P.buscarClip(p, g.id);
+    pista.clips.splice(pista.clips.indexOf(g), 1);
+    for (const k of g.capas || []) for (const h of k.clips) {
+      if (h.ini >= g.dur) continue;
+      const x = { ...h, ini: +(g.ini + Math.max(0, h.ini)).toFixed(3), dur: Math.min(h.dur - Math.max(0, -h.ini), g.dur - Math.max(0, h.ini)) };
+      if (h.ini < 0 && (x.tipo === "video" || x.tipo === "audio")) x.entrada = MV.tiempoFuente(h, -h.ini);
+      const pi = p.pistas.find(q => q.nombre === k.nombre && q.tipo === "visual") || p.pistas.find(q => q.tipo === "visual");
+      (libre(pi, x.ini, x.dur) ? pi : pistaLibre("visual", x.ini, x.dur, pi)).clips.push(x);
+    }
+    estado.sel = null;
+  });
+}
+/* ---------- seguir movimiento (tracking) ---------- */
+async function seguirMovimiento(c) {
+  const p = estado.proyecto, t0 = Math.max(estado.t, c.ini);
+  const planos = P.clipsPlanos(p).filter(x => x.pi.tipo === "visual" && !x.pi.oculta && x.c.tipo === "video" && x.c.id !== c.id && t0 >= x.c.ini && t0 < x.c.ini + x.c.dur);
+  const iSel = p.pistas.findIndex(pi => pi.clips.includes(c));
+  const v0 = planos.filter(x => p.pistas.indexOf(p.pistas.find(pi => pi.clips.some(y => y.id === (x.c._grupo || x.c.id)))) <= iSel).pop() || planos[0];
+  if (!v0) return aviso("No hay un video abajo en este momento para seguir.", 3500);
+  const V = v0.c;
+  const fin = Math.min(c.ini + c.dur, V.ini + V.dur);
+  if (fin - t0 < 0.2) return aviso("Queda muy poco video desde acá. Poné el cursor antes.", 3500);
+  // se mira el video como sale en el cuadro (con su encuadre), en chico
+  const SW = 240, SH = Math.round(SW * p.alto / p.ancho);
+  const lienzo = document.createElement("canvas"); lienzo.width = SW; lienzo.height = SH;
+  const g = lienzo.getContext("2d", { willReadFrequently: true });
+  const vid = document.createElement("video"); vid.muted = true; vid.playsInline = true; vid.preload = "auto"; vid.src = M.urlDe(V.medioId);
+  await new Promise((ok, mal) => { vid.onloadeddata = ok; vid.onerror = () => mal(new Error("No pude abrir el video")); setTimeout(ok, 8000); });
+  const ir = (s) => new Promise(ok => { const to = setTimeout(ok, 3000); vid.addEventListener("seeked", () => { clearTimeout(to); ok(); }, { once: true }); vid.currentTime = s; });
+  const solo = { ...p, pistas: [{ tipo: "visual", clips: [{ ...V, claves: V.claves }] }], subs: { oculto: true, items: [] }, camara: null };
+  const gris = async (t) => {
+    await ir(Math.min(vid.duration - 0.01, MV.tiempoFuente(V, t - V.ini)));
+    R.dibujarCuadro(g, solo, t, () => ({ fuente: vid, w: vid.videoWidth, h: vid.videoHeight }));
+    const d = g.getImageData(0, 0, SW, SH).data, out = new Float32Array(SW * SH);
+    for (let i = 0; i < out.length; i++) out[i] = d[i * 4] * 0.3 + d[i * 4 + 1] * 0.59 + d[i * 4 + 2] * 0.11;
+    return out;
+  };
+  // zona a seguir: la de la zona tapada, o un cuadrado alrededor del clip
+  const ltc = t0 - c.ini, cc = MV.enMomento(c, ltc);
+  let bw = c.tipo === "censura" ? c.ancho * cc.escala * SW : SW * 0.16, bh = c.tipo === "censura" ? c.alto * cc.escala * SH : SW * 0.16;
+  bw = Math.max(10, Math.min(SW * 0.5, Math.round(bw))); bh = Math.max(10, Math.min(SH * 0.5, Math.round(bh)));
+  let cx = cc.x * SW, cy = cc.y * SH;
+  estado.historial();
+  const paso = 1 / 15, busca = Math.round(SW * 0.08);
+  const puntos = [{ t: t0, x: cc.x, y: cc.y }];
+  aviso("Siguiendo… 0%", 0);
+  let ant = await gris(t0);
+  const tomar = (img, x, y) => { const T = new Float32Array(bw * bh); const x0 = Math.round(x - bw / 2), y0 = Math.round(y - bh / 2); for (let j = 0; j < bh; j++) for (let i = 0; i < bw; i++) { const xx = Math.max(0, Math.min(SW - 1, x0 + i)), yy = Math.max(0, Math.min(SH - 1, y0 + j)); T[j * bw + i] = img[yy * SW + xx]; } return T; };
+  let plantilla = tomar(ant, cx, cy);
+  const original = plantilla.slice();
+  seguirCancelado = false;
+  for (let t = t0 + paso; t < fin - 0.01; t += paso) {
+    if (seguirCancelado) break;
+    const img = await gris(t);
+    let mejor = Infinity, mx = cx, my = cy;
+    const st = bw * bh > 900 ? 2 : 1;
+    for (let dy = -busca; dy <= busca; dy += 2) for (let dx = -busca; dx <= busca; dx += 2) {
+      const x0 = Math.round(cx + dx - bw / 2), y0 = Math.round(cy + dy - bh / 2);
+      if (x0 < 0 || y0 < 0 || x0 + bw > SW || y0 + bh > SH) continue;
+      let s = 0;
+      for (let j = 0; j < bh; j += st) { const fila = (y0 + j) * SW + x0, pf = j * bw; for (let i = 0; i < bw; i += st) s += Math.abs(img[fila + i] - plantilla[pf + i]); if (s >= mejor) break; }
+      if (s < mejor) { mejor = s; mx = cx + dx; my = cy + dy; }
+    }
+    // afinar de a un pixel
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+      const x0 = Math.round(mx + dx - bw / 2), y0 = Math.round(my + dy - bh / 2);
+      if (x0 < 0 || y0 < 0 || x0 + bw > SW || y0 + bh > SH) continue;
+      let s = 0; for (let j = 0; j < bh; j++) for (let i = 0; i < bw; i++) s += Math.abs(img[(y0 + j) * SW + x0 + i] - plantilla[j * bw + i]);
+      if (s * (st * st) < mejor) { mejor = s * st * st; mx += dx; my += dy; }
+    }
+    cx = mx; cy = my;
+    const nueva = tomar(img, cx, cy);
+    for (let k = 0; k < plantilla.length; k++) plantilla[k] = original[k] * 0.5 + (plantilla[k] * 0.6 + nueva[k] * 0.4) * 0.5;
+    puntos.push({ t, x: cx / SW, y: cy / SH });
+    aviso(`Siguiendo… ${Math.round((t - t0) / (fin - t0) * 100)}%  (tocá acá para parar)`, 0);
+  }
+  vid.removeAttribute("src"); vid.load();
+  // fotogramas clave en el clip (se reemplazan los que había en ese tramo)
+  const dx0 = c.x - cc.x, dy0 = c.y - cc.y;
+  c.claves = (c.claves || []).filter(k => k.t < ltc - 0.01 || k.t > puntos[puntos.length - 1].t - c.ini + 0.01);
+  const base = { escala: cc.escala, rot: cc.rot || 0, opac: cc.opac ?? 1 };
+  for (const q of puntos) c.claves.push({ t: +(q.t - c.ini).toFixed(3), curva: "lineal", x: q.x + dx0, y: q.y + dy0, ...base });
+  c.claves.sort((a, b) => a.t - b.t);
+  guardar(); todo();
+  aviso(seguirCancelado ? "Paré el seguimiento. Lo que siguió quedó guardado." : `Listo: lo sigue ${(puntos[puntos.length - 1].t - t0).toFixed(1)} s. Si se corre, mové el cursor, acomodalo y seguí desde ahí.`, 5000);
+}
+let seguirCancelado = false;
+$("aviso").addEventListener("click", () => { seguirCancelado = true; });
 function borrarSel() {
   if (String(estado.sel).startsWith("sub:")) { const i = +estado.sel.slice(4); cambio(() => { estado.proyecto.subs.items.splice(i, 1); estado.sel = null; }); return; }
   const c = clipSel(); if (!c) return aviso("Tocá un clip primero");
@@ -1556,6 +1893,7 @@ document.addEventListener("keydown", (e) => {
 (async () => {
   dibujarFormatos(); dibujarFormatosImg(); dibujarChecklists();
   await L.cargarLetras();
+  await C.cargarLuts().catch(() => {});
   dibujarProyectos();
   dibujarPlantillas();
   dibujarTraer();
