@@ -1,8 +1,8 @@
 // Funciona sin internet: guarda la app en el dispositivo la primera vez que se abre.
-const VERSION = "cuaderno-v199";
+const VERSION = "cuaderno-v200";
 const CORE = [
   "./", "index.html", "css/app.css", "js/app.js", "js/estrella.js", "js/cmyk.js", "js/store.js", "js/backup.js", "js/photo.js", "js/curl.js", "js/decorar.js", "js/theme.js", "js/secciones.js", "js/sync.js", "js/sync-config.js", "js/pages.js", "js/pages-worker.js", "js/letras.js", "js/recorte.js", "js/marcos.js", "js/flipbook.js", "vendor/mp4-muxer.mjs", "vendor/webm-muxer.mjs", "js/escanear.js", "js/buscar-imagenes.js", "js/liquido.js", "js/textopdf.js", "vendor/fontkit.esm.js", "js/enlaces.js", "vendor/qrcode.mjs", "vendor/jsQR.js",
-  "manifest.webmanifest", "icons/estrella_lin.svg", "icons/logo_cuaderno.svg", "icons/icon-192.png", "icons/icon-512.png", "icons/pdf-file-256.png", "icons/pdf-file-48.png",
+  "manifest.webmanifest", "manifest-lite.webmanifest", "js/edition.js", "icons/estrella_lin.svg", "icons/logo_cuaderno.svg", "icons/icon-192.png", "icons/icon-512.png", "icons/pdf-file-256.png", "icons/pdf-file-48.png",
   "vendor/pdfjs/pdf.min.mjs", "vendor/pdfjs/pdf.worker.min.mjs", "vendor/pdfjs/pdf_viewer.mjs", "vendor/pdfjs/pdf_viewer.css",
   "vendor/pdf-lib.esm.min.js",
   "vendor/fonts/fraunces-latin-500-normal.woff2", "vendor/fonts/fraunces-latin-600-normal.woff2", "vendor/fonts/fraunces-latin-700-normal.woff2",
