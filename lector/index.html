@@ -7,6 +7,14 @@
 <meta name="description" content="Lector y editor de PDF de Lin · Papelería Digital: tu agenda como cuaderno digital.">
 <meta name="theme-color" content="#6B4D84">
 <link rel="manifest" href="manifest.webmanifest">
+<script>
+// versión lite (para las clientas de la agenda): otra app instalable, con su propio nombre
+if (new URLSearchParams(location.search).has("lite")) {
+  document.querySelector('link[rel="manifest"]').href = "manifest-lite.webmanifest";
+  document.documentElement.classList.add("lite");
+  document.title = "Cuaderno Lite";
+}
+</script>
 <link rel="icon" href="icons/logo_cuaderno.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
 <link rel="stylesheet" href="vendor/pdfjs/pdf_viewer.css">

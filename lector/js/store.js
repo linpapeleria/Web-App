@@ -1,5 +1,7 @@
 // Guardado local en IndexedDB: metadatos de cada cuaderno + sus bytes PDF (como Blob).
-const DB_NAME = "cuaderno-lin";
+import { LITE } from "./edition.js";
+// la lite guarda sus cuadernos aparte de la versión completa
+const DB_NAME = LITE ? "cuaderno-lin-lite" : "cuaderno-lin";
 const DB_VERSION = 1;
 let dbPromise = null;
 

@@ -1,6 +1,7 @@
 // Cuaderno Todo en Uno · lector y editor de PDF de Lin Papelería Digital.
 // Motor de PDF: PDF.js (Mozilla, Apache-2.0). Operaciones de páginas: pdf-lib (MIT).
 import { ESTRELLA_D, ESTRELLA_CX, ESTRELLA_CY, ESTRELLA_H } from "./estrella.js";
+import { LITE, LITE_OFF, pro } from "./edition.js";
 import * as pdfjsLib from "../vendor/pdfjs/pdf.min.mjs";
 import { createBackup, restoreBackup } from "./backup.js";
 import { editPhoto, shapePath } from "./photo.js";
@@ -111,10 +112,10 @@ function oneTap(fn) {
     try { await fn(e); } finally { running = false; if (b) b.disabled = false; }
   };
 }
-const menuItem = (ic, label, onclick, opts = {}) =>
+const menuItem = (ic, label, onclick, opts = {}) => LITE && LITE_OFF.has(label) ? null :
   el("button", { class: "menu-item" + (opts.on ? " on" : "") + (opts.danger ? " danger" : ""), onclick: () => opts.keep ? onclick() : menuGo(onclick) },
     icon(ic), el("span", {}, label, opts.sub ? el("small", { text: opts.sub }) : null));
-const group = (title, ...items) => el("div", { class: "menu-group" }, el("h3", { text: title }), ...items);
+const group = (title, ...items) => { const k = items.flat().filter(Boolean); return k.length ? el("div", { class: "menu-group" }, el("h3", { text: title }), ...k) : null; };
 
 function ask(title, { label, value = "", type = "text", ok = "Aceptar", min, max, inputmode = null } = {}) {
   return new Promise(resolve => {
@@ -231,7 +232,8 @@ let TAGS_NOW = [];
 /* "+ Crear" va primero en la grilla, como en Kilonotes */
 function createCard() {
   return el("div", { class: "nb nb-create" },
-    el("button", { class: "nb-cover", id: "newNbBtn", "aria-label": "Crear un cuaderno nuevo", onclick: () => newNotebookSheet() }, icon("i-plus"), el("span", { text: "Crear" })));
+    LITE ? el("button", { class: "nb-cover", id: "newNbBtn", "aria-label": "Abrir un PDF", onclick: () => $("#importInput").click() }, icon("i-plus"), el("span", { text: "Abrir PDF" }))
+      : el("button", { class: "nb-cover", id: "newNbBtn", "aria-label": "Crear un cuaderno nuevo", onclick: () => newNotebookSheet() }, icon("i-plus"), el("span", { text: "Crear" })));
 }
 /* la tira de cuero del candado toma el color que más se ve en la tapa */
 const leatherCache = new Map();
@@ -351,8 +353,8 @@ async function renderLibrary() {
     return;
   }
   $("#storageInfo").textContent = est
-    ? `Tus cuadernos se guardan solo en este dispositivo (${(est.usage / 1048576).toFixed(0)} MB usados). Inicia sesión en Google Drive para sincronizar o haz una copia de seguridad con frecuencia.`
-    : "Tus cuadernos se guardan solo en este dispositivo. Inicia sesión en Google Drive para sincronizar o haz una copia de seguridad con frecuencia.";
+    ? `Tus cuadernos se guardan solo en este dispositivo (${(est.usage / 1048576).toFixed(0)} MB usados). ` + (LITE ? "Haz una copia de seguridad con frecuencia." : "Inicia sesión en Google Drive para sincronizar o haz una copia de seguridad con frecuencia.")
+    : "Tus cuadernos se guardan solo en este dispositivo. " + (LITE ? "Haz una copia de seguridad con frecuencia." : "Inicia sesión en Google Drive para sincronizar o haz una copia de seguridad con frecuencia.");
 }
 function fmtDate(t) {
   if (!t) return "";
@@ -2130,7 +2132,8 @@ function wrapText(g, text, max) {
 }
 $("#newShelfBtn").onclick = async () => { const sh = await newShelf(); if (sh) { await renderLibrary(); toast(`Lista "${sh.name}". Toca ⋯ en un cuaderno para guardarlo ahí`, 3600); } };
 /* la compra de la agenda va al formulario de personalización; solo en la web y en la app de Windows */
-const showShop = !globalThis.Capacitor?.isNativePlatform?.();
+const showShop = !globalThis.Capacitor?.isNativePlatform?.() && !LITE;
+if (LITE) { const h = document.querySelector(".lib-hero h1"); if (h) h.textContent = "Cuaderno Lite"; }
 if (!showShop) $("#wantAgenda")?.remove();
 $("#libMenuBtn").onclick = () => openSheet("Opciones", [
   group("Apariencia",
@@ -2160,7 +2163,7 @@ $("#libMenuBtn").onclick = () => openSheet("Opciones", [
     menuItem("i-down", "Hacer una copia", () => makeBackup(), { sub: "Todos tus cuadernos en un archivo, para guardarlo en Drive" }),
     menuItem("i-up", "Recuperar una copia", () => { closeSheet(); $("#backupInput").click(); }, { sub: "Suma los cuadernos de un archivo de copia" })),
   group("Sobre la app",
-    el("p", { class: "muted", text: "Cuaderno Todo en Uno, hecho por Lin · Papelería Digital. Funciona sin internet y guarda todo en tu dispositivo (y en tu Google Drive, si lo conectas). Usa PDF.js (Mozilla) y pdf-lib, de código abierto." }),
+    el("p", { class: "muted", text: (LITE ? "Cuaderno Lite, hecho por Lin · Papelería Digital. Funciona sin internet y guarda todo en tu dispositivo." : "Cuaderno Todo en Uno, hecho por Lin · Papelería Digital. Funciona sin internet y guarda todo en tu dispositivo (y en tu Google Drive, si lo conectas).") + " Usa PDF.js (Mozilla) y pdf-lib, de código abierto." }),
     el("p", { class: "muted" },
       el("a", { href: "https://linpapeleria.github.io/Web-App/privacidad.html", target: "_blank", rel: "noopener" }, "Política de privacidad"), " · ",
       el("a", { href: "https://linpapeleria.github.io/Web-App/condiciones.html", target: "_blank", rel: "noopener" }, "Condiciones del servicio")),
@@ -2546,6 +2549,8 @@ async function openDoc(id) {
     RULER.on = meta.ruler ?? RULER.globalOn ?? false;
     R.view = { ...R.view, ...(await store.getPref("view", {})), ...(openViewOf(meta.openView || meta.lastView) || {}) };
     R.toolPrefs = { ...R.toolPrefs, ...(await store.getPref("tools", {})) };
+    // en la lite no están estas opciones del lápiz: quedan apagadas
+    if (LITE && R.toolPrefs.pen) Object.assign(R.toolPrefs.pen, { shapes: false, stab: 0, tex: "liso", taper: 0 });
     R.lectura = await store.getPref("lectura", false);
     // opción: Revista o libro abre en modo lectura
     R.bookReads = await store.getPref("bookReads", false);
@@ -4116,21 +4121,21 @@ function showToolOpts(force = false) {
   const gs = $("#graffitiStyles"); gs.hidden = t !== "graffiti" && t !== "pen" && t !== "marker";
   if (t === "marker") gs.replaceChildren(el("button", { class: "chip", text: "Línea recta", "aria-pressed": String(!!p.straight),
     onclick: () => { p.straight = !p.straight; store.setPref("tools", R.toolPrefs); showToolOpts(); if (p.straight) toast("Arrastra de un punto a otro y el resaltado queda recto", 3000); } }));
-  if (t === "pen") gs.replaceChildren(el("button", { class: "chip", text: "Línea recta", "aria-pressed": String(!!p.straight),
+  if (t === "pen") gs.replaceChildren(...[el("button", { class: "chip", text: "Línea recta", "aria-pressed": String(!!p.straight),
     onclick: () => { p.straight = !p.straight; store.setPref("tools", R.toolPrefs); showToolOpts(); if (p.straight) toast("Arrastra de un punto a otro y queda una línea recta", 3000); } }),
     el("button", { class: "chip", text: "Presión", "aria-pressed": String(p.pressure !== false),
       onclick: () => { p.pressure = p.pressure === false; store.setPref("tools", R.toolPrefs); showToolOpts(); if (p.pressure) toast("Con un lápiz óptico o una tableta, el trazo cambia según cuánto aprietes", 3200); } }),
-    el("button", { class: "chip", text: "Forma perfecta", "aria-pressed": String(p.shapes !== false),
-      onclick: () => { p.shapes = p.shapes === false; store.setPref("tools", R.toolPrefs); showToolOpts(); if (p.shapes) toast("Dibuja una forma y deja el dedo quieto: se endereza sola", 3200); } }),
-    el("button", { class: "chip", text: "Estabilizar", "aria-pressed": String((p.stab || 0) > 0),
-      onclick: () => { p.stab = (p.stab || 0) > 0 ? 0 : (p.stabLast || 45); store.setPref("tools", R.toolPrefs); showToolOpts(); if (p.stab) toast("El trazo se suaviza mientras escribes: la letra sale más prolija", 3200); } }),
-    el("button", { class: "chip", text: "Lupa", "aria-pressed": String(ZB.on),
-      onclick: () => { zoomBoxToggle(); showToolOpts(); } }),
-    el("button", { class: "chip", text: "Pincel: " + brushName(p.tex) + ((p.taper || 0) > 0 ? " · puntas finas" : ""), "aria-pressed": String((!!p.tex && p.tex !== "liso") || (p.taper || 0) > 0),
-      onclick: () => brushSheet() }),
-    (p.stab || 0) > 0 ? el("label", { class: "stab-row" }, el("small", { text: "Suave" }),
+    pro(el("button", { class: "chip", text: "Forma perfecta", "aria-pressed": String(p.shapes !== false),
+      onclick: () => { p.shapes = p.shapes === false; store.setPref("tools", R.toolPrefs); showToolOpts(); if (p.shapes) toast("Dibuja una forma y deja el dedo quieto: se endereza sola", 3200); } })),
+    pro(el("button", { class: "chip", text: "Estabilizar", "aria-pressed": String((p.stab || 0) > 0),
+      onclick: () => { p.stab = (p.stab || 0) > 0 ? 0 : (p.stabLast || 45); store.setPref("tools", R.toolPrefs); showToolOpts(); if (p.stab) toast("El trazo se suaviza mientras escribes: la letra sale más prolija", 3200); } })),
+    pro(el("button", { class: "chip", text: "Lupa", "aria-pressed": String(ZB.on),
+      onclick: () => { zoomBoxToggle(); showToolOpts(); } })),
+    pro(el("button", { class: "chip", text: "Pincel: " + brushName(p.tex) + ((p.taper || 0) > 0 ? " · puntas finas" : ""), "aria-pressed": String((!!p.tex && p.tex !== "liso") || (p.taper || 0) > 0),
+      onclick: () => brushSheet() })),
+    !LITE && (p.stab || 0) > 0 ? el("label", { class: "stab-row" }, el("small", { text: "Suave" }),
       (() => { const r = el("input", { type: "range", min: "10", max: "90", step: "5", value: String(p.stab), "aria-label": "Cuánto se estabiliza el trazo" });
-        r.onchange = () => { p.stab = p.stabLast = +r.value; store.setPref("tools", R.toolPrefs); }; return r; })(), el("small", { text: "Más" })) : "");
+        r.onchange = () => { p.stab = p.stabLast = +r.value; store.setPref("tools", R.toolPrefs); }; return r; })(), el("small", { text: "Más" })) : ""].filter(Boolean));
   if (t === "graffiti") gs.replaceChildren(...GRAFFITI.map(([k, l]) => el("button", { class: "chip", text: l, "aria-label": k, "aria-pressed": String(p.style === k),
     onclick: async () => {
       if (k === "sticker") { const url = await pickStickerFor(); if (!url) return; p.sticker = url; }
@@ -5840,7 +5845,7 @@ $("#selectBtn").onclick = () => {
 {
   let t = 0;
   const b = $("#selectBtn");
-  b.addEventListener("pointerdown", () => { clearTimeout(t); t = setTimeout(() => { VX.skipClick = true; vertexMenu(b); }, 500); });
+  if (!LITE) b.addEventListener("pointerdown", () => { clearTimeout(t); t = setTimeout(() => { VX.skipClick = true; vertexMenu(b); }, 500); });
   for (const ev of ["pointerup", "pointerleave", "pointercancel"]) b.addEventListener(ev, () => clearTimeout(t));
   b.addEventListener("contextmenu", e => e.preventDefault());
 }
@@ -7189,9 +7194,9 @@ $("#moreBtn").onclick = () => {
       quick("i-rotate", "Vista", () => viewMenu()),
       quick("i-file", "Esta hoja", () => pageMenu(n))),
     menuItem("i-rotate", "Vista", () => viewMenu(), { sub: "Revista o libro, hojas en 3D, sonido y cómo se abre" }),
-    menuItem("i-export", "Exportar", () => exportSheet(), { sub: "PDF, compartir, imprimir o como imagen" }),
-    menuItem("i-side", "Hojas", () => sheetsMenu(), { sub: "Ordenar, separar, unir, portada y sangrado" }),
-    menuItem("i-palette", "Apariencia", () => looksMenu(), { sub: "Color, modo noche, papel y casillas para tipear" }),
+    menuItem("i-export", "Exportar", () => exportSheet(), { sub: LITE ? "PDF, compartir o imprimir" : "PDF, compartir, imprimir o como imagen" }),
+    menuItem("i-side", "Hojas", () => sheetsMenu(), { sub: LITE ? "Ordenar y ver todas las hojas" : "Ordenar, separar, unir, portada y sangrado" }),
+    menuItem("i-palette", "Apariencia", () => looksMenu(), { sub: LITE ? "Modo noche, papel y casillas para tipear" : "Color, modo noche, papel y casillas para tipear" }),
     menuItem("i-side", "Reglas, guías y márgenes", () => guidesSheet(), { sub: guidesSub() }),
     menuItem("i-type", "Leer en voz alta", () => readAloud(), { sub: "Lee desde esta hoja y sigue con las demás" }),
     (R.meta.cards || []).length ? menuItem("i-card", "Repasar tarjetas", () => reviewCards(), { sub: `${R.meta.cards.length} tarjeta${R.meta.cards.length === 1 ? "" : "s"} en este cuaderno` }) : null,
@@ -7451,7 +7456,7 @@ function sheetsMenu() {
     menuItem("i-v-fijar", "Abrir siempre en…", () => openViewSheet(R.meta), { sub: R.meta?.openView ? OPEN_VIEWS.find(x => x[0] === R.meta.openView)[1] : "La última vista que usaste en este cuaderno" }),
     menuItem("i-book", "Contratapa", () => backCoverSheet(), { sub: R.meta?.backMade ? "Cambiarla o quitarla" : "Una tapa de atrás, como la portada pero sin el nombre" }),
     menuItem("i-side", "Ordenar hojas", () => sortSheet(), { sub: "Mantén apretada una hoja y arrástrala a su lugar" }),
-    menuItem("i-v-doble", "Ver todas las hojas", () => pagesGridSheet(), { sub: "En cuadrícula. Filtra las que tienen pestaña, notas, audios o tarjetas" }),
+    menuItem("i-v-doble", "Ver todas las hojas", () => pagesGridSheet(), { sub: LITE ? "En cuadrícula. Filtra las que tienen pestaña o notas" : "En cuadrícula. Filtra las que tienen pestaña, notas, audios o tarjetas" }),
     menuItem("i-book", "Unir con otro cuaderno", () => joinSheet(), { sub: "Sus hojas se suman al final de este" }),
     menuItem("i-file", "Separar en un cuaderno nuevo", () => splitSheet(), { sub: "Copia las hojas que elijas a un cuaderno aparte" }),
     R.meta?.bleedTrimmed
@@ -7517,15 +7522,16 @@ async function exportSheet(keep = {}) {
   const comp = el("input", { type: "checkbox" }); comp.checked = !!(await store.getPref("compressPdf", false));
   const flat = el("input", { type: "checkbox" }); flat.checked = !!(await store.getPref("flattenPdf", false));
   const cmyk = el("input", { type: "checkbox" }); cmyk.checked = !!(await store.getPref("cmykPdf", false));
+  if (LITE) { wm.on = false; comp.checked = flat.checked = cmyk.checked = false; }
   const remember = () => { store.setPref("watermark", { ...wm }); store.setPref("compressPdf", comp.checked); store.setPref("flattenPdf", flat.checked); store.setPref("cmykPdf", cmyk.checked); };
   const go = how => { remember(); closeSheet(); exportPdf(how, { name: name.value.trim() || R.meta.name, pages: pages(), compress: comp.checked, flatten: flat.checked, cmyk: cmyk.checked }); };
   openSheet("Exportar", [
     el("label", { class: "field" }, "Nombre del archivo", name),
     el("div", { class: "field" }, "Hojas", chips), fromTo,
-    el("label", { class: "check-row" }, wmOn, el("span", { text: "Agregar marca de agua" })), wmBox,
-    el("label", { class: "check-row" }, comp, el("span", { text: "Comprimir (las fotos pesan menos)" })),
-    el("label", { class: "check-row" }, flat, el("span", { text: "Aplanado: dibujos, textos y stickers quedan fijos en la hoja" })),
-    el("label", { class: "check-row" }, cmyk, el("span", { text: "Colores en CMYK (para imprenta)" })),
+    pro(el("label", { class: "check-row" }, wmOn, el("span", { text: "Agregar marca de agua" }))), pro(wmBox),
+    pro(el("label", { class: "check-row" }, comp, el("span", { text: "Comprimir (las fotos pesan menos)" }))),
+    pro(el("label", { class: "check-row" }, flat, el("span", { text: "Aplanado: dibujos, textos y stickers quedan fijos en la hoja" }))),
+    pro(el("label", { class: "check-row" }, cmyk, el("span", { text: "Colores en CMYK (para imprenta)" }))),
     menuItem("i-download", "Descargar PDF", () => go("download"), { keep: true }),
     navigator.canShare ? menuItem("i-export", "Compartir", () => go("share"), { keep: true }) : null,
     menuItem("i-file", "Imprimir", () => { closeSheet(); printDialog(); }, { keep: true }),
@@ -8093,20 +8099,20 @@ function addPagesSheet(where = "after") {
   const other = (ic, label, sub, fn) => menuItem(ic, label, () => { insertAfter = insertIndex(where === "replace" ? "after" : where); fn(); }, { sub });
   openSheet("Agregar hojas", [
     el("div", { class: "field" }, "¿Dónde?", chips),
-    cols.node,
+    pro(cols.node),
     el("div", { class: "field" }, "Hojas (toca varias para agregarlas en ese orden)", papers),
-    MY_TPL.length ? el("div", { class: "field" }, el("span", { class: "row between" }, "Mis plantillas",
+    !LITE && MY_TPL.length ? el("div", { class: "field" }, el("span", { class: "row between" }, "Mis plantillas",
       el("button", { class: "btn ghost small", text: "Editar", onclick: () => myTemplatesSheet(() => addPagesSheet(where)) })), mine) : null,
     el("div", { class: "field" }, "¿Cuántas de cada una?", list),
     el("div", { class: "row end" }, el("button", { class: "btn small", onclick: () => {
       if (!picks.length) { toast("Elige al menos un tipo de hoja"); return; }
       const at = where === "replace" ? n - 1 : insertIndex(where);
       closeSheet();
-      addPagesInOrder(picks, at, cols.get(), where === "replace" ? n - 1 : null);
+      addPagesInOrder(picks, at, LITE ? "" : cols.get(), where === "replace" ? n - 1 : null);
     } }, "Agregar")),
     group("También puedes agregar",
       other("i-file", "Páginas de otro PDF", "Por ejemplo hojas extra de tu agenda", () => $("#insertPdfInput").click()),
-      keepTplRow(),
+      pro(keepTplRow()),
       other("i-image", "Imágenes como hojas", "Una o varias a la vez. Si es una, la puedes recortar", () => $("#imagePageInput").click()),
       menuItem("i-book", `Copia en blanco de la página ${n}`, () => copyTimes(n, "duplicateBlank"), { sub: "Para seguir escribiendo en la misma plantilla" })),
   ]);

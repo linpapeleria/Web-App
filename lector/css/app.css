@@ -959,3 +959,6 @@ body:has(.cz-overlay) .co-overlay{z-index:400}
 .tag-color.pc-none{background:linear-gradient(135deg,#fff 45%,#d9d4dd 45%,#d9d4dd 55%,#fff 55%)}
 .tag-color.pc-wheel{position:relative;overflow:hidden;background:conic-gradient(#e0559a,#e8a25c,#f5d76e,#7fb77e,#5b9bd5,#9972b4,#e0559a)}
 .tag-color.pc-wheel input{position:absolute;inset:-8px;width:calc(100% + 16px);height:calc(100% + 16px);opacity:0;cursor:pointer}
+
+/* versión lite: lo avanzado no aparece */
+html.lite [data-tool="graffiti"], html.lite #fancyTextBtn, html.lite #whiteoutBtn, html.lite #typeFontBtn, html.lite #wantAgenda, html.lite #scanBtn, html.lite #newShelfBtn, html.lite #liquidBtn{display:none!important}
