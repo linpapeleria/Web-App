@@ -12,7 +12,7 @@ export const LITE_OFF = new Set([
   "Abrir siempre en…", "Letra al tipear", "Sin estantería", "Nueva estantería…", "Quitar estantería",
   // ajustes
   "Mis letras", "Biblioteca siempre en vertical", "Girar a horizontal en Revista o libro", "Mis marcas de agua", "Marca de agua a un PDF",
-  "Escanear documentos", "Código QR", "Usar en todos mis dispositivos", "Sincronizar ahora", "Dejar de sincronizar",
+  "Escanear documentos", "Código QR",
   // insertar
   "Buscar en internet", "Imagen de internet", "Marcos", "Audio", "Video", "Tarjeta de estudio", "Forma", "Mis formas",
   "Bloques", "Cinta", "Poner un video", "Editar como imagen",

@@ -369,8 +369,8 @@ async function renderLibrary() {
     return;
   }
   $("#storageInfo").textContent = est
-    ? `${cap(libWord())} se guarda${libPlural() ? "n" : ""} solo en este dispositivo (${(est.usage / 1048576).toFixed(0)} MB usados). ` + (LITE ? "Haz una copia de seguridad con frecuencia." : "Inicia sesión en Google Drive para sincronizar o haz una copia de seguridad con frecuencia.")
-    : `${cap(libWord())} se guarda${libPlural() ? "n" : ""} solo en este dispositivo. ` + (LITE ? "Haz una copia de seguridad con frecuencia." : "Inicia sesión en Google Drive para sincronizar o haz una copia de seguridad con frecuencia.");
+    ? `${cap(libWord())} se guarda${libPlural() ? "n" : ""} solo en este dispositivo (${(est.usage / 1048576).toFixed(0)} MB usados). ` + "Inicia sesión en Google Drive para sincronizar o haz una copia de seguridad con frecuencia."
+    : `${cap(libWord())} se guarda${libPlural() ? "n" : ""} solo en este dispositivo. ` + "Inicia sesión en Google Drive para sincronizar o haz una copia de seguridad con frecuencia.";
 }
 function fmtDate(t) {
   if (!t) return "";
@@ -2214,21 +2214,21 @@ $("#libMenuBtn").onclick = () => openSheet("Opciones", [
 /* ---------- Google Drive ---------- */
 function syncMenu() {
   if (!sync.available()) return group("Google Drive",
-    el("p", { class: "muted", text: "Por ahora la sincronización funciona en la versión web: abre linpapeleria.github.io/Web-App/lector/ en tu navegador." }));
+    el("p", { class: "muted", text: `Por ahora la sincronización funciona en la versión web: abre linpapeleria.github.io/Web-App/lector/${LITE ? "?lite" : ""} en tu navegador.` }));
   if (!sync.connected()) return group("Google Drive",
-    menuItem("i-cloud", "Usar en todos mis dispositivos", () => syncIntro(), { sub: "Guarda tus cuadernos en tu Google Drive" }));
+    menuItem("i-cloud", "Usar en todos mis dispositivos", () => syncIntro(), { sub: `Guarda ${libWord()} en tu Google Drive` }));
   const last = sync.status.last ? ` · última vez ${fmtDate(sync.status.last)}` : "";
   return group("Google Drive",
     menuItem("i-cloud", "Sincronizar ahora", () => syncNow(), { sub: (sync.status.email || "Conectada") + last }),
     menuItem("i-close", "Dejar de sincronizar", async () => {
-      if (await confirmBox("¿Dejar de sincronizar?", "Tus cuadernos siguen en este dispositivo y en tu Google Drive. Solo dejan de actualizarse entre dispositivos.", "Dejar de sincronizar")) {
+      if (await confirmBox("¿Dejar de sincronizar?", `${cap(libWord())} sigue${libPlural() ? "n" : ""} en este dispositivo y en tu Google Drive. Solo deja${libPlural() ? "n" : ""} de actualizarse entre dispositivos.`, "Dejar de sincronizar")) {
         await sync.disconnect(); renderLibrary(); toast("Listo, ya no se sincroniza");
       }
-    }, { sub: "Tus cuadernos no se borran" }));
+    }, { sub: LITE ? "No se borra nada" : "Tus cuadernos no se borran" }));
 }
 function syncIntro() {
   openSheet("Tu agenda en todos tus dispositivos", [
-    el("p", { text: "Entra con tu cuenta de Google y tus cuadernos se guardan en TU Google Drive, en una carpeta llamada \"Cuaderno Todo en Uno\". Después entras con la misma cuenta en el celular, la tablet o la compu y los encuentras ahí." }),
+    el("p", { text: `Entra con tu cuenta de Google y ${libWord()} se guarda${libPlural() ? "n" : ""} en TU Google Drive, en una carpeta llamada "Cuaderno Todo en Uno". Después entras con la misma cuenta en el celular, la tablet o la compu y ${libPlural() ? "los" : "la"} encuentras ahí.` + (LITE ? " Si después pasas al Cuaderno completo, entrando con la misma cuenta también aparece ahí." : "") }),
     el("p", { class: "muted", text: "Lin no ve lo que escribes: va directo de tu dispositivo a tu Drive. La app solo puede ver los archivos que ella misma crea, nada más de tu Drive." }),
     el("p", { class: "muted", text: "Si escribes en dos dispositivos sin internet, al volver la conexión te pregunto cuál versión quieres conservar." }),
     el("div", { class: "row end", style: "margin-top:14px" }, el("button", { class: "btn", onclick: () => { closeSheet(); syncConnect(); } }, icon("i-cloud"), "Entrar con Google")),
@@ -2238,7 +2238,7 @@ async function syncConnect() {
   try {
     await sync.connect();
     renderLibrary();
-    if (sync.status.state === "idle") toast("¡Listo! Tus cuadernos ya están en tu Google Drive ✓", 3500);
+    if (sync.status.state === "idle") toast(`¡Listo! ${cap(libWord())} ya está${libPlural() ? "n" : ""} en tu Google Drive ✓`, 3500);
   } catch (e) { console.error(e); toast("No se pudo conectar: " + e.message, 4500); }
 }
 function syncNow() {
