@@ -2228,7 +2228,7 @@ function syncMenu() {
 }
 function syncIntro() {
   openSheet("Tu agenda en todos tus dispositivos", [
-    el("p", { text: `Entra con tu cuenta de Google y ${libWord()} se guarda${libPlural() ? "n" : ""} en TU Google Drive, en una carpeta llamada "Cuaderno Todo en Uno". Después entras con la misma cuenta en el celular, la tablet o la compu y ${libPlural() ? "los" : "la"} encuentras ahí.` + (LITE ? " Si después pasas al Cuaderno completo, entrando con la misma cuenta también aparece ahí." : "") }),
+    el("p", { text: `Entra con tu cuenta de Google y ${libWord()} se guarda${libPlural() ? "n" : ""} en TU Google Drive, en una carpeta llamada "Cuaderno Todo en Uno". Después entras con la misma cuenta en el celular, la tablet o la compu y ${libPlural() ? "los" : "la"} encuentras ahí.` }),
     el("p", { class: "muted", text: "Lin no ve lo que escribes: va directo de tu dispositivo a tu Drive. La app solo puede ver los archivos que ella misma crea, nada más de tu Drive." }),
     el("p", { class: "muted", text: "Si escribes en dos dispositivos sin internet, al volver la conexión te pregunto cuál versión quieres conservar." }),
     el("div", { class: "row end", style: "margin-top:14px" }, el("button", { class: "btn", onclick: () => { closeSheet(); syncConnect(); } }, icon("i-cloud"), "Entrar con Google")),
