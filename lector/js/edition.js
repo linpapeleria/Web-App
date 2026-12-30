@@ -1,8 +1,15 @@
 // Dos versiones con el mismo código: la completa y la lite (para las clientas de la agenda).
 // La lite se abre con ?lite en la dirección (o la app del celu la marca con CUADERNO_LITE).
 // En la lite, lo avanzado directamente no aparece: nada bloqueado ni avisos.
+// En la web publicada se abre siempre la Lite; la completa va en sus apps (y en la web solo con ?completa, para las pruebas de Lin).
+export const ON_WEB = (() => { try { return /(^|\.)github\.io$/.test(location.hostname); } catch { return false; } })();
 export const LITE = (() => {
-  try { if (globalThis.CUADERNO_LITE) return true; return new URLSearchParams(location.search).has("lite"); } catch { return false; }
+  try {
+    if (globalThis.CUADERNO_LITE) return true;
+    const q = new URLSearchParams(location.search);
+    if (q.has("lite")) return true;
+    return ON_WEB && !q.has("completa");
+  } catch { return false; }
 })();
 if (LITE) document.documentElement.classList.add("lite");
 /** Lo que no va en la lite, por el texto del ítem del menú. */

@@ -8,8 +8,8 @@
 <meta name="theme-color" content="#6B4D84">
 <link rel="manifest" href="manifest.webmanifest">
 <script>
-// versión lite (para las clientas de la agenda): otra app instalable, con su propio nombre
-if (new URLSearchParams(location.search).has("lite")) {
+// versión lite: en la web publicada es la que se abre siempre (la completa solo con ?completa)
+if (new URLSearchParams(location.search).has("lite") || (/(^|\.)github\.io$/.test(location.hostname) && !new URLSearchParams(location.search).has("completa"))) {
   document.querySelector('link[rel="manifest"]').href = "manifest-lite.webmanifest";
   document.documentElement.classList.add("lite");
   document.title = "Cuaderno Lite";
