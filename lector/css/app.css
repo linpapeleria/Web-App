@@ -961,7 +961,7 @@ body:has(.cz-overlay) .co-overlay{z-index:400}
 .tag-color.pc-wheel input{position:absolute;inset:-8px;width:calc(100% + 16px);height:calc(100% + 16px);opacity:0;cursor:pointer}
 
 /* versión lite: lo avanzado no aparece */
-html.lite [data-tool="graffiti"], html.lite #fancyTextBtn, html.lite #whiteoutBtn, html.lite #typeFontBtn, html.lite #wantAgenda, html.lite #scanBtn, html.lite #newShelfBtn, html.lite #liquidBtn{display:none!important}
+html.lite [data-tool="graffiti"], html.lite #fancyTextBtn, html.lite #whiteoutBtn, html.lite #typeFontBtn, html.lite #wantAgenda, html.lite #scanBtn, html.lite #newShelfBtn{display:none!important}
 .tool[data-tool="type"]{display:none!important}
 /* la firma no va en la barra: está en ⋯ y, en la completa, en "Firmar un PDF" de la biblioteca */
 .tool[data-tool="sign"]{display:none!important}
