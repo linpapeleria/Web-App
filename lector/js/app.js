@@ -2557,6 +2557,7 @@ async function openDoc(id) {
     // regla, guías y márgenes: se prenden en cada cuaderno (los de antes siguen como estaban)
     RULER.on = meta.ruler ?? RULER.globalOn ?? false;
     R.view = { ...R.view, ...(await store.getPref("view", {})), ...(openViewOf(meta.openView || meta.lastView) || {}) };
+    if (LITE && R.view.spread) R.view.spread = 0;
     R.toolPrefs = { ...R.toolPrefs, ...(await store.getPref("tools", {})) };
     // en la lite no están estas opciones del lápiz: quedan apagadas
     if (LITE && R.toolPrefs.pen) Object.assign(R.toolPrefs.pen, { shapes: false, stab: 0, tex: "liso", taper: 0 });
@@ -3585,6 +3586,7 @@ async function toggleCrop() {
   toast(R.view.crop ? "Márgenes recortados" : "Márgenes como en el PDF");
 }
 async function setView(patch) {
+  if (LITE && patch.spread) patch = { ...patch, spread: 0 };
   const page = R.viewer?.currentPageNumber;
   const wasBook = R.view.scroll === 3 && R.view.spread === 2;
   Object.assign(R.view, patch); applyView();
@@ -7229,7 +7231,7 @@ function viewMenu() {
       if (R.bookReads && v.scroll === 3 && v.spread === 2 && !R.lectura) { R.lectura = true; applyMode(false); }
       toast(R.bookReads ? "Revista o libro se abre en modo lectura" : "Revista o libro se abre como lo dejaste");
     }, { on: !!R.bookReads, sub: "Al abrir en Revista o libro se ve solo la hoja" }),
-    menuItem("i-sound", R.sound ? "Sin sonido al pasar hoja" : "Sonido al pasar hoja", () => toggleSound(), { sub: "En Página por página y Revista o libro" }),
+    menuItem("i-sound", R.sound ? "Sin sonido al pasar hoja" : "Sonido al pasar hoja", () => toggleSound(), { sub: LITE ? "En Página por página" : "En Página por página y Revista o libro" }),
     menuItem("i-v-pagina", R.flat ? "Hojas que se doblan (3D)" : "Hojas planas, sin 3D", async () => {
       R.flat = !R.flat; await store.setPref("flatPages", R.flat);
       toast(R.flat ? "Las hojas pasan sin doblarse. Va más liviano." : "Las hojas se doblan al pasar");

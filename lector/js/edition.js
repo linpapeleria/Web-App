@@ -17,6 +17,8 @@ export const LITE_OFF = new Set([
   "Buscar en internet", "Imagen de internet", "Marcos", "Recortar sticker", "Audio", "Video", "Tarjeta de estudio", "Forma", "Mis formas",
   "Bloques", "Cinta", "Poner un video", "Editar como imagen",
   // menú del cuaderno
+  // vistas: solo Continua y Página por página
+  "Revista o libro", "Doble página", "Revista o libro en modo lectura",
   "Reglas, guías y márgenes", "Leer en voz alta", "Repasar tarjetas", "Traducir", "Orientación y tamaño", "Recortar márgenes",
   // hojas
   "Contratapa", "Unir con otro cuaderno", "Separar en un cuaderno nuevo", "Volver a mostrar el sangrado", "Recortar el sangrado", "Guardar como plantilla",
