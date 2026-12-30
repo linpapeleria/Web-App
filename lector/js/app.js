@@ -2557,7 +2557,7 @@ async function openDoc(id) {
     // regla, guías y márgenes: se prenden en cada cuaderno (los de antes siguen como estaban)
     RULER.on = meta.ruler ?? RULER.globalOn ?? false;
     R.view = { ...R.view, ...(await store.getPref("view", {})), ...(openViewOf(meta.openView || meta.lastView) || {}) };
-    if (LITE && R.view.spread) R.view.spread = 0;
+    if (LITE) { R.view.spread = 0; R.view.warm = false; }
     R.toolPrefs = { ...R.toolPrefs, ...(await store.getPref("tools", {})) };
     // en la lite no están estas opciones del lápiz: quedan apagadas
     if (LITE && R.toolPrefs.pen) Object.assign(R.toolPrefs.pen, { shapes: false, stab: 0, tex: "liso", taper: 0 });
@@ -2840,7 +2840,7 @@ function showBars() {
 /* ---------- pasar hojas como en un libro (vista página por página) ----------
    La hoja se curva desde la esquina y sigue el dedo, como en Play Libros (ver curl.js). */
 let flipping = false;
-R.flat = false; store.getPref("flatPages", false).then(v => { R.flat = !!v; });
+R.flat = LITE; if (!LITE) store.getPref("flatPages", false).then(v => { R.flat = !!v; });
 /* cómo pasa la hoja en Revista o libro: se arquea desde el lomo (como una tapa blanda), se enrolla
    desde el borde o se dobla desde la esquina */
 // todas las hojas, también la portada y la contratapa, se doblan desde la esquina
@@ -3134,8 +3134,8 @@ async function turnPage(dir) {
 /* ---------- sonido de hoja: se arma con ruido, como una hoja real que se da vuelta una sola vez ----------
    1) el roce al levantarla (un soplido que sube y baja), 2) crujidos sueltos del papel en el medio
    y 3) un golpecito suave y grave cuando la hoja cae del otro lado. */
-R.sound = true;
-store.getPref("sound", true).then(v => { R.sound = v !== false; });
+R.sound = !LITE;
+if (!LITE) store.getPref("sound", true).then(v => { R.sound = v !== false; });
 let audioCtx = null;
 function pageTurnBuffer(a) {
   const sr = a.sampleRate, len = 0.62, n = Math.round(sr * len);
@@ -7207,7 +7207,7 @@ $("#moreBtn").onclick = () => {
     menuItem("i-rotate", "Vista", () => viewMenu(), { sub: "Revista o libro, hojas en 3D, sonido y cómo se abre" }),
     menuItem("i-export", "Exportar", () => exportSheet(), { sub: LITE ? "PDF, compartir o imprimir" : "PDF, compartir, imprimir o como imagen" }),
     menuItem("i-side", "Hojas", () => sheetsMenu(), { sub: LITE ? "Ordenar y ver todas las hojas" : "Ordenar, separar, unir, portada y sangrado" }),
-    menuItem("i-palette", "Apariencia", () => looksMenu(), { sub: LITE ? "Modo noche, papel y casillas para tipear" : "Color, modo noche, papel y casillas para tipear" }),
+    menuItem("i-palette", "Apariencia", () => looksMenu(), { sub: LITE ? "Modo noche y casillas para tipear" : "Color, modo noche, papel y casillas para tipear" }),
     menuItem("i-side", "Reglas, guías y márgenes", () => guidesSheet(), { sub: guidesSub() }),
     menuItem("i-type", "Leer en voz alta", () => readAloud(), { sub: "Lee desde esta hoja y sigue con las demás" }),
     (R.meta.cards || []).length ? menuItem("i-card", "Repasar tarjetas", () => reviewCards(), { sub: `${R.meta.cards.length} tarjeta${R.meta.cards.length === 1 ? "" : "s"} en este cuaderno` }) : null,
@@ -7231,11 +7231,11 @@ function viewMenu() {
       if (R.bookReads && v.scroll === 3 && v.spread === 2 && !R.lectura) { R.lectura = true; applyMode(false); }
       toast(R.bookReads ? "Revista o libro se abre en modo lectura" : "Revista o libro se abre como lo dejaste");
     }, { on: !!R.bookReads, sub: "Al abrir en Revista o libro se ve solo la hoja" }),
-    menuItem("i-sound", R.sound ? "Sin sonido al pasar hoja" : "Sonido al pasar hoja", () => toggleSound(), { sub: LITE ? "En Página por página" : "En Página por página y Revista o libro" }),
-    menuItem("i-v-pagina", R.flat ? "Hojas que se doblan (3D)" : "Hojas planas, sin 3D", async () => {
+    pro(menuItem("i-sound", R.sound ? "Sin sonido al pasar hoja" : "Sonido al pasar hoja", () => toggleSound(), { sub: "En Página por página y Revista o libro" })),
+    pro(menuItem("i-v-pagina", R.flat ? "Hojas que se doblan (3D)" : "Hojas planas, sin 3D", async () => {
       R.flat = !R.flat; await store.setPref("flatPages", R.flat);
       toast(R.flat ? "Las hojas pasan sin doblarse. Va más liviano." : "Las hojas se doblan al pasar");
-    }, { sub: R.flat ? "Vuelve a doblar la hoja al pasarla" : "Pasa de hoja sin la animación: más liviano para el celu" }),
+    }, { sub: R.flat ? "Vuelve a doblar la hoja al pasarla" : "Pasa de hoja sin la animación: más liviano para el celu" })),
     menuItem("i-v-girar", "Pantalla", () => orientSheet(), { sub: ORIENTS.find(x => x[0] === (R.meta?.orient || ""))[1] + (R.girarRevista ? " · horizontal en Revista" : "") }),
     menuItem("i-v-fijar", "Abrir siempre en…", () => openViewSheet(R.meta), { sub: R.meta?.openView ? OPEN_VIEWS.find(x => x[0] === R.meta.openView)[1] : "La última vista que usaste en este cuaderno" }),
     menuItem("i-v-recorte", "Recortar márgenes", () => toggleCrop(), { on: !!v.crop, sub: "Agranda la hoja escondiendo el blanco de los costados" }),
@@ -7251,7 +7251,7 @@ function looksMenu() {
   openSheet("Apariencia", [
     menuItem("i-palette", "Color de la interfaz", () => docColorSheet(R.meta), { sub: !R.meta.accent ? "Igual que la app" : R.meta.accent === "auto" ? "Automático" : "Color propio" }),
     menuItem("i-star", v.night ? "Páginas normales" : "Páginas en modo noche", () => setView({ night: !v.night })),
-    menuItem("i-palette", v.warm ? "Papel blanco" : "Papel cálido", () => setView({ warm: !v.warm }), { sub: v.warm ? "Vuelve al blanco de siempre" : "Un tono crema que cansa menos la vista" }),
+    pro(menuItem("i-palette", v.warm ? "Papel blanco" : "Papel cálido", () => setView({ warm: !v.warm }), { sub: v.warm ? "Vuelve al blanco de siempre" : "Un tono crema que cansa menos la vista" })),
     menuItem("i-type", v.showFields ? "Ocultar las casillas para tipear" : "Mostrar las casillas para tipear", () => setView({ showFields: !v.showFields }),
       { sub: v.showFields ? "La agenda se ve más limpia" : "Marca en lila dónde puedes escribir" }),
     menuItem("i-side", "Reglas, guías y márgenes", () => guidesSheet(), { sub: guidesSub() }),
