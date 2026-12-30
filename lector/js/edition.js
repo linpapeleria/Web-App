@@ -8,7 +8,7 @@ if (LITE) document.documentElement.classList.add("lite");
 /** Lo que no va en la lite, por el texto del ítem del menú. */
 export const LITE_OFF = new Set([
   // biblioteca
-  "Mover a estantería", "Etiquetas", "Quitar candado", "Poner candado", "Portada y hojas", "Pantalla", "Color de la interfaz",
+  "Mover a estantería", "Etiquetas", "Quitar candado", "Poner candado", "Portada y hojas", "Pantalla",
   "Abrir siempre en…", "Letra al tipear", "Sin estantería", "Nueva estantería…", "Quitar estantería",
   // ajustes
   "Mis letras", "Biblioteca siempre en vertical", "Girar a horizontal en Revista o libro", "Mis marcas de agua", "Marca de agua a un PDF",
