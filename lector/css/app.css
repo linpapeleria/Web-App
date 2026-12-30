@@ -963,3 +963,9 @@ body:has(.cz-overlay) .co-overlay{z-index:400}
 /* versión lite: lo avanzado no aparece */
 html.lite [data-tool="graffiti"], html.lite #fancyTextBtn, html.lite #whiteoutBtn, html.lite #typeFontBtn, html.lite #wantAgenda, html.lite #scanBtn, html.lite #newShelfBtn, html.lite #liquidBtn{display:none!important}
 .tool[data-tool="type"]{display:none!important}
+/* la firma no va en la barra: está en ⋯ y, en la completa, en "Firmar un PDF" de la biblioteca */
+.tool[data-tool="sign"]{display:none!important}
+html.lite #signPdfBtn{display:none!important}
+/* firmar un PDF: la barra queda solo con Firma, Texto y Logo */
+#reader.sign-mode .tool[data-tool]:not([data-tool="sign"]):not([data-tool="text"]):not([data-tool="image"]),#reader.sign-mode #selectBtn{display:none!important}
+#reader.sign-mode .tool[data-tool="sign"]{display:flex!important}

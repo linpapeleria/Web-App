@@ -296,7 +296,7 @@ async function loadLinStickers() {
 }
 export async function stickersSheet(ctx) {
   const { el, store } = ctx;
-  const lin = await loadLinStickers();
+  const lin = ctx.onlyMine ? [] : await loadLinStickers();
   let mine = await store.getPref("stickers", []);
   let names = await store.getPref("stickerNames", []); // nombre de cada sticker tuyo (sale del archivo), para buscarlo
   while (names.length < mine.length) names.push("");

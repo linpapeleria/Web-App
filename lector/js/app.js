@@ -564,6 +564,19 @@ function importChoice() {
 $("#importBtn").onclick = () => importChoice();
 $("#importImgInput").onchange = e => { const fs = [...e.target.files]; e.target.value = ""; if (fs.length) importFiles(fs); };
 $("#scanBtn").onclick = () => openScan();
+/* Firmar un PDF: eliges el PDF, se abre y la barra queda solo con Firma, Texto y Logo */
+$("#signPdfBtn").onclick = () => {
+  const i = el("input", { type: "file", accept: "application/pdf,.pdf", hidden: true });
+  i.onchange = async () => {
+    const f = i.files?.[0]; i.remove(); if (!f) return;
+    busy(true, "Abriendo el PDF…");
+    try {
+      const meta = await createDoc(f.name.replace(/\.pdf$/i, ""), new Uint8Array(await f.arrayBuffer()));
+      busy(false); R.signNext = true; await renderLibrary(); await openDoc(meta.id);
+    } catch (e) { busy(false); R.signNext = false; toast("No se pudo abrir: " + e.message, 4000); }
+  };
+  document.body.append(i); i.click();
+};
 $("#liquidBtn").onclick = () => { if (!R.pdf || !R.viewer) return;
   openLiquid({ pdf: R.pdf, startPage: R.viewer.currentPageNumber, ui: { el, store, toast },
     onClose: p => { if (R.viewer && p) R.viewer.currentPageNumber = p; } }); };
@@ -1704,9 +1717,10 @@ function paperChips(get, set, { withNone = false, multi = null } = {}) {
     const grid = list => el("div", { class: "papers" }, ...list.filter(k => suf || !HAND_ONLY.has(k)).map(btn));
     wrap.replaceChildren(sw,
       el("small", { class: "paper-group", text: "Hojas" }), grid([...(withNone && showNone ? ["ninguna"] : []), ...basic]),
+      ...(LITE ? [] : [
       el("small", { class: "paper-group", text: "Organización" }), grid(ORG_KEYS.map(k => k + suf)),
       el("small", { class: "paper-group", text: "Estudio" }), grid(STUDY_KEYS.map(k => k + suf)),
-      el("small", { class: "paper-group", text: "Álbum de fotos" }), grid(ALBUM_KEYS.map(k => k + suf)));
+      el("small", { class: "paper-group", text: "Álbum de fotos" }), grid(ALBUM_KEYS.map(k => k + suf))]));
   }
   paint();
   wrap.repaint = paint;
@@ -2526,6 +2540,10 @@ const OPENING_KEY = "cuaderno-abriendo";
 const openingNow = () => { try { return JSON.parse(localStorage.getItem(OPENING_KEY) || "null"); } catch { return null; } };
 const markOpening = id => { try { id ? localStorage.setItem(OPENING_KEY, JSON.stringify({ id, t: Date.now() })) : localStorage.removeItem(OPENING_KEY); } catch {} };
 async function openDoc(id) {
+  const signing = !!R.signNext; R.signNext = false;
+  $("#reader").classList.toggle("sign-mode", signing);
+  document.querySelector('.tool[data-tool="text"] span')?.replaceChildren(signing ? "Texto" : "Nota");
+  document.querySelector('.tool[data-tool="image"] span')?.replaceChildren(signing ? "Logo" : "Imagen");
   const pre = await store.getDoc(id);
   const hung = openingNow()?.id === id;
   if (hung && pre) {
@@ -2751,6 +2769,11 @@ async function closeReader() {
 }
 function showLibrary() {
   closeSearch();
+  if ($("#reader").classList.contains("sign-mode")) {
+    $("#reader").classList.remove("sign-mode");
+    document.querySelector('.tool[data-tool="text"] span')?.replaceChildren("Nota");
+    document.querySelector('.tool[data-tool="image"] span')?.replaceChildren("Imagen");
+  }
   globalAccent().then(applyAccent);
   $("#reader").hidden = true; $("#library").hidden = false;
   document.title = "Cuaderno Todo en Uno";
@@ -5738,7 +5761,7 @@ function pasteBox() {
 function imageMenu() {
   openSheet("Imagen", [
     menuItem("i-image", "De mis archivos", () => $("#imageInput").click(), { sub: "Una foto o imagen de tu dispositivo" }),
-    menuItem("i-search", "Buscar en internet", () => imageSearchSheet({ el, openSheet, closeSheet, toast, busy, pick: placeImageFile }), { sub: "Tocas una y va a la hoja, sin descargarla" }),
+    $("#reader").classList.contains("sign-mode") ? null : menuItem("i-search", "Buscar en internet", () => imageSearchSheet({ el, openSheet, closeSheet, toast, busy, pick: placeImageFile }), { sub: "Tocas una y va a la hoja, sin descargarla" }),
     menuItem("i-image", "Pegar imagen copiada", () => pasteImage(), { sub: "La que copiaste de otra página o app" }),
   ]);
 }
@@ -6086,11 +6109,11 @@ let lastFont = null;
 const DECO_CTX = { openSheet, closeSheet, el, toast, colorWheel, store, downloadBlob, icon: n => icon(n), upFontChip,
   addImage: (f, o) => f && addStamp(f, `Muévelo o agrándalo. ${DONE_HINT}. Después: mantenlo apretado para moverlo.`, o?.width),
   searchImages: LITE ? null : q => imageSearchSheet({ el, openSheet, closeSheet, toast, busy, pick: f => DECO_CTX.addImage(f) }, q, "sinfondo"),
-  cutout: f => cutoutSticker(DECO_CTX, f) };
+  cutout: f => cutoutSticker(DECO_CTX, f), onlyMine: LITE };
 function addMenu() {
   openSheet("Insertar", [
-    menuItem("i-addpage", "Agregar hojas", () => addPagesSheet(), { sub: "Lisas, rayadas, plantillas, de otro PDF o una imagen" }),
-    menuItem("i-sticker", "Sticker", () => stickersSheet(DECO_CTX), { sub: "Los de Lin y los tuyos, tal cual, sin editar" }),
+    menuItem("i-addpage", "Agregar hojas", () => addPagesSheet(), { sub: LITE ? "Lisas, rayadas, punteadas, cuadriculadas o de otro PDF" : "Lisas, rayadas, plantillas, de otro PDF o una imagen" }),
+    menuItem("i-sticker", "Sticker", () => stickersSheet(DECO_CTX), { sub: LITE ? "Tus stickers: súbelos o recórtalos de una foto" : "Los de Lin y los tuyos, tal cual, sin editar" }),
     menuItem("i-search", "Imagen de internet", () => imageSearchSheet({ el, openSheet, closeSheet, toast, busy, pick: placeImageFile }), { sub: "Buscas, tocas una y va a la hoja" }),
     menuItem("i-image", "Marcos", () => framesSheet(), { sub: "Para poner fotos adentro: polaroid, círculo, corazón y más" }),
     menuItem("i-scissors", "Recortar sticker", async () => cutoutSticker(DECO_CTX, await pickImageFile()), { sub: "De una foto: rodeas lo que quieres o quitas el fondo" }),
@@ -7213,6 +7236,7 @@ $("#moreBtn").onclick = () => {
     menuItem("i-export", "Exportar", () => exportSheet(), { sub: LITE ? "PDF, compartir o imprimir" : "PDF, compartir, imprimir o como imagen" }),
     menuItem("i-side", "Hojas", () => sheetsMenu(), { sub: LITE ? "Ordenar y ver todas las hojas" : "Ordenar, separar, unir, portada y sangrado" }),
     menuItem("i-palette", "Apariencia", () => looksMenu(), { sub: LITE ? "Modo noche y casillas para tipear" : "Color, modo noche, papel y casillas para tipear" }),
+    menuItem("i-sign", "Firma", () => signatureDialog(), { sub: "Dibújala o escríbela y ponla en la hoja" }),
     menuItem("i-side", "Reglas, guías y márgenes", () => guidesSheet(), { sub: guidesSub() }),
     menuItem("i-type", "Leer en voz alta", () => readAloud(), { sub: "Lee desde esta hoja y sigue con las demás" }),
     (R.meta.cards || []).length ? menuItem("i-card", "Repasar tarjetas", () => reviewCards(), { sub: `${R.meta.cards.length} tarjeta${R.meta.cards.length === 1 ? "" : "s"} en este cuaderno` }) : null,
@@ -8129,7 +8153,7 @@ function addPagesSheet(where = "after") {
     group("También puedes agregar",
       other("i-file", "Páginas de otro PDF", "Por ejemplo hojas extra de tu agenda", () => $("#insertPdfInput").click()),
       pro(keepTplRow()),
-      other("i-image", "Imágenes como hojas", "Una o varias a la vez. Si es una, la puedes recortar", () => $("#imagePageInput").click()),
+      pro(other("i-image", "Imágenes como hojas", "Una o varias a la vez. Si es una, la puedes recortar", () => $("#imagePageInput").click())),
       menuItem("i-file", `Duplicar la página ${n}`, () => copyTimes(n, "duplicateFull"), { sub: "Una copia igual, con lo escrito" }),
       menuItem("i-book", `Copia en blanco de la página ${n}`, () => copyTimes(n, "duplicateBlank"), { sub: "Para seguir escribiendo en la misma plantilla" }),
       menuItem("i-book", `Guardar la página ${n} como plantilla`, () => saveAsTemplate(n), { sub: "Queda en Mis plantillas para agregarla cuando quieras" })),
