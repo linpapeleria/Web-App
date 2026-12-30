@@ -2,6 +2,21 @@
 // Motor de PDF: PDF.js (Mozilla, Apache-2.0). Operaciones de páginas: pdf-lib (MIT).
 import { ESTRELLA_D, ESTRELLA_CX, ESTRELLA_CY, ESTRELLA_H } from "./estrella.js";
 import { LITE, LITE_OFF, pro } from "./edition.js";
+/* cómo se llaman las cosas: en la completa son cuadernos; en la Lite, agendas (las de Lin) o documentos */
+const AGENDA_MARKS = ["salud", "dopamina", "water tracker", "meal tracker", "games tracker", "book tracker", "movie tracker", "mi playlist", "impulse box", "modelo accre", "mi energia"];
+const isAgenda = d => !!d?.secciones?.some?.(t => AGENDA_MARKS.includes(t));
+let LIB_ALL = [];
+const wordOf = d => !LITE ? "cuaderno" : isAgenda(d) ? "agenda" : "documento";
+const thisOf = d => (wordOf(d) === "agenda" ? "esta " : "este ") + wordOf(d);
+const yourOf = d => "tu " + wordOf(d);
+/** "tus cuadernos" en la completa; en la Lite "tu agenda", "tus agendas" o "tus documentos" */
+function libWord() {
+  if (!LITE) return "tus cuadernos";
+  if (LIB_ALL.some(d => !isAgenda(d))) return "tus documentos";
+  return LIB_ALL.length > 1 ? "tus agendas" : "tu agenda";
+}
+const libPlural = () => libWord().startsWith("tus");
+const cap = t => t.charAt(0).toUpperCase() + t.slice(1);
 import * as pdfjsLib from "../vendor/pdfjs/pdf.min.mjs";
 import { createBackup, restoreBackup } from "./backup.js";
 import { editPhoto, shapePath } from "./photo.js";
@@ -306,6 +321,7 @@ let HAD_DOCS = null;
 const fold = t => (t || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
 async function renderLibrary() {
   const all = await store.listDocs(), shelves = await getShelves();
+  LIB_ALL = all;
   const q = fold($("#libSearch")?.value.trim());
   $("#libSearchWrap").hidden = all.length < 2;
   TAGS_NOW = await getTags();
@@ -315,7 +331,7 @@ async function renderLibrary() {
     onclick: () => { tagFilter = tagFilter === t.id ? null : t.id; renderLibrary(); } }, el("i", { class: "tag-dot", style: `background:${t.color}` }), t.name)));
   const docs = all.filter(d => (!q || fold(d.name).includes(q)) && (!tagFilter || d.tags?.includes(tagFilter)));
   $("#noResults").hidden = !(q || tagFilter) || docs.length > 0;
-  if (q) $("#noResults").textContent = `No encontré cuadernos con "${$("#libSearch").value.trim()}".`;
+  if (q) $("#noResults").textContent = LITE ? `No encontré nada con "${$("#libSearch").value.trim()}".` : `No encontré cuadernos con "${$("#libSearch").value.trim()}".`;
   else if (tagFilter) $("#noResults").textContent = "Ningún cuaderno tiene esa etiqueta.";
   $("#deepSearchBtn").hidden = !q;
   if (q) $("#deepSearchBtn span").textContent = `Buscar "${$("#libSearch").value.trim()}" dentro de las hojas`;
@@ -349,12 +365,12 @@ async function renderLibrary() {
   if (!q && !tagFilter) { const first = wrap.querySelector(".shelf") || shelf; first.prepend(createCard()); }
   const est = await store.storageEstimate();
   if (sync.connected()) {
-    $("#storageInfo").textContent = `Tus cuadernos se guardan en este dispositivo y en tu Google Drive${sync.status.email ? ` (${sync.status.email})` : ""}, en la carpeta "Cuaderno Todo en Uno".`;
+    $("#storageInfo").textContent = `${cap(libWord())} se guarda${libPlural() ? "n" : ""} en este dispositivo y en tu Google Drive${sync.status.email ? ` (${sync.status.email})` : ""}, en la carpeta "Cuaderno Todo en Uno".`;
     return;
   }
   $("#storageInfo").textContent = est
-    ? `Tus cuadernos se guardan solo en este dispositivo (${(est.usage / 1048576).toFixed(0)} MB usados). ` + (LITE ? "Haz una copia de seguridad con frecuencia." : "Inicia sesión en Google Drive para sincronizar o haz una copia de seguridad con frecuencia.")
-    : "Tus cuadernos se guardan solo en este dispositivo. " + (LITE ? "Haz una copia de seguridad con frecuencia." : "Inicia sesión en Google Drive para sincronizar o haz una copia de seguridad con frecuencia.");
+    ? `${cap(libWord())} se guarda${libPlural() ? "n" : ""} solo en este dispositivo (${(est.usage / 1048576).toFixed(0)} MB usados). ` + (LITE ? "Haz una copia de seguridad con frecuencia." : "Inicia sesión en Google Drive para sincronizar o haz una copia de seguridad con frecuencia.")
+    : `${cap(libWord())} se guarda${libPlural() ? "n" : ""} solo en este dispositivo. ` + (LITE ? "Haz una copia de seguridad con frecuencia." : "Inicia sesión en Google Drive para sincronizar o haz una copia de seguridad con frecuencia.");
 }
 function fmtDate(t) {
   if (!t) return "";
@@ -380,7 +396,7 @@ function docMenu(d) {
     menuItem("i-v-fijar", "Abrir siempre en…", () => openViewSheet(d), { sub: d.openView ? OPEN_VIEWS.find(x => x[0] === d.openView)[1] : "La última vista que usaste en este cuaderno" }),
     menuItem("i-type", "Letra al tipear", async () => { await openDoc(d.id); if (R.viewer) typeFontSheet(); }, { sub: typeFont(d.typeFont)?.name || "La del PDF" }),
     menuItem("i-note", "Cambiar nombre", async () => {
-      const n = await ask("Cambiar nombre", { label: "Nombre del cuaderno", value: d.name });
+      const n = await ask("Cambiar nombre", { label: LITE ? "Nombre" : "Nombre del cuaderno", value: d.name });
       if (n && n.trim()) { d.name = n.trim(); await store.putDoc(d); renderLibrary(); }
     }),
     menuItem("i-file", "Duplicar", async () => {
@@ -400,10 +416,10 @@ function docMenu(d) {
       const where = sync.connected() && d.sync
         ? `Se borrará "${d.name}" de este dispositivo y de tus otros dispositivos. En tu Google Drive queda 30 días en la papelera, por si te arrepientes.`
         : `Se borrará "${d.name}" de este dispositivo, con todo lo que escribiste. No se puede deshacer.`;
-      if (await confirmBox("¿Eliminar este cuaderno?", where, "Eliminar", true)) {
+      if (await confirmBox(`¿Eliminar ${thisOf(d)}?`, where, "Eliminar", true)) {
         for (const a of d.audios || []) await store.deleteFile("audio:" + a.id).catch(() => {});
         for (const v of d.videos || []) await store.deleteFile("video:" + v.id).catch(() => {});
-        await store.deleteDoc(d.id); await sync.forget(d); renderLibrary(); toast("Cuaderno eliminado");
+        await store.deleteDoc(d.id); await sync.forget(d); renderLibrary(); toast(cap(wordOf(d)) + (wordOf(d) === "agenda" ? " eliminada" : " eliminado"));
       }
     }, { danger: true }),
   ]);
@@ -2156,14 +2172,16 @@ function wrapText(g, text, max) {
 $("#newShelfBtn").onclick = async () => { const sh = await newShelf(); if (sh) { await renderLibrary(); toast(`Lista "${sh.name}". Toca ⋯ en un cuaderno para guardarlo ahí`, 3600); } };
 /* la compra de la agenda va al formulario de personalización; solo en la web y en la app de Windows */
 const showShop = !globalThis.Capacitor?.isNativePlatform?.() && !LITE;
-if (LITE) { const h = document.querySelector(".lib-hero h1"); if (h) h.textContent = "Cuaderno Lite"; $("#insertBtn")?.setAttribute("aria-label", "Agregar hojas o un sticker"); }
+if (LITE) { const h = document.querySelector(".lib-hero h1"); if (h) h.textContent = "Cuaderno Lite";
+  $("#backBtn")?.setAttribute("aria-label", "Volver al inicio"); $("#searchInput")?.setAttribute("placeholder", "Buscar en el PDF");
+  const eh = document.querySelector("#emptyShelf h2"); if (eh) eh.textContent = "Todavía no abriste tu agenda"; $("#insertBtn")?.setAttribute("aria-label", "Agregar hojas o un sticker"); }
 if (!showShop) $("#wantAgenda")?.remove();
 $("#libMenuBtn").onclick = () => openSheet("Opciones", [
   group("Apariencia",
     menuItem("i-star", "Tema automático", () => setTheme(null), { on: !document.documentElement.dataset.theme }),
     menuItem("i-star", "Tema claro", () => setTheme("light"), { on: document.documentElement.dataset.theme === "light" }),
     menuItem("i-star", "Tema oscuro", () => setTheme("dark"), { on: document.documentElement.dataset.theme === "dark" }),
-    menuItem("i-palette", "Color de la interfaz", () => openColorDialog(), { sub: "El de la app. Cada cuaderno puede tener el suyo" }),
+    menuItem("i-palette", "Color de la interfaz", () => openColorDialog(), { sub: LITE ? "El de la app. Cada uno puede tener el suyo" : "El de la app. Cada cuaderno puede tener el suyo" }),
     menuItem("i-type", "Mis letras", () => myFontsSheet(), { sub: "Las tipografías que subiste: verlas y borrarlas" })),
   group("Pantalla",
     nativeOrient() ? menuItem("i-v-girar", "Biblioteca siempre en vertical", async () => {
@@ -2184,8 +2202,8 @@ $("#libMenuBtn").onclick = () => openSheet("Opciones", [
     menuItem("i-down", "Comprimir un PDF", () => compressTool(), { sub: "Eliges un PDF y lo descargas más liviano. No se suma a tu biblioteca" }),
     menuItem("i-book", "Unir PDFs", () => mergeTool(), { sub: "Eliges varios PDF y los descargas en uno solo. No se suma a tu biblioteca" })),
   group("Copia de seguridad",
-    menuItem("i-down", "Hacer una copia", () => makeBackup(), { sub: "Todos tus cuadernos en un archivo, para guardarlo en Drive" }),
-    menuItem("i-up", "Recuperar una copia", () => { closeSheet(); $("#backupInput").click(); }, { sub: "Suma los cuadernos de un archivo de copia" })),
+    menuItem("i-down", "Hacer una copia", () => makeBackup(), { sub: `${cap(LITE ? (libPlural() ? libWord() : "tu agenda") : "todos tus cuadernos")} en un archivo, para guardarlo en Drive` }),
+    menuItem("i-up", "Recuperar una copia", () => { closeSheet(); $("#backupInput").click(); }, { sub: LITE ? "Suma lo que tenga un archivo de copia" : "Suma los cuadernos de un archivo de copia" })),
   group("Sobre la app",
     el("p", { class: "muted", text: (LITE ? "Cuaderno Lite, hecho por Lin · Papelería Digital. Funciona sin internet y guarda todo en tu dispositivo." : "Cuaderno Todo en Uno, hecho por Lin · Papelería Digital. Funciona sin internet y guarda todo en tu dispositivo (y en tu Google Drive, si lo conectas).") + " Usa PDF.js (Mozilla) y pdf-lib, de código abierto." }),
     el("p", { class: "muted" },
@@ -2277,11 +2295,11 @@ async function makeBackup() {
   try {
     const { blob, count } = await createBackup((i, n) => { $("#busyText").textContent = `Copiando cuaderno ${i} de ${n}…`; });
     busy(false);
-    if (!count) { toast("Todavía no hay cuadernos para copiar"); return; }
+    if (!count) { toast(LITE ? "Todavía no hay nada para copiar" : "Todavía no hay cuadernos para copiar"); return; }
     const d = new Date(), day = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
     downloadBlob(blob, `Copia Cuaderno Todo en Uno ${day}.zip`);
     await store.setPref("lastBackup", Date.now());
-    toast(count === 1 ? "Copia lista con 1 cuaderno. Guárdala en tu Drive." : `Copia lista con ${count} cuadernos. Guárdala en tu Drive.`, 4000);
+    toast(LITE ? "Copia lista. Guárdala en tu Drive." : count === 1 ? "Copia lista con 1 cuaderno. Guárdala en tu Drive." : `Copia lista con ${count} cuadernos. Guárdala en tu Drive.`, 4000);
   } catch (e) { busy(false); toast("No se pudo hacer la copia: " + e.message, 4000); }
 }
 $("#backupInput").onchange = async e => {
@@ -2292,7 +2310,7 @@ $("#backupInput").onchange = async e => {
     const { added, skipped, fontsAdded } = await restoreBackup(f, (i, n) => { $("#busyText").textContent = `Recuperando cuaderno ${i} de ${n}…`; });
     if (fontsAdded) await loadMyFonts().catch(() => {});
     busy(false); await renderLibrary();
-    toast(added ? `Listo: ${added === 1 ? "se sumó 1 cuaderno" : `se sumaron ${added} cuadernos`}${skipped ? ` (${skipped} ya estaban)` : ""}.` : "Esos cuadernos ya estaban en este dispositivo.", 4000);
+    toast(LITE ? (added ? `Listo: se sumaron ${added === 1 ? "1 archivo" : added + " archivos"}${skipped ? ` (${skipped} ya estaban)` : ""}.` : "Eso ya estaba en este dispositivo.") : added ? `Listo: ${added === 1 ? "se sumó 1 cuaderno" : `se sumaron ${added} cuadernos`}${skipped ? ` (${skipped} ya estaban)` : ""}.` : "Esos cuadernos ya estaban en este dispositivo.", 4000);
   } catch (err) { busy(false); toast("No pude recuperar la copia: " + err.message, 4500); }
 };
 async function openColorDialog() {
@@ -2369,7 +2387,7 @@ function docColorSheet(m = R.meta) {
     el("button", { class: "chip", "data-k": k, text: t, "aria-pressed": String(k === mode), onclick: () => pick(k) })));
   paintAuto();
   openSheet("Color de la interfaz", [
-    el("p", { class: "muted", text: "Para este cuaderno." }),
+    el("p", { class: "muted", text: "Para " + thisOf(m) + "." }),
     chips, autoRow, wheelBox,
     el("div", { class: "row end" },
       el("button", { class: "btn ghost small", onclick: () => { closeSheet(); setTimeout(openColorDialog, 250); } }, "Color de la app"),
@@ -2559,13 +2577,13 @@ async function openDoc(id) {
   { const v = { ...R.view, ...(await store.getPref("view", {})), ...(openViewOf(pre?.openView || pre?.lastView) || {}) };
     applyOrientation(pre, v, true); }
   if (pre) applyDocAccent(pre);
-  busy(true, "Abriendo tu cuaderno…");
+  busy(true, `Abriendo ${yourOf(pre)}…`);
   try {
     // antes de abrir, trae la versión más nueva de Drive (si hay internet)
     if (sync.connected() && navigator.onLine) {
       $("#busyText").textContent = "Buscando cambios en tu Drive…";
       await sync.syncAll(id);
-      $("#busyText").textContent = "Abriendo tu cuaderno…";
+      $("#busyText").textContent = `Abriendo ${yourOf(pre)}…`;
     }
     const meta = await store.getDoc(id);
     const blob = await store.getFile(id);
@@ -2586,7 +2604,7 @@ async function openDoc(id) {
     if (R.bookReads && R.view.scroll === 3 && R.view.spread === 2) R.lectura = true;
     $("#library").hidden = true; $("#reader").hidden = false;
     $("#docTitle").textContent = meta.name.replace(/\s+/g, " ");
-    document.title = meta.name + " · Cuaderno Todo en Uno";
+    document.title = meta.name + (LITE ? " · Cuaderno Lite" : " · Cuaderno Todo en Uno");
     if (history.state?.reader !== id) history.pushState({ reader: id }, "");
     let bytes = new Uint8Array(await blob.arrayBuffer());
     if ((meta.checksFixed || 0) < CHECKS_FIX) {
@@ -2619,7 +2637,7 @@ async function openDoc(id) {
     pcHint();
     if (R.askOpenView === id) { R.askOpenView = null; setTimeout(() => { if (R.meta?.id === id && $("#sheet").hidden) openViewSheet(meta, { firstTime: true }); }, 600); }
   } catch (e) {
-    console.error(e); toast("No pude abrir el cuaderno: " + e.message, 4000);
+    console.error(e); toast(`No pude abrir ${LITE ? "el archivo" : "el cuaderno"}: ` + e.message, 4000);
     showLibrary();
   } finally { busy(false); }
 }
@@ -2776,7 +2794,7 @@ function showLibrary() {
   }
   globalAccent().then(applyAccent);
   $("#reader").hidden = true; $("#library").hidden = false;
-  document.title = "Cuaderno Todo en Uno";
+  document.title = LITE ? "Cuaderno Lite" : "Cuaderno Todo en Uno";
   R.meta = null;
   renderLibrary();
 }
@@ -7204,7 +7222,7 @@ function viewSheet() {
   const v = R.view, rot = v.rot || 0;
   const turn = d => setView({ rot: ((rot + d) % 360 + 360) % 360 });
   openSheet("Orientación y tamaño", [
-    el("p", { class: "muted", text: "Solo cambia cómo lo ves en esta pantalla: el cuaderno no se modifica." }),
+    el("p", { class: "muted", text: `Solo cambia cómo lo ves en esta pantalla: ${LITE ? "el PDF" : "el cuaderno"} no se modifica.` }),
     group("Orientación",
       el("div", { class: "row", style: "padding:6px 10px;flex-wrap:wrap" },
         el("button", { class: "btn ghost small", onclick: () => { turn(-90); viewSheet(); } }, "↺ Girar a la izquierda"),
@@ -7497,7 +7515,7 @@ function sheetsMenu() {
     menuItem("i-book", "Contratapa", () => backCoverSheet(), { sub: R.meta?.backMade ? "Cambiarla o quitarla" : "Una tapa de atrás, como la portada pero sin el nombre" }),
     menuItem("i-side", "Ordenar hojas", () => sortSheet(), { sub: "Mantén apretada una hoja y arrástrala a su lugar" }),
     menuItem("i-v-doble", "Ver todas las hojas", () => pagesGridSheet(), { sub: LITE ? "En cuadrícula. Filtra las que tienen pestaña o notas" : "En cuadrícula. Filtra las que tienen pestaña, notas, audios o tarjetas" }),
-    menuItem("i-book", "Unir con otro cuaderno", () => joinSheet(), { sub: "Sus hojas se suman al final de este" }),
+    menuItem("i-book", LITE ? "Unir con otro PDF" : "Unir con otro cuaderno", () => joinSheet(), { sub: "Sus hojas se suman al final de este" }),
     menuItem("i-file", "Separar en un cuaderno nuevo", () => splitSheet(), { sub: "Copia las hojas que elijas a un cuaderno aparte" }),
     R.meta?.bleedTrimmed
       ? menuItem("i-side", "Volver a mostrar el sangrado", () => runPageOp("restoreBleed", [], R.viewer.currentPageNumber, () => { R.meta.bleedTrimmed = false; store.putDoc(R.meta); return "Volvió el sangrado"; }), { sub: "Los bordes de más para la imprenta" })
@@ -8330,7 +8348,7 @@ async function joinSheet() {
     const total = R.viewer.pagesCount;
     runPageOp("insertPdf", [new Uint8Array(await f.arrayBuffer())], total + 1, res => `Se sumaron ${res.count} hoja${res.count === 1 ? "" : "s"} de "${f.name}"`, total - 1);
   };
-  openSheet("Unir con otro cuaderno", [
+  openSheet(LITE ? "Unir con otro PDF" : "Unir con otro cuaderno", [
     el("p", { class: "muted", text: `Sus hojas se copian al final de "${R.meta.name}" y el otro queda igual.` }),
     fromFile,
     menuItem("i-file", "Un PDF del dispositivo", () => fromFile.click(), { sub: "Lo eliges de tus archivos", keep: true }),
