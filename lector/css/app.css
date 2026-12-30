@@ -962,3 +962,4 @@ body:has(.cz-overlay) .co-overlay{z-index:400}
 
 /* versión lite: lo avanzado no aparece */
 html.lite [data-tool="graffiti"], html.lite #fancyTextBtn, html.lite #whiteoutBtn, html.lite #typeFontBtn, html.lite #wantAgenda, html.lite #scanBtn, html.lite #newShelfBtn, html.lite #liquidBtn{display:none!important}
+html:not(.lite) .tool[data-tool="type"]{display:none!important}
