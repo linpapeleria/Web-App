@@ -2142,7 +2142,7 @@ function wrapText(g, text, max) {
 $("#newShelfBtn").onclick = async () => { const sh = await newShelf(); if (sh) { await renderLibrary(); toast(`Lista "${sh.name}". Toca ⋯ en un cuaderno para guardarlo ahí`, 3600); } };
 /* la compra de la agenda va al formulario de personalización; solo en la web y en la app de Windows */
 const showShop = !globalThis.Capacitor?.isNativePlatform?.() && !LITE;
-if (LITE) { const h = document.querySelector(".lib-hero h1"); if (h) h.textContent = "Cuaderno Lite"; }
+if (LITE) { const h = document.querySelector(".lib-hero h1"); if (h) h.textContent = "Cuaderno Lite"; $("#insertBtn")?.setAttribute("aria-label", "Agregar hojas o un sticker"); }
 if (!showShop) $("#wantAgenda")?.remove();
 $("#libMenuBtn").onclick = () => openSheet("Opciones", [
   group("Apariencia",
@@ -3982,9 +3982,9 @@ const TOOL_MODE = { type: ED.NONE, graffiti: ED.NONE, pen: ED.INK, marker: ED.HI
 document.querySelectorAll(".tool[data-tool]").forEach(b => b.onclick = async () => {
   const t = b.dataset.tool;
   if (MS.on) await stopMultiSelect();
-  // en la completa no hay botón Tipear: tocar otra vez la herramienta elegida la suelta y no queda nada elegido
+  // no hay botón Tipear: tocar otra vez la herramienta elegida la suelta y no queda nada elegido
   // (así se tipea en los campos y se toca la hoja sin dibujar ni seleccionar nada)
-  if (!LITE && t === R.tool && t !== "type") { $("#toolOpts").hidden = true; setTool("type"); return; }
+  if (t === R.tool && t !== "type") { $("#toolOpts").hidden = true; setTool("type"); return; }
   if (t === "image") { imageMenu(); return; }
   if (t === "sign") { signatureDialog(); return; }
   if (t === R.tool && (t === "pen" || t === "marker" || t === "text")) { $("#toolOpts").hidden = !$("#toolOpts").hidden; return; }
@@ -6085,7 +6085,7 @@ function myFontsSheet({ onChange, back } = {}) {
 let lastFont = null;
 const DECO_CTX = { openSheet, closeSheet, el, toast, colorWheel, store, downloadBlob, icon: n => icon(n), upFontChip,
   addImage: (f, o) => f && addStamp(f, `Muévelo o agrándalo. ${DONE_HINT}. Después: mantenlo apretado para moverlo.`, o?.width),
-  searchImages: q => imageSearchSheet({ el, openSheet, closeSheet, toast, busy, pick: f => DECO_CTX.addImage(f) }, q, "sinfondo"),
+  searchImages: LITE ? null : q => imageSearchSheet({ el, openSheet, closeSheet, toast, busy, pick: f => DECO_CTX.addImage(f) }, q, "sinfondo"),
   cutout: f => cutoutSticker(DECO_CTX, f) };
 function addMenu() {
   openSheet("Insertar", [
@@ -6343,7 +6343,7 @@ function blocksSheet() {
     } })),
   ]);
 }
-const DONE_HINT = LITE ? "Toca Tipear para terminar" : "Para terminar, toca Imagen otra vez";
+const DONE_HINT = "Para terminar, toca Imagen otra vez";
 async function addStamp(file, msg, width = 0.5) {
   if (!R.viewer) return;
   await setTool("image");
@@ -7209,7 +7209,7 @@ $("#moreBtn").onclick = () => {
       quick("i-star", marked ? "Pestaña" : "Pestaña", () => $("#bookmarkBtn").click(), marked),
       quick("i-rotate", "Vista", () => viewMenu()),
       quick("i-file", "Esta hoja", () => pageMenu(n))),
-    menuItem("i-rotate", "Vista", () => viewMenu(), { sub: "Revista o libro, hojas en 3D, sonido y cómo se abre" }),
+    menuItem("i-rotate", "Vista", () => viewMenu(), { sub: LITE ? "Continua o página por página y zoom" : "Revista o libro, hojas en 3D, sonido y cómo se abre" }),
     menuItem("i-export", "Exportar", () => exportSheet(), { sub: LITE ? "PDF, compartir o imprimir" : "PDF, compartir, imprimir o como imagen" }),
     menuItem("i-side", "Hojas", () => sheetsMenu(), { sub: LITE ? "Ordenar y ver todas las hojas" : "Ordenar, separar, unir, portada y sangrado" }),
     menuItem("i-palette", "Apariencia", () => looksMenu(), { sub: LITE ? "Modo noche y casillas para tipear" : "Color, modo noche, papel y casillas para tipear" }),
@@ -7497,7 +7497,7 @@ function pageMenu(n) {
       const to = parseInt(await ask("Mover hoja", { label: `Nueva posición (1 a ${R.viewer.pagesCount})`, type: "number", value: n, ok: "Mover" }));
       if (to >= 1 && to <= R.viewer.pagesCount && to !== n) runPageOp("movePage", [to - 1], to, "Hoja movida");
     }),
-    menuItem("i-image", "Guardar como imagen", () => pageAsImage(n), { sub: "Para compartirla en redes o por WhatsApp" }),
+    pro(menuItem("i-image", "Guardar como imagen", () => pageAsImage(n), { sub: "Para compartirla en redes o por WhatsApp" })),
     menuItem("i-book", "Guardar como plantilla", () => saveAsTemplate(n), { sub: "Para agregarla después desde Agregar hojas" }),
     menuItem("i-trash", "Borrar la hoja", async () => {
       if (await confirmBox("¿Borrar la hoja " + n + "?", "Se quita del cuaderno con lo que tenga escrito.", "Borrar", true)) runPageOp("deletePage", [], Math.max(1, n - 1), "Hoja borrada");
