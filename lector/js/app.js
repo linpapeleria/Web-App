@@ -553,7 +553,16 @@ for (const id of Object.keys(TOP_HINTS)) document.getElementById(id)?.addEventLi
   await store.setPref("topHints", { ...seen, [id]: 1 });
   toast(TOP_HINTS[id], 3800);
 });
-$("#importBtn").onclick = () => $("#importInput").click();
+/* PDF y documentos por un lado, imágenes por otro: en Android, si el selector acepta imágenes abre solo la galería y no deja elegir un PDF */
+function importChoice() {
+  if (LITE) { $("#importInput").click(); return; }
+  openSheet("Importar", [
+    menuItem("i-import", "Documento", () => { closeSheet(); $("#importInput").click(); }, { sub: "PDF, Word o texto", keep: true }),
+    menuItem("i-image", "Imágenes", () => { closeSheet(); $("#importImgInput").click(); }, { sub: "Se juntan en un PDF", keep: true }),
+  ]);
+}
+$("#importBtn").onclick = () => importChoice();
+$("#importImgInput").onchange = e => { const fs = [...e.target.files]; e.target.value = ""; if (fs.length) importFiles(fs); };
 $("#scanBtn").onclick = () => openScan();
 $("#liquidBtn").onclick = () => { if (!R.pdf || !R.viewer) return;
   openLiquid({ pdf: R.pdf, startPage: R.viewer.currentPageNumber, ui: { el, store, toast },
@@ -569,7 +578,7 @@ function openScan(start = null) {
   }, start);
 }
 $("#importInput").onchange = e => { const fs = [...e.target.files]; e.target.value = ""; if (fs.length) importFiles(fs); };
-$("#importBtn2").onclick = () => $("#importInput").click();
+$("#importBtn2").onclick = () => importChoice();
 { let t = 0; $("#libSearch").addEventListener("input", () => { clearTimeout(t); t = setTimeout(renderLibrary, 150); }); }
 /* buscar dentro de las hojas de todos los cuadernos: el texto del PDF, lo tipeado y las notas */
 let deepQ = "";
