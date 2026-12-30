@@ -12,7 +12,7 @@ export const LITE_OFF = new Set([
   "Abrir siempre en…", "Letra al tipear", "Sin estantería", "Nueva estantería…", "Quitar estantería",
   // ajustes
   "Mis letras", "Biblioteca siempre en vertical", "Girar a horizontal en Revista o libro", "Mis marcas de agua", "Marca de agua a un PDF",
-  "Escanear documentos", "Código QR", "Comprimir un PDF", "Usar en todos mis dispositivos", "Sincronizar ahora", "Dejar de sincronizar",
+  "Escanear documentos", "Código QR", "Usar en todos mis dispositivos", "Sincronizar ahora", "Dejar de sincronizar",
   // insertar
   "Buscar en internet", "Imagen de internet", "Marcos", "Recortar sticker", "Audio", "Video", "Tarjeta de estudio", "Forma", "Mis formas",
   "Bloques", "Cinta", "Poner un video", "Editar como imagen",
@@ -21,7 +21,7 @@ export const LITE_OFF = new Set([
   "Revista o libro", "Doble página", "Revista o libro en modo lectura",
   "Reglas, guías y márgenes", "Leer en voz alta", "Repasar tarjetas", "Traducir", "Orientación y tamaño", "Recortar márgenes",
   // hojas
-  "Contratapa", "Unir con otro cuaderno", "Separar en un cuaderno nuevo", "Volver a mostrar el sangrado", "Recortar el sangrado", "Guardar como plantilla",
+  "Contratapa", "Separar en un cuaderno nuevo", "Volver a mostrar el sangrado", "Recortar el sangrado",
   // exportar
   "Cuadernillo para imprimir", "Para imprenta", "Esta hoja como imagen", "Flipbook", "Video pasando las hojas", "Grabar recorrido",
   "Ponerle una marca a un PDF",

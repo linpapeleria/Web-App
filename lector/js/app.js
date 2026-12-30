@@ -2167,7 +2167,8 @@ $("#libMenuBtn").onclick = () => openSheet("Opciones", [
     menuItem("i-file", "Marca de agua a un PDF", () => watermarkTool(), { sub: "Eliges un PDF, le pones tu marca y lo descargas. No se suma a tu biblioteca" }),
     menuItem("i-scan", "Escanear documentos", () => { closeSheet(); openScan(); }, { sub: "Fotos de papeles que se guardan como PDF" }),
     menuItem("i-qr", "Código QR", () => qrMenu(), { sub: "Crear uno o leerlo con la cámara o de una foto" }),
-    menuItem("i-down", "Comprimir un PDF", () => compressTool(), { sub: "Eliges un PDF y lo descargas más liviano. No se suma a tu biblioteca" })),
+    menuItem("i-down", "Comprimir un PDF", () => compressTool(), { sub: "Eliges un PDF y lo descargas más liviano. No se suma a tu biblioteca" }),
+    menuItem("i-book", "Unir PDFs", () => mergeTool(), { sub: "Eliges varios PDF y los descargas en uno solo. No se suma a tu biblioteca" })),
   group("Copia de seguridad",
     menuItem("i-down", "Hacer una copia", () => makeBackup(), { sub: "Todos tus cuadernos en un archivo, para guardarlo en Drive" }),
     menuItem("i-up", "Recuperar una copia", () => { closeSheet(); $("#backupInput").click(); }, { sub: "Suma los cuadernos de un archivo de copia" })),
@@ -7533,14 +7534,14 @@ async function exportSheet(keep = {}) {
   const comp = el("input", { type: "checkbox" }); comp.checked = !!(await store.getPref("compressPdf", false));
   const flat = el("input", { type: "checkbox" }); flat.checked = !!(await store.getPref("flattenPdf", false));
   const cmyk = el("input", { type: "checkbox" }); cmyk.checked = !!(await store.getPref("cmykPdf", false));
-  if (LITE) { wm.on = false; comp.checked = flat.checked = cmyk.checked = false; }
+  if (LITE) { wm.on = false; flat.checked = cmyk.checked = false; }
   const remember = () => { store.setPref("watermark", { ...wm }); store.setPref("compressPdf", comp.checked); store.setPref("flattenPdf", flat.checked); store.setPref("cmykPdf", cmyk.checked); };
   const go = how => { remember(); closeSheet(); exportPdf(how, { name: name.value.trim() || R.meta.name, pages: pages(), compress: comp.checked, flatten: flat.checked, cmyk: cmyk.checked }); };
   openSheet("Exportar", [
     el("label", { class: "field" }, "Nombre del archivo", name),
     el("div", { class: "field" }, "Hojas", chips), fromTo,
     pro(el("label", { class: "check-row" }, wmOn, el("span", { text: "Agregar marca de agua" }))), pro(wmBox),
-    pro(el("label", { class: "check-row" }, comp, el("span", { text: "Comprimir (las fotos pesan menos)" }))),
+    el("label", { class: "check-row" }, comp, el("span", { text: "Comprimir (las fotos pesan menos)" })),
     pro(el("label", { class: "check-row" }, flat, el("span", { text: "Aplanado: dibujos, textos y stickers quedan fijos en la hoja" }))),
     pro(el("label", { class: "check-row" }, cmyk, el("span", { text: "Colores en CMYK (para imprenta)" }))),
     menuItem("i-download", "Descargar PDF", () => go("download"), { keep: true }),
@@ -8112,7 +8113,7 @@ function addPagesSheet(where = "after") {
     el("div", { class: "field" }, "¿Dónde?", chips),
     pro(cols.node),
     el("div", { class: "field" }, "Hojas (toca varias para agregarlas en ese orden)", papers),
-    !LITE && MY_TPL.length ? el("div", { class: "field" }, el("span", { class: "row between" }, "Mis plantillas",
+    MY_TPL.length ? el("div", { class: "field" }, el("span", { class: "row between" }, "Mis plantillas",
       el("button", { class: "btn ghost small", text: "Editar", onclick: () => myTemplatesSheet(() => addPagesSheet(where)) })), mine) : null,
     el("div", { class: "field" }, "¿Cuántas de cada una?", list),
     el("div", { class: "row end" }, el("button", { class: "btn small", onclick: () => {
@@ -8125,7 +8126,9 @@ function addPagesSheet(where = "after") {
       other("i-file", "Páginas de otro PDF", "Por ejemplo hojas extra de tu agenda", () => $("#insertPdfInput").click()),
       pro(keepTplRow()),
       other("i-image", "Imágenes como hojas", "Una o varias a la vez. Si es una, la puedes recortar", () => $("#imagePageInput").click()),
-      menuItem("i-book", `Copia en blanco de la página ${n}`, () => copyTimes(n, "duplicateBlank"), { sub: "Para seguir escribiendo en la misma plantilla" })),
+      menuItem("i-file", `Duplicar la página ${n}`, () => copyTimes(n, "duplicateFull"), { sub: "Una copia igual, con lo escrito" }),
+      menuItem("i-book", `Copia en blanco de la página ${n}`, () => copyTimes(n, "duplicateBlank"), { sub: "Para seguir escribiendo en la misma plantilla" }),
+      menuItem("i-book", `Guardar la página ${n} como plantilla`, () => saveAsTemplate(n), { sub: "Queda en Mis plantillas para agregarla cuando quieras" })),
   ]);
 }
 $("#addPagesBtn").onclick = () => addPagesSheet();
@@ -8292,9 +8295,17 @@ async function bleedSheet() {
 /* ---------- unir, separar, ordenar y hoja como imagen ---------- */
 async function joinSheet() {
   const docs = (await store.listDocs()).filter(d => d.id !== R.meta.id);
-  if (!docs.length) { toast("No tienes otros cuadernos para unir"); return; }
+  const fromFile = el("input", { type: "file", accept: "application/pdf,.pdf", hidden: true });
+  fromFile.onchange = async () => {
+    const f = fromFile.files?.[0]; fromFile.value = ""; if (!f) return;
+    closeSheet();
+    const total = R.viewer.pagesCount;
+    runPageOp("insertPdf", [new Uint8Array(await f.arrayBuffer())], total + 1, res => `Se sumaron ${res.count} hoja${res.count === 1 ? "" : "s"} de "${f.name}"`, total - 1);
+  };
   openSheet("Unir con otro cuaderno", [
-    el("p", { class: "muted", text: `Elige cuál. Sus hojas se copian al final de "${R.meta.name}" y el otro cuaderno queda igual.` }),
+    el("p", { class: "muted", text: `Sus hojas se copian al final de "${R.meta.name}" y el otro queda igual.` }),
+    fromFile,
+    menuItem("i-file", "Un PDF del dispositivo", () => fromFile.click(), { sub: "Lo eliges de tus archivos", keep: true }),
     ...docs.map(d => menuItem("i-book", d.name, async () => {
       const other = new Uint8Array(await (await store.getFile(d.id)).arrayBuffer());
       const total = R.viewer.pagesCount;
@@ -8651,6 +8662,43 @@ async function compressTool() {
     busy(false); downloadBlob(new File([out], name, { type: "application/pdf" }), name);
     toast(sizeMsg(before, out.length), 4500);
   } catch (e) { busy(false); toast("No se pudo comprimir: " + e.message, 4000); }
+}
+/* Unir PDFs: eliges varios, los ordenas y se descargan en un solo PDF */
+async function mergeTool(list = []) {
+  const files = list.slice();
+  const pick = () => new Promise(res => {
+    const i = el("input", { type: "file", accept: "application/pdf,.pdf", multiple: true });
+    i.addEventListener("change", () => res([...(i.files || [])]), { once: true });
+    i.addEventListener("cancel", () => res([]), { once: true });
+    i.click();
+  });
+  const box = el("div", { class: "pick-list" });
+  const draw = () => box.replaceChildren(...files.map((f, k) => el("div", { class: "pick-row" },
+    el("b", { class: "paper-order", text: String(k + 1) }), el("span", { text: f.name, style: "flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" }),
+    el("button", { class: "icon-btn", "aria-label": "Subir", disabled: k === 0, onclick: () => { [files[k - 1], files[k]] = [files[k], files[k - 1]]; draw(); } }, icon("i-up")),
+    el("button", { class: "icon-btn", "aria-label": "Quitar", onclick: () => { files.splice(k, 1); draw(); } }, icon("i-close")))));
+  if (!files.length) { const got = await pick(); if (!got.length) return; files.push(...got); }
+  draw();
+  openSheet("Unir PDFs", [
+    el("p", { class: "muted", text: "Se unen en este orden." }), box,
+    el("div", { class: "row between" },
+      el("button", { class: "btn ghost small", onclick: async () => { const more = await pick(); if (more.length) { files.push(...more); draw(); } } }, "Sumar otro PDF"),
+      el("button", { class: "btn small", onclick: oneTap(async () => {
+        if (files.length < 2) { toast("Elige al menos dos PDF"); return; }
+        closeSheet(); busy(true, "Uniendo los PDF…");
+        try {
+          let acc = new Uint8Array(await files[0].arrayBuffer());
+          let pages = (await pdfjsLib.getDocument({ ...DOC_OPTS, data: acc.slice() }).promise).numPages;
+          for (const f of files.slice(1)) {
+            const r = await pageOp("insertPdf", acc, new Uint8Array(await f.arrayBuffer()), pages - 1);
+            acc = r.bytes; pages += r.count;
+          }
+          const name = files[0].name.replace(/\.pdf$/i, "") + " - unido.pdf";
+          busy(false); downloadBlob(new File([acc], name, { type: "application/pdf" }), name);
+          toast(`Listo: ${files.length} PDF en uno, ${pages} páginas`, 4000);
+        } catch (e) { busy(false); toast("No se pudieron unir: " + e.message, 4000); }
+      }) }, "Unir y descargar")),
+  ]);
 }
 async function watermarkTool(file = null) {
   const f = file || await new Promise(res => {
