@@ -3982,6 +3982,9 @@ const TOOL_MODE = { type: ED.NONE, graffiti: ED.NONE, pen: ED.INK, marker: ED.HI
 document.querySelectorAll(".tool[data-tool]").forEach(b => b.onclick = async () => {
   const t = b.dataset.tool;
   if (MS.on) await stopMultiSelect();
+  // en la completa no hay botón Tipear: tocar otra vez la herramienta elegida la suelta y no queda nada elegido
+  // (así se tipea en los campos y se toca la hoja sin dibujar ni seleccionar nada)
+  if (!LITE && t === R.tool && t !== "type") { $("#toolOpts").hidden = true; setTool("type"); return; }
   if (t === "image") { imageMenu(); return; }
   if (t === "sign") { signatureDialog(); return; }
   if (t === R.tool && (t === "pen" || t === "marker" || t === "text")) { $("#toolOpts").hidden = !$("#toolOpts").hidden; return; }
@@ -6081,7 +6084,7 @@ function myFontsSheet({ onChange, back } = {}) {
 }
 let lastFont = null;
 const DECO_CTX = { openSheet, closeSheet, el, toast, colorWheel, store, downloadBlob, icon: n => icon(n), upFontChip,
-  addImage: (f, o) => f && addStamp(f, "Muévelo o agrándalo. Toca Tipear para terminar. Después: mantenlo apretado para moverlo.", o?.width),
+  addImage: (f, o) => f && addStamp(f, `Muévelo o agrándalo. ${DONE_HINT}. Después: mantenlo apretado para moverlo.`, o?.width),
   searchImages: q => imageSearchSheet({ el, openSheet, closeSheet, toast, busy, pick: f => DECO_CTX.addImage(f) }, q, "sinfondo"),
   cutout: f => cutoutSticker(DECO_CTX, f) };
 function addMenu() {
@@ -6335,11 +6338,12 @@ function blocksSheet() {
     el("div", { class: "row end" }, el("button", { class: "btn small", text: "Agregar", onclick: async () => {
       if (!pick) { toast("Elige un bloque"); return; }
       closeSheet(); busy(true, "Preparando el bloque…");
-      try { const f = await blockImage(pick, color); busy(false); if (f) await addStamp(f, "Muévelo o agrándalo. Toca Tipear para terminar.", 0.6); }
+      try { const f = await blockImage(pick, color); busy(false); if (f) await addStamp(f, `Muévelo o agrándalo. ${DONE_HINT}.`, 0.6); }
       catch (e) { busy(false); console.error(e); toast("No se pudo: " + e.message, 4000); }
     } })),
   ]);
 }
+const DONE_HINT = LITE ? "Toca Tipear para terminar" : "Para terminar, toca Imagen otra vez";
 async function addStamp(file, msg, width = 0.5) {
   if (!R.viewer) return;
   await setTool("image");
@@ -6353,7 +6357,7 @@ async function addStamp(file, msg, width = 0.5) {
     placeEditor(ed, ed.x + (ed.width - w) / 2, ed.y + (ed.height - h) / 2, w, h);
   }
   markDirty();
-  toast(msg || "Mueve o agranda la imagen. Toca Tipear para terminar. Después: tócala para girarla, cambiarle el tamaño o borrarla, y mantenla apretada para moverla.", 5000);
+  toast(msg || `Mueve o agranda la imagen. ${DONE_HINT}. Después: tócala para girarla, cambiarle el tamaño o borrarla, y mantenla apretada para moverla.`, 5000);
 }
 /* pone una imagen en un lugar exacto de la hoja (x, y, ancho y alto, de 0 a 1) */
 async function addStampAt(file, pageIndex, x, y, w, h) {
