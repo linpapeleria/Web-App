@@ -130,7 +130,7 @@ export async function editPhoto(file, ui, opts = {}) {
   const base = img; // la foto sin girar
   // girar: la foto se dibuja girada en un lienzo más grande (con lo de afuera transparente)
   // girar y espejar: la foto se dibuja girada (o dada vuelta) en un lienzo más grande, con lo de afuera transparente
-  const rotated = deg => {
+  const rotatedFull = deg => {
     const a = ((deg % 360) + 360) % 360, fh = !!st?.fh, fv = !!st?.fv;
     if (!a && !fh && !fv) return base;
     const r = a * Math.PI / 180, cs = Math.abs(Math.cos(r)), sn = Math.abs(Math.sin(r));
@@ -140,15 +140,25 @@ export async function editPhoto(file, ui, opts = {}) {
     g.imageSmoothingQuality = "high"; g.drawImage(base, -base.width / 2, -base.height / 2);
     return c;
   };
+  // recorte: un rectángulo (x, y, ancho, alto, de 0 a 1) sobre la foto ya girada
+  const rotated = deg => {
+    const r = rotatedFull(deg), k = st?.crop;
+    if (!k) return r;
+    const x = Math.round(k[0] * r.width), y = Math.round(k[1] * r.height);
+    const w = Math.max(1, Math.round(k[2] * r.width)), h = Math.max(1, Math.round(k[3] * r.height));
+    const c = document.createElement("canvas"); c.width = w; c.height = h;
+    c.getContext("2d").drawImage(r, x, y, w, h, 0, 0, w, h);
+    return c;
+  };
   let st = null;
   st = {
     img, angle: 0, fh: false, fv: false, cx: img.width / 2, cy: img.height / 2, zoom: 1,
     shape: opts.shape || "recta", filter: "original", amount: 1, border: null,
-    ratio: locked ? null : "orig",
+    ratio: locked ? null : "orig", crop: null,
   };
-  if (opts.initial) for (const k of ["angle", "fh", "fv", "cx", "cy", "zoom", "shape", "filter", "amount", "border", "ratio", "bg"]) if (opts.initial[k] !== undefined) st[k] = opts.initial[k];
+  if (opts.initial) for (const k of ["angle", "fh", "fv", "cx", "cy", "zoom", "shape", "filter", "amount", "border", "ratio", "bg", "crop"]) if (opts.initial[k] !== undefined) st[k] = opts.initial[k];
   if (locked) st.angle = 0;
-  if (st.angle || st.fh || st.fv) st.img = rotated(st.angle);
+  if (st.angle || st.fh || st.fv || st.crop) st.img = rotated(st.angle);
   const aspect = () => {
     if (locked) return opts.aspect;
     if (st.shape === "corazon") return 0.9; // un poco más alto que ancho
@@ -185,7 +195,7 @@ export async function editPhoto(file, ui, opts = {}) {
     const amount = el("input", { type: "range", min: "0", max: "1", step: "0.05", value: "1", "aria-label": "Intensidad del filtro" });
 
     // deshacer, rehacer y volver a como estaba al abrir
-    const KEYS = ["angle", "fh", "fv", "cx", "cy", "zoom", "shape", "filter", "amount", "border", "ratio", "bg"];
+    const KEYS = ["angle", "fh", "fv", "cx", "cy", "zoom", "shape", "filter", "amount", "border", "ratio", "bg", "crop"];
     const snapSt = () => JSON.stringify(KEYS.map(k => st[k] ?? null));
     const first = snapSt(), hist = { undo: [], redo: [], last: first, t: 0 };
     const undoB = el("button", { class: "btn ghost small", "aria-label": "Deshacer", disabled: true, onclick: () => histGo(true) }, "↶ Deshacer");
@@ -204,9 +214,9 @@ export async function editPhoto(file, ui, opts = {}) {
     };
     const applySnap = (sn, asStep = false) => {
       if (asStep) { if (sn === hist.last) return; hist.undo.push(hist.last); hist.redo = []; hist.t = 0; }
-      const vals = JSON.parse(sn), oldAngle = st.angle, oldF = "" + st.fh + st.fv;
-      KEYS.forEach((k, i) => { st[k] = vals[i] === null ? (k === "bg" ? undefined : k === "border" ? null : st[k]) : vals[i]; });
-      if (st.angle !== oldAngle || "" + st.fh + st.fv !== oldF) { const keep = [st.cx, st.cy]; st.img = rotated(st.angle); [st.cx, st.cy] = keep; }
+      const vals = JSON.parse(sn), oldAngle = st.angle, oldF = "" + st.fh + st.fv, oldC = JSON.stringify(st.crop || null);
+      KEYS.forEach((k, i) => { st[k] = vals[i] === null ? (k === "bg" ? undefined : k === "border" || k === "crop" ? null : st[k]) : vals[i]; });
+      if (st.angle !== oldAngle || "" + st.fh + st.fv !== oldF || JSON.stringify(st.crop || null) !== oldC) { const keep = [st.cx, st.cy]; st.img = rotated(st.angle); [st.cx, st.cy] = keep; }
       hist.last = snapSt();
       applying = true;
       zoom.value = st.zoom; turn.value = st.angle; amount.value = st.amount; amountRow.hidden = st.filter === "original"; syncBg();
@@ -259,7 +269,7 @@ export async function editPhoto(file, ui, opts = {}) {
     // girar (no en la portada: la hoja tiene que quedar llena)
     const turn = el("input", { type: "range", min: "-180", max: "180", step: "1", value: String(st.angle), "aria-label": "Girar" });
     const setAngle = deg => {
-      st.angle = Math.max(-180, Math.min(180, deg)); turn.value = st.angle;
+      st.angle = Math.max(-180, Math.min(180, deg)); turn.value = st.angle; st.crop = null;
       st.img = rotated(st.angle); st.cx = st.img.width / 2; st.cy = st.img.height / 2; paint();
     };
     turn.oninput = () => setAngle(+turn.value);
@@ -269,8 +279,8 @@ export async function editPhoto(file, ui, opts = {}) {
         turn,
         el("button", { class: "btn ghost small", "aria-label": "Girar a la derecha", onclick: () => setAngle(st.angle + 90 > 180 ? st.angle - 270 : st.angle + 90) }, "↻")),
       el("div", { class: "row pe-flip" },
-        el("button", { class: "btn ghost small", onclick: () => { st.fh = !st.fh; st.img = rotated(st.angle); paint(); } }, "⇋ Espejar"),
-        el("button", { class: "btn ghost small", onclick: () => { st.fv = !st.fv; st.img = rotated(st.angle); paint(); } }, "⇅ Dar vuelta")));
+        el("button", { class: "btn ghost small", onclick: () => { st.fh = !st.fh; st.crop = null; st.img = rotated(st.angle); st.cx = st.img.width / 2; st.cy = st.img.height / 2; paint(); } }, "⇋ Espejar"),
+        el("button", { class: "btn ghost small", onclick: () => { st.fv = !st.fv; st.crop = null; st.img = rotated(st.angle); st.cx = st.img.width / 2; st.cy = st.img.height / 2; paint(); } }, "⇅ Dar vuelta")));
     amount.oninput = () => { st.amount = +amount.value; paint(); };
 
     // arrastrar para mover, pellizcar o rueda para acercar
@@ -317,9 +327,75 @@ export async function editPhoto(file, ui, opts = {}) {
     const okBtn = el("button", { class: "btn small pe-ok", onclick: ok }, "Listo");
     const cancelBtn = el("button", { class: "btn ghost small", onclick: () => { if (working || done) return; finish(null); closeSheet(); } }, "Cancelar");
 
+    // recortar: se ve la foto entera y se arrastra el rectángulo (las esquinas lo agrandan o achican)
+    const cropView = el("canvas", { class: "pe-canvas pe-crop", hidden: true, "aria-label": "Arrastra las esquinas para recortar" });
+    stage.append(cropView);
+    let cr = null;
+    const cropPaint = () => {
+      const f = cr.full, dpr = Math.min(2, window.devicePixelRatio || 1);
+      const box = Math.min(320, (stage.clientWidth || 320) - 16), k = Math.min(box / f.width, 300 / f.height);
+      const w = Math.max(1, Math.round(f.width * k)), h = Math.max(1, Math.round(f.height * k));
+      cropView.width = Math.round(w * dpr); cropView.height = Math.round(h * dpr); cropView.style.width = w + "px"; cropView.style.height = h + "px";
+      const g = cropView.getContext("2d"); g.scale(dpr, dpr); g.drawImage(f, 0, 0, w, h);
+      const [x, y, rw, rh] = cr.r.map((v, i) => v * (i % 2 ? h : w));
+      g.fillStyle = "rgba(20,16,26,.55)";
+      g.fillRect(0, 0, w, y); g.fillRect(0, y + rh, w, h - y - rh); g.fillRect(0, y, x, rh); g.fillRect(x + rw, y, w - x - rw, rh);
+      g.strokeStyle = "#fff"; g.lineWidth = 2; g.strokeRect(x, y, rw, rh);
+      g.strokeStyle = "rgba(255,255,255,.5)"; g.lineWidth = 1; g.beginPath();
+      for (const t of [1 / 3, 2 / 3]) { g.moveTo(x + rw * t, y); g.lineTo(x + rw * t, y + rh); g.moveTo(x, y + rh * t); g.lineTo(x + rw, y + rh * t); }
+      g.stroke(); g.fillStyle = "#fff";
+      for (const [cx, cy] of [[x, y], [x + rw, y], [x, y + rh], [x + rw, y + rh]]) g.fillRect(cx - 6, cy - 6, 12, 12);
+    };
+    const cropPt = e => { const b = cropView.getBoundingClientRect(); return [(e.clientX - b.left) / b.width, (e.clientY - b.top) / b.height, b]; };
+    cropView.addEventListener("pointerdown", e => {
+      if (!cr) return; e.preventDefault(); cropView.setPointerCapture(e.pointerId);
+      const [px, py, b] = cropPt(e), [x, y, w, h] = cr.r, tolX = 24 / b.width, tolY = 24 / b.height;
+      const corners = [[x, y], [x + w, y], [x, y + h], [x + w, y + h]];
+      const ci = corners.findIndex(([cx, cy]) => Math.abs(px - cx) < tolX && Math.abs(py - cy) < tolY);
+      if (ci >= 0) cr.drag = { kind: "corner", fixed: corners[3 - ci] };
+      else if (px > x && px < x + w && py > y && py < y + h) cr.drag = { kind: "move", dx: px - x, dy: py - y };
+      else cr.drag = { kind: "corner", fixed: [px, py] };
+    });
+    cropView.addEventListener("pointermove", e => {
+      if (!cr?.drag) return;
+      const [px0, py0] = cropPt(e), px = Math.min(1, Math.max(0, px0)), py = Math.min(1, Math.max(0, py0)), d = cr.drag, MIN = 0.04;
+      if (d.kind === "move") {
+        const [, , w, h] = cr.r;
+        cr.r = [Math.min(1 - w, Math.max(0, px - d.dx)), Math.min(1 - h, Math.max(0, py - d.dy)), w, h];
+      } else {
+        const [fx, fy] = d.fixed;
+        const x = Math.min(fx, px), y = Math.min(fy, py);
+        cr.r = [x, y, Math.max(MIN, Math.abs(px - fx)), Math.max(MIN, Math.abs(py - fy))];
+        if (cr.r[0] + cr.r[2] > 1) cr.r[0] = 1 - cr.r[2];
+        if (cr.r[1] + cr.r[3] > 1) cr.r[1] = 1 - cr.r[3];
+      }
+      cropPaint();
+    });
+    const cropEnd = () => { if (cr) cr.drag = null; };
+    cropView.addEventListener("pointerup", cropEnd); cropView.addEventListener("pointercancel", cropEnd);
+    const cropRow = el("div", { class: "row pe-crop-row", hidden: true, style: "flex-wrap:wrap;gap:6px;justify-content:center" });
+    const cropMode = on => {
+      view.hidden = on; cropView.hidden = !on; cropRow.hidden = !on; cropB.hidden = on;
+      if (on) { cr = { full: rotatedFull(st.angle), r: st.crop ? st.crop.slice() : [0, 0, 1, 1] }; cropPaint(); }
+      else cr = null;
+    };
+    const applyCrop = r => {
+      const full = r && r[0] < 0.002 && r[1] < 0.002 && r[2] > 0.996 && r[3] > 0.996;
+      st.crop = !r || full ? null : r.map(v => Math.round(v * 10000) / 10000);
+      st.img = rotated(st.angle); st.cx = st.img.width / 2; st.cy = st.img.height / 2; st.zoom = 1; zoom.value = 1;
+      if (!locked && st.ratio !== "orig") { st.ratio = "orig"; mark(ratios, "orig"); }
+      syncBg(); cropMode(false); paint();
+    };
+    cropRow.append(
+      el("button", { class: "btn ghost small", onclick: () => cropMode(false) }, "Cancelar"),
+      el("button", { class: "btn ghost small", onclick: () => applyCrop(null) }, "Quitar recorte"),
+      el("button", { class: "btn small", onclick: () => applyCrop(cr.r) }, "Aplicar recorte"));
+    const cropB = el("button", { class: "btn ghost small", onclick: () => cropMode(true) }, "✂ Recortar");
+
     const body = [
-      el("div", { class: "row pe-hist", style: "flex-wrap:wrap;gap:6px" }, undoB, redoB, fitB, resetB),
+      el("div", { class: "row pe-hist", style: "flex-wrap:wrap;gap:6px" }, undoB, redoB, cropB, fitB, resetB),
       stage,
+      cropRow,
       el("label", { class: "size-row" }, opts.zoomOut ? "Acercar o alejar" : "Acercar", zoom),
       bgRow,
       turnRow,

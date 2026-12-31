@@ -4176,7 +4176,9 @@ function showToolOpts(force = false) {
     onclick: () => { box.hidden = true; R.picking = t; container.classList.add("picking"); toast("Toca la hoja donde está el color que quieres", 3000); } }, icon("i-drop")));
   const gs = $("#graffitiStyles"); gs.hidden = t !== "graffiti" && t !== "pen" && t !== "marker";
   if (t === "marker") gs.replaceChildren(el("button", { class: "chip", text: "Línea recta", "aria-pressed": String(!!p.straight),
-    onclick: () => { p.straight = !p.straight; store.setPref("tools", R.toolPrefs); showToolOpts(); if (p.straight) toast("Arrastra de un punto a otro y el resaltado queda recto", 3000); } }));
+    onclick: () => { p.straight = !p.straight; store.setPref("tools", R.toolPrefs); showToolOpts(); if (p.straight) toast("Arrastra de un punto a otro y el resaltado queda recto", 3000); } }),
+    el("button", { class: "chip", text: "Libre", "aria-pressed": String(!!p.free),
+      onclick: () => { p.free = !p.free; store.setPref("tools", R.toolPrefs); showToolOpts(); if (p.free) toast("El resaltado va donde pasas el dedo, sin pegarse al texto", 3000); } }));
   if (t === "pen") gs.replaceChildren(...[el("button", { class: "chip", text: "Línea recta", "aria-pressed": String(!!p.straight),
     onclick: () => { p.straight = !p.straight; store.setPref("tools", R.toolPrefs); showToolOpts(); if (p.straight) toast("Arrastra de un punto a otro y queda una línea recta", 3000); } }),
     el("button", { class: "chip", text: "Presión", "aria-pressed": String(p.pressure !== false),
@@ -5251,6 +5253,31 @@ function zbInput(cv) {
     addEventListener("pointermove", move, { passive: false }); addEventListener("pointerup", up); addEventListener("pointercancel", up);
   }, true);
 }
+
+/* ---------- resaltado libre: el resaltador pinta donde pasas el dedo, sin pegarse al texto ----------
+   Con "Libre" siempre; sin él, también al empezar sobre una nota, un dibujo o una imagen
+   (antes se pegaba al texto del PDF que estaba debajo). PDF.js dibuja libre cuando el toque
+   cae sobre la capa de texto y no sobre una letra: se le pasa el mismo toque ahí. */
+let FREE_SYNTH = false;
+container.addEventListener("pointerdown", e => {
+  if (FREE_SYNTH || STRAIGHT_SYNTH || R.tool !== "marker") return;
+  const p = R.toolPrefs.marker || {};
+  if (p.straight || (e.pointerType === "mouse" && e.button !== 0)) return;
+  const layer = e.target.closest?.(".textLayer");
+  if (!layer || e.target === layer) return;
+  const pg = layer.closest(".page"); if (!pg) return;
+  const over = [...pg.querySelectorAll(".annotationEditorLayer > div:not(.highlightEditor)")].some(d => {
+    const r = d.getBoundingClientRect(); return e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom;
+  });
+  if (!p.free && !over) return;
+  e.preventDefault(); e.stopPropagation();
+  FREE_SYNTH = true;
+  try {
+    layer.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, cancelable: true, composed: true, clientX: e.clientX, clientY: e.clientY,
+      screenX: e.screenX, screenY: e.screenY, pointerId: e.pointerId, pointerType: e.pointerType, isPrimary: e.isPrimary, button: 0, buttons: 1,
+      pressure: e.pressure || 0.5, width: e.width, height: e.height }));
+  } finally { FREE_SYNTH = false; }
+}, true);
 
 let STRAIGHT_SYNTH = false;
 async function straightHighlight(pg, b, a, z, ptype) {
