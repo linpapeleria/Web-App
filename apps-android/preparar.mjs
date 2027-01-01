@@ -37,7 +37,10 @@ if (app === "cuaderno") {
 // Ajustes del Cuaderno para Android: guardar con "Compartir", sin Imprimir y sin service worker.
 const f = join(lector, "js", "app.js");
 let s = readFileSync(f, "utf8");
+// El código del Cuaderno ya trae estos ajustes (const NATIVE): si están, no se toca nada.
+const yaNativo = s.includes("const NATIVE =") || s.includes("NATIVE=");
 const swap = (from, to, what) => {
+  if (yaNativo) return;
   if (!s.includes(from)) { console.error("No encontré en lector/js/app.js: " + what); process.exit(1); }
   s = s.replace(from, to);
 };
