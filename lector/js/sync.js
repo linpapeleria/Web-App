@@ -259,8 +259,18 @@ async function trash(id) {
 }
 
 /* ---------------- sincronizar ---------------- */
-const metaHash = d => JSON.stringify([d.name, d.bookmarks || []]);
-const localChanged = d => !d.sync || d.updated !== d.sync.localUpd || metaHash(d) !== d.sync.metaHash;
+/* además del nombre y los marcadores, viajan los ajustes de cada cuaderno (letra al tipear, alto de
+   los renglones, imágenes delante del texto, portada, guías…), así se ve igual en todos los
+   dispositivos y en las dos versiones. Quedan en cada dispositivo: por dónde ibas, la vista de la
+   última vez y los audios y videos (sus archivos no se suben). */
+const BASIC = new Set(["id", "name", "bookmarks", "pages", "created", "updated", "thumb"]);
+const LOCAL_ONLY = new Set(["sync", "opened", "lastPage", "lastView", "checksFixed", "audios", "videos"]);
+// se calculan solos al abrir: viajan, pero no cuentan como un cambio para subir
+const HASH_SKIP = new Set(["secciones", "pagePt", "autoAccent"]);
+const extraOf = d => Object.fromEntries(Object.entries(d).filter(([k, v]) => !BASIC.has(k) && !LOCAL_ONLY.has(k) && v !== undefined));
+const oldHash = d => JSON.stringify([d.name, d.bookmarks || []]);
+const metaHash = d => JSON.stringify([d.name, d.bookmarks || [], Object.entries(extraOf(d)).filter(([k]) => !HASH_SKIP.has(k)).sort(([a], [b]) => a < b ? -1 : 1)]);
+const localChanged = d => !d.sync || d.updated !== d.sync.localUpd || (d.sync.mh2 ? metaHash(d) : oldHash(d)) !== d.sync.metaHash;
 const safeName = n => (n.replace(/[\\/:*?"<>|]+/g, " ").trim() || "cuaderno") + ".pdf";
 async function newRev() {
   let dev = await store.getPref("deviceId", null);
@@ -289,10 +299,10 @@ async function upload(d, remote, folder) {
       p => setState("syncing", `Subiendo «${d.name}» ${p}%`));
     pdfId = res.id; pdfRev = rev;
   }
-  const content = { format: "cuaderno-lin-meta", v: 1, id: d.id, name: d.name, bookmarks: d.bookmarks || [], pages: d.pages, created: d.created, updated: snapUpd, thumb: d.thumb || null };
+  const content = { format: "cuaderno-lin-meta", v: 1, id: d.id, name: d.name, bookmarks: d.bookmarks || [], pages: d.pages, created: d.created, updated: snapUpd, thumb: d.thumb || null, extra: extraOf(d) };
   const metaOk = remote?.meta && !remote.meta.trashed;
   const m = await writeJson(content, metaOk ? remote.meta.id : null, { cid: d.id, kind: "meta", rev, pdfRev, pdfId }, folder, d.id + ".json");
-  await saveSync(d.id, { pdfId, metaId: m.id, rev, pdfRev, localUpd: snapUpd, metaHash: hash });
+  await saveSync(d.id, { pdfId, metaId: m.id, rev, pdfRev, localUpd: snapUpd, metaHash: hash, mh2: true });
 }
 
 async function fetchContent(remote) {
@@ -311,11 +321,15 @@ async function downloadInto(id, remote, local, content) {
     await store.putFile(id, bytes);
     pdfRev = p.pdfRev;
   }
-  const base = local || { id, opened: 0, lastPage: 1 };
-  const doc = { ...base, id, name: content.name, bookmarks: content.bookmarks || [], pages: content.pages, created: content.created, updated: content.updated, thumb: content.thumb || base.thumb };
-  doc.sync = { pdfId: remote.pdf?.id || local?.sync?.pdfId, metaId: remote.meta.id, rev: p.rev, pdfRev, localUpd: doc.updated, metaHash: metaHash(doc) };
+  const base = { ...(local || { id, opened: 0, lastPage: 1 }) };
+  // si el otro dispositivo mandó sus ajustes, son los que valen (también los que sacó);
+  // un dispositivo con la versión anterior no los manda, y entonces quedan los de acá
+  const extra = content.extra && typeof content.extra === "object" ? content.extra : null;
+  if (extra) for (const k of Object.keys(extraOf(base))) if (!(k in extra)) delete base[k];
+  const doc = { ...base, ...(extra ? extraOf(extra) : {}), id, name: content.name, bookmarks: content.bookmarks || [], pages: content.pages, created: content.created, updated: content.updated, thumb: content.thumb || base.thumb };
+  doc.sync = { pdfId: remote.pdf?.id || local?.sync?.pdfId, metaId: remote.meta.id, rev: p.rev, pdfRev, localUpd: doc.updated, metaHash: metaHash(doc), mh2: true };
   await store.putDoc(doc);
-  hooks.onSyncInfo?.(id, doc.sync, { name: doc.name, bookmarks: doc.bookmarks, pages: doc.pages, updated: doc.updated, thumb: doc.thumb });
+  hooks.onSyncInfo?.(id, doc.sync, { name: doc.name, bookmarks: doc.bookmarks, pages: doc.pages, updated: doc.updated, thumb: doc.thumb, ...(extra ? extraOf(extra) : {}) });
 }
 
 /** Un cuaderno: decide si subir, bajar, preguntar o nada. */
@@ -333,7 +347,7 @@ async function syncDoc(d, remote, folder) {
     // mismo cuaderno en los dos lados pero sin historia (por ejemplo, después de reconectar)
     const content = await fetchContent(r);
     if (content.updated === d.updated) {
-      return saveSync(d.id, { pdfId: r.pdf?.id, metaId: r.meta.id, rev, pdfRev: r.meta.appProperties.pdfRev, localUpd: d.updated, metaHash: metaHash(d) });
+      return saveSync(d.id, { pdfId: r.pdf?.id, metaId: r.meta.id, rev, pdfRev: r.meta.appProperties.pdfRev, localUpd: d.updated, metaHash: metaHash(d), mh2: true });
     }
     return resolveConflict(d, r, folder, content);
   }
