@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Calcar Todo en Uno</string>
+    <string name="title_activity_main">Calcar Todo en Uno</string>
+    <string name="package_name">com.linpapeleria.calcar</string>
+    <string name="custom_url_scheme">com.linpapeleria.calcar</string>
+</resources>

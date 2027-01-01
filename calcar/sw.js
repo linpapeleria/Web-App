@@ -1,5 +1,5 @@
 // Modo sin internet: guarda la app la primera vez que se abre. Las búsquedas de imágenes siguen necesitando internet.
-const CACHE = "calcar-v2";
+const CACHE = "calcar-v3";
 self.addEventListener("install", () => self.skipWaiting());
 self.addEventListener("activate", (e) => e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k.startsWith("calcar-") && k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim())));
 self.addEventListener("fetch", (e) => {
