@@ -178,7 +178,7 @@ async function listRemote(folder) {
   const out = new Map();
   let page = "";
   do {
-    const r = await (await api(`/files?q=${q(`'${folder}' in parents`)}&spaces=drive&pageSize=1000&fields=${q("nextPageToken,files(id,name,trashed,size,appProperties)")}${page ? "&pageToken=" + q(page) : ""}`)).json();
+    const r = await (await api(`/files?q=${q(`'${folder}' in parents`)}&spaces=drive&pageSize=1000&fields=${q("nextPageToken,files(id,name,trashed,size,mimeType,appProperties)")}${page ? "&pageToken=" + q(page) : ""}`)).json();
     for (const f of r.files || []) {
       const p = f.appProperties || {};
       if (!p.cid || !p.kind) continue;
@@ -193,11 +193,11 @@ async function listRemote(folder) {
   return out;
 }
 
-async function uploadPdf(blob, name, existingId, appProperties, folder, onPct) {
-  const meta = existingId ? { name, appProperties } : { name, mimeType: "application/pdf", parents: [folder], appProperties };
+async function uploadPdf(blob, name, existingId, appProperties, folder, onPct, mime = "application/pdf") {
+  const meta = existingId ? { name, appProperties } : { name, mimeType: mime, parents: [folder], appProperties };
   const init = await api(existingId ? `/files/${existingId}?uploadType=resumable&fields=id` : "/files?uploadType=resumable&fields=id", {
     method: existingId ? "PATCH" : "POST",
-    headers: { "Content-Type": "application/json; charset=UTF-8", "X-Upload-Content-Type": "application/pdf", "X-Upload-Content-Length": String(blob.size) },
+    headers: { "Content-Type": "application/json; charset=UTF-8", "X-Upload-Content-Type": mime, "X-Upload-Content-Length": String(blob.size) },
     body: JSON.stringify(meta),
   }, UP);
   const loc = init.headers.get("Location");
@@ -261,16 +261,19 @@ async function trash(id) {
 /* ---------------- sincronizar ---------------- */
 /* además del nombre y los marcadores, viajan los ajustes de cada cuaderno (letra al tipear, alto de
    los renglones, imágenes delante del texto, portada, guías…), así se ve igual en todos los
-   dispositivos y en las dos versiones. Quedan en cada dispositivo: por dónde ibas, la vista de la
-   última vez y los audios y videos (sus archivos no se suben). */
+   dispositivos y en las dos versiones. Quedan en cada dispositivo: por dónde ibas y la vista de la
+   última vez. Los audios y videos de las hojas se suben aparte, cada uno en su archivo. */
 const BASIC = new Set(["id", "name", "bookmarks", "pages", "created", "updated", "thumb"]);
-const LOCAL_ONLY = new Set(["sync", "opened", "lastPage", "lastView", "checksFixed", "audios", "videos"]);
+const LOCAL_ONLY = new Set(["sync", "opened", "lastPage", "lastView", "checksFixed"]);
 // se calculan solos al abrir: viajan, pero no cuentan como un cambio para subir
 const HASH_SKIP = new Set(["secciones", "pagePt", "autoAccent"]);
 const extraOf = d => Object.fromEntries(Object.entries(d).filter(([k, v]) => !BASIC.has(k) && !LOCAL_ONLY.has(k) && v !== undefined));
 const oldHash = d => JSON.stringify([d.name, d.bookmarks || []]);
 const metaHash = d => JSON.stringify([d.name, d.bookmarks || [], Object.entries(extraOf(d)).filter(([k]) => !HASH_SKIP.has(k)).sort(([a], [b]) => a < b ? -1 : 1)]);
-const localChanged = d => !d.sync || d.updated !== d.sync.localUpd || (d.sync.mh2 ? metaHash(d) : oldHash(d)) !== d.sync.metaHash;
+// la versión anterior del hash no contaba los audios y videos
+const hash2 = d => JSON.stringify([d.name, d.bookmarks || [], Object.entries(extraOf(d)).filter(([k]) => !HASH_SKIP.has(k) && k !== "audios" && k !== "videos").sort(([a], [b]) => a < b ? -1 : 1)]);
+const localChanged = d => !d.sync || d.updated !== d.sync.localUpd || (d.sync.mh3 ? metaHash(d) : d.sync.mh2 ? hash2(d) : oldHash(d)) !== d.sync.metaHash
+  || mediaKeys(d).some(k => !d.sync.media?.[k]); // audios o videos que todavía no se subieron
 const safeName = n => (n.replace(/[\\/:*?"<>|]+/g, " ").trim() || "cuaderno") + ".pdf";
 async function newRev() {
   let dev = await store.getPref("deviceId", null);
@@ -299,10 +302,48 @@ async function upload(d, remote, folder) {
       p => setState("syncing", `Subiendo «${d.name}» ${p}%`));
     pdfId = res.id; pdfRev = rev;
   }
+  const media = await uploadMedia(d, remote, folder);
   const content = { format: "cuaderno-lin-meta", v: 1, id: d.id, name: d.name, bookmarks: d.bookmarks || [], pages: d.pages, created: d.created, updated: snapUpd, thumb: d.thumb || null, extra: extraOf(d) };
   const metaOk = remote?.meta && !remote.meta.trashed;
   const m = await writeJson(content, metaOk ? remote.meta.id : null, { cid: d.id, kind: "meta", rev, pdfRev, pdfId }, folder, d.id + ".json");
-  await saveSync(d.id, { pdfId, metaId: m.id, rev, pdfRev, localUpd: snapUpd, metaHash: hash, mh2: true });
+  await saveSync(d.id, { pdfId, metaId: m.id, rev, pdfRev, localUpd: snapUpd, metaHash: hash, mh3: true, media });
+}
+
+/* audios y videos de las hojas: cada uno es un archivo en Drive (no cambia nunca: si se borra
+   de la hoja, su archivo va a la papelera de Drive) */
+const mediaKeys = d => [...(d.audios || []).map(a => "audio:" + a?.id), ...(d.videos || []).map(v => "video:" + v?.id)].filter(k => !/:undefined$/.test(k));
+async function uploadMedia(d, remote, folder) {
+  const want = new Set(mediaKeys(d)), out = {};
+  for (const key of want) {
+    const r = remote?.["m:" + key];
+    if (r && !r.trashed) { out[key] = r.id; continue; }
+    const blob = await store.getFile(key).catch(() => null);
+    if (!blob) { out[key] = "none"; continue; } // el archivo no está en este dispositivo
+    setState("syncing", `Subiendo ${key.startsWith("audio") ? "un audio" : "un video"} de «${d.name}»…`);
+    const res = await uploadPdf(blob, `${d.id}-${key.replace(":", "-")}`, null, { cid: d.id, kind: "m:" + key }, folder,
+      p => setState("syncing", `Subiendo ${key.startsWith("audio") ? "un audio" : "un video"} de «${d.name}» ${p}%`), blob.type || "application/octet-stream");
+    out[key] = res.id;
+  }
+  // los que ya no están en ninguna hoja
+  for (const [k, f] of Object.entries(remote || {})) {
+    if (!k.startsWith("m:") || f.trashed || want.has(k.slice(2))) continue;
+    try { await trash(f.id); } catch (e) { if (e.auth || e.offline) throw e; }
+  }
+  return out;
+}
+async function downloadMedia(doc, remote) {
+  for (const key of mediaKeys(doc)) {
+    if (await store.getFile(key).catch(() => null)) continue;
+    const f = remote?.["m:" + key];
+    if (!f || f.trashed) continue;
+    setState("syncing", `Bajando ${key.startsWith("audio") ? "un audio" : "un video"} de «${doc.name}»…`);
+    const bytes = await download(f.id, Number(f.size || 0));
+    await store.putFile(key, new Blob([bytes], { type: f.mimeType || "" }));
+  }
+  // los que no llegaron (los subió una versión anterior, que no mandaba los archivos) no se muestran rotos
+  const have = async k => !!(await store.getFile(k).catch(() => null));
+  if (doc.audios) { const keep = []; for (const a of doc.audios) if (await have("audio:" + a?.id)) keep.push(a); doc.audios = keep; }
+  if (doc.videos) { const keep = []; for (const v of doc.videos) if (await have("video:" + v?.id)) keep.push(v); doc.videos = keep; }
 }
 
 async function fetchContent(remote) {
@@ -327,9 +368,10 @@ async function downloadInto(id, remote, local, content) {
   const extra = content.extra && typeof content.extra === "object" ? content.extra : null;
   if (extra) for (const k of Object.keys(extraOf(base))) if (!(k in extra)) delete base[k];
   const doc = { ...base, ...(extra ? extraOf(extra) : {}), id, name: content.name, bookmarks: content.bookmarks || [], pages: content.pages, created: content.created, updated: content.updated, thumb: content.thumb || base.thumb };
-  doc.sync = { pdfId: remote.pdf?.id || local?.sync?.pdfId, metaId: remote.meta.id, rev: p.rev, pdfRev, localUpd: doc.updated, metaHash: metaHash(doc), mh2: true };
+  await downloadMedia(doc, remote);
+  doc.sync = { pdfId: remote.pdf?.id || local?.sync?.pdfId, metaId: remote.meta.id, rev: p.rev, pdfRev, localUpd: doc.updated, metaHash: metaHash(doc), mh3: true, media: Object.fromEntries(mediaKeys(doc).map(k => [k, remote["m:" + k]?.id]).filter(([, v]) => v)) };
   await store.putDoc(doc);
-  hooks.onSyncInfo?.(id, doc.sync, { name: doc.name, bookmarks: doc.bookmarks, pages: doc.pages, updated: doc.updated, thumb: doc.thumb, ...(extra ? extraOf(extra) : {}) });
+  hooks.onSyncInfo?.(id, doc.sync, { name: doc.name, bookmarks: doc.bookmarks, pages: doc.pages, updated: doc.updated, thumb: doc.thumb, ...(extra ? extraOf(extra) : {}), audios: doc.audios, videos: doc.videos });
 }
 
 /** Un cuaderno: decide si subir, bajar, preguntar o nada. */
@@ -347,7 +389,7 @@ async function syncDoc(d, remote, folder) {
     // mismo cuaderno en los dos lados pero sin historia (por ejemplo, después de reconectar)
     const content = await fetchContent(r);
     if (content.updated === d.updated) {
-      return saveSync(d.id, { pdfId: r.pdf?.id, metaId: r.meta.id, rev, pdfRev: r.meta.appProperties.pdfRev, localUpd: d.updated, metaHash: metaHash(d), mh2: true });
+      return saveSync(d.id, { pdfId: r.pdf?.id, metaId: r.meta.id, rev, pdfRev: r.meta.appProperties.pdfRev, localUpd: d.updated, metaHash: metaHash(d), mh3: true });
     }
     return resolveConflict(d, r, folder, content);
   }
@@ -426,7 +468,7 @@ export function syncAll(onlyId = null) {
 export async function forget(meta) {
   if (!status.on || !meta.sync) return;
   const list = (await store.getPref("syncTrash", null)) || [];
-  list.push(...[meta.sync.metaId, meta.sync.pdfId].filter(Boolean));
+  list.push(...[meta.sync.metaId, meta.sync.pdfId, ...Object.values(meta.sync.media || {})].filter(v => v && v !== "none"));
   await store.setPref("syncTrash", list);
   syncAll();
 }

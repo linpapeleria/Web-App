@@ -2874,6 +2874,18 @@ function showBars() {
     const s = t0; t0 = null;
     if (!s || !R.lectura || Date.now() - s.t > 350 || Math.hypot(e.clientX - s.x, e.clientY - s.y) > 10) return;
     if (e.target.closest?.("a, button, .linkAnnotation, input, textarea, select")) return;
+    // en modo lectura los campos no se tocan: si tocas uno, se sale del modo lectura para que puedas escribir
+    const pg = e.target.closest?.(".page");
+    const w = pg && [...pg.querySelectorAll(".annotationLayer :is(.textWidgetAnnotation,.choiceWidgetAnnotation,.buttonWidgetAnnotation:not(.pushButton))")].find(x => {
+      const r = x.getBoundingClientRect(); return e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom;
+    });
+    if (w) {
+      R.lectura = false; applyMode(); store.setPref("lectura", false);
+      toast("Saliste del modo lectura para escribir", 2500);
+      const inp = w.querySelector("input, textarea, select");
+      if (inp) setTimeout(() => { if (inp.type === "checkbox" || inp.type === "radio") inp.click(); else inp.focus(); }, 60);
+      return;
+    }
     const r = $("#reader");
     if (r.classList.contains("barras")) { r.classList.remove("barras"); clearTimeout(barsTimer); } else showBars();
   }, true);
