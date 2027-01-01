@@ -246,13 +246,13 @@ function vistaPrevia(r) {
 }
 
 // ---------- calcar ----------
-const BASE = { x: 0, y: 0, s: 1, r: 0, espejo: false, oculta: false, contorno: false, detalle: 50, grilla: false, opacidad: 0.5 };
+const BASE = { x: 0, y: 0, s: 1, r: 0, espejo: false, oculta: false, contorno: false, detalle: 50, grosor: 2, grilla: false, opacidad: 0.5 };
 function pantallaCalcar(reg) {
   const e = Object.assign({}, BASE, reg.estado || {});
   let bloqueada = false, zoom = 1, luz = false, sinCamara = false;
   let stream = null, track = null, caps = {}, wake = null;
   const urlOriginal = URL.createObjectURL(reg.blob);
-  let urlContorno = null, tContorno, tGuardar;
+  let urlContorno = null, tContorno, tGuardar, base = null;
   const deshacer = [];
 
   const v = html(`<div class="calcar">
@@ -276,6 +276,7 @@ function pantallaCalcar(reg) {
       <div class="panel">
         <label class="deslizar">${I.opacidad}<input type="range" min="5" max="100" data-a="opacidad" aria-label="Opacidad"><b class="pct"></b></label>
         <label class="deslizar detalle oculto">${I.contorno}<input type="range" min="0" max="100" data-a="detalle" aria-label="Detalle"><b>Detalle</b></label>
+        <label class="deslizar detalle oculto">${I.grosor}<input type="range" min="1" max="5" step="1" data-a="grosor" aria-label="Grosor"><b>Grosor</b></label>
         <div class="herr">
           <button data-a="espejo">${I.espejo}<span>Espejar</span></button>
           <button data-a="luz">${I.linterna}<span>Linterna</span></button>
@@ -290,7 +291,7 @@ function pantallaCalcar(reg) {
   </div>`);
   const q = (s) => v.querySelector(s), qa = (a) => v.querySelector(`[data-a="${a}"]`);
   const video = q("video"), esc_ = q(".escenario"), capa = q(".capa"), img = q(".capa img");
-  const rOpac = qa("opacidad"), rDet = qa("detalle"), pct = q(".pct");
+  const rOpac = qa("opacidad"), rDet = qa("detalle"), rGro = qa("grosor"), pct = q(".pct");
 
   // tamaño de la imagen: entra en el 80% de la pantalla
   let bw = 300, bh = 300;
@@ -310,8 +311,8 @@ function pantallaCalcar(reg) {
     capa.style.opacity = e.oculta ? 0 : e.opacidad;
     q(".grilla-img").classList.toggle("oculto", !e.grilla);
     rOpac.value = Math.round(e.opacidad * 100); pct.textContent = Math.round(e.opacidad * 100) + "%";
-    rDet.value = e.detalle;
-    q(".detalle").classList.toggle("oculto", !e.contorno);
+    rDet.value = e.detalle; rGro.value = e.grosor;
+    v.querySelectorAll(".detalle").forEach((x) => x.classList.toggle("oculto", !e.contorno));
     qa("espejo").classList.toggle("activo", e.espejo);
     qa("ocultar").classList.toggle("activo", e.oculta);
     qa("ocultar").innerHTML = (e.oculta ? I.tachado : I.ojo) + `<span>${e.oculta ? "Mostrar" : "Ocultar"}</span>`;
@@ -327,7 +328,7 @@ function pantallaCalcar(reg) {
     v.classList.toggle("blanco", sinCamara);
     v.querySelectorAll(".zoom button").forEach((b) => b.classList.toggle("activo", Number(b.dataset.z) === zoom));
   }
-  const foto = () => ({ x: e.x, y: e.y, s: e.s, r: e.r, espejo: e.espejo, oculta: e.oculta, contorno: e.contorno, detalle: e.detalle, grilla: e.grilla, opacidad: e.opacidad });
+  const foto = () => ({ x: e.x, y: e.y, s: e.s, r: e.r, espejo: e.espejo, oculta: e.oculta, contorno: e.contorno, detalle: e.detalle, grosor: e.grosor, grilla: e.grilla, opacidad: e.opacidad });
   function recordar(antes = foto()) { deshacer.push(antes); if (deshacer.length > 80) deshacer.shift(); }
   function guardarLuego() {
     clearTimeout(tGuardar);
@@ -339,8 +340,8 @@ function pantallaCalcar(reg) {
   async function armarContorno() {
     if (!e.contorno) { img.src = urlOriginal; return; }
     try {
-      const base = await db.cargarImagen(reg.blob);
-      const c = contorno(base, e.detalle);
+      base = base || await db.cargarImagen(reg.blob);
+      const c = contorno(base, e.detalle, e.grosor);
       const b = await new Promise((ok) => c.toBlob(ok, "image/png"));
       if (urlContorno) URL.revokeObjectURL(urlContorno);
       urlContorno = URL.createObjectURL(b);
@@ -462,9 +463,9 @@ function pantallaCalcar(reg) {
   qa("ayuda").onclick = ayuda;
   qa("deshacer").onclick = () => {
     const a = deshacer.pop(); if (!a) return;
-    const habiaContorno = e.contorno, detalleAntes = e.detalle;
+    const antes = [e.contorno, e.detalle, e.grosor];
     Object.assign(e, a); aplicar(); guardarLuego();
-    if (habiaContorno !== e.contorno || (e.contorno && detalleAntes !== e.detalle)) armarContorno();
+    if (antes[0] !== e.contorno || (e.contorno && (antes[1] !== e.detalle || antes[2] !== e.grosor))) armarContorno();
   };
   qa("candado").onclick = () => { bloqueada = !bloqueada; aplicar(); avisar(bloqueada ? "Imagen bloqueada" : "Imagen desbloqueada"); };
   v.querySelectorAll(".zoom button").forEach((b) => (b.onclick = () => ponerZoom(Number(b.dataset.z))));
@@ -479,6 +480,13 @@ function pantallaCalcar(reg) {
     clearTimeout(tContorno); tContorno = setTimeout(armarContorno, 220);
   });
   rDet.addEventListener("change", () => { if (antesDeslizar) recordar(antesDeslizar); antesDeslizar = null; aplicar(); guardarLuego(); });
+  rGro.addEventListener("pointerdown", () => { antesDeslizar = foto(); });
+  rGro.addEventListener("input", () => {
+    if (!antesDeslizar) antesDeslizar = foto();
+    e.grosor = Number(rGro.value);
+    clearTimeout(tContorno); tContorno = setTimeout(armarContorno, 80);
+  });
+  rGro.addEventListener("change", () => { if (antesDeslizar) recordar(antesDeslizar); antesDeslizar = null; aplicar(); guardarLuego(); });
   qa("espejo").onclick = () => cambiar(() => { e.espejo = !e.espejo; });
   qa("ocultar").onclick = () => cambiar(() => { e.oculta = !e.oculta; });
   qa("grilla").onclick = () => cambiar(() => { e.grilla = !e.grilla; });
