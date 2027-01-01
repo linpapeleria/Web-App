@@ -167,7 +167,7 @@ function pantallaBuscar() {
         <span class="espacio"></span>
         <a class="chico pin" target="_blank" rel="noopener">Pinterest ${I.externo}</a>
       </div>
-      <p class="pista pin-pista">En Pinterest copiá la imagen y volvé a tocar <b>Pegar</b>.</p>
+      <p class="pista pin-pista">${NATIVO ? "En Pinterest tocá <b>Compartir</b> y elegí <b>Calcar</b>." : "En Pinterest copiá la imagen y volvé a tocar <b>Pegar</b>."}</p>
       <div class="fila"><button class="btn ancho" data-a="pegar">${I.pegar} Pegar imagen</button></div>
       <div class="resultados"></div>
       <div class="mas"></div>
@@ -179,6 +179,7 @@ function pantallaBuscar() {
   inp.value = busq.q;
   const actPin = () => { pin.href = linkPinterest(inp.value.trim()); };
   actPin(); inp.addEventListener("input", actPin);
+  if (NATIVO) pin.onclick = (ev) => { ev.preventDefault(); location.href = pin.href; };
   chip.classList.toggle("activo", busq.dibujos);
   chip.onclick = () => { busq.dibujos = !busq.dibujos; chip.classList.toggle("activo", busq.dibujos); if (inp.value.trim()) nueva(); };
   v.querySelector('[data-a="atras"]').onclick = volver;
@@ -519,5 +520,58 @@ function pantallaCalcar(reg) {
   };
 }
 
+// ---------- en el .apk: imágenes y links que llegan por "Compartir" (Pinterest, galería...) ----------
+const NAVEGADOR = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36";
+function deBase64(b64, tipo) {
+  const bin = atob(b64), u = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
+  return new Blob([u], { type: tipo || "image/jpeg" });
+}
+async function pedir(url, tipo) {
+  const H = window.Capacitor?.Plugins?.CapacitorHttp;
+  if (!H) throw new Error("sin http");
+  const r = await H.get({ url, responseType: tipo, headers: { "User-Agent": NAVEGADOR } });
+  if (r.status >= 400) throw new Error("http " + r.status);
+  const cabeza = Object.fromEntries(Object.entries(r.headers || {}).map(([k, v]) => [k.toLowerCase(), String(v)]));
+  return { datos: r.data, tipo: (cabeza["content-type"] || "").split(";")[0].trim() };
+}
+async function imagenDeLink(texto) {
+  const url = (String(texto).match(/https?:\/\/[^\s"'<>]+/) || [])[0];
+  if (!url) throw new Error("sin link");
+  let r = await pedir(url, "text");
+  let img = url;
+  if (!r.tipo.startsWith("image/")) {
+    const html = String(r.datos || "");
+    const m = html.match(/<meta[^>]+(?:property|name)=["'](?:og:image|twitter:image)["'][^>]*content=["']([^"']+)["']/i)
+      || html.match(/<meta[^>]+content=["']([^"']+)["'][^>]*(?:property|name)=["'](?:og:image|twitter:image)["']/i);
+    if (!m) throw new Error("sin imagen");
+    img = new URL(m[1].replace(/&amp;/g, "&"), url).href;
+  }
+  const b = await pedir(img, "blob");
+  if (typeof b.datos !== "string" || !b.datos) throw new Error("vacía");
+  return deBase64(b.datos, b.tipo.startsWith("image/") ? b.tipo : "image/jpeg");
+}
+let revisando = false;
+async function revisarCompartido() {
+  const P = window.Capacitor?.Plugins?.Compartido;
+  if (!NATIVO || !P || revisando) return;
+  revisando = true;
+  try {
+    const { valor } = await P.tomar();
+    if (!valor) return;
+    if (valor.startsWith("data:")) {
+      const [cab, b64] = valor.split(",", 2);
+      await agregar(deBase64(b64, cab.slice(5).split(";")[0]));
+    } else if (valor.startsWith("texto:")) {
+      avisar("Trayendo la imagen…");
+      try { await agregar(await imagenDeLink(valor.slice(6))); }
+      catch { avisar("No pude traer esa imagen. Guardala en la galería y elegila desde ahí."); }
+    }
+  } catch {} finally { revisando = false; }
+}
+window.revisarCompartido = revisarCompartido;
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") revisarCompartido(); });
+
 mostrar(pila[0]);
+revisarCompartido();
 if (!NATIVO && "serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("sw.js").catch(() => {});
