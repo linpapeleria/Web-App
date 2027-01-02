@@ -1,0 +1,46 @@
+# Arma el instalador de Windows de Guiones Todo en Uno.
+# Queda con link directo:
+# https://github.com/linpapeleria/Web-App/releases/download/guiones-windows/Guiones-Todo-en-Uno-Instalador.exe
+name: Armar el instalador de Windows de Guiones Todo en Uno
+# se arma solo a pedido (Lin prueba primero la web y aprueba): Actions > Run workflow
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Preparar la app
+        shell: bash
+        run: |
+          rm -rf apps-desktop/guiones/www
+          cp -r guiones apps-desktop/guiones/www
+          sed -i "s|<meta charset=\"utf-8\">|<meta charset=\"utf-8\"><script>window.APP_BUILD = \"PC 1.${{ github.run_number }}\";</script>|" apps-desktop/guiones/www/index.html
+      - name: Armar el instalador
+        working-directory: apps-desktop/guiones
+        shell: bash
+        run: |
+          npm pkg set version=1.${{ github.run_number }}.0
+          npm install --no-audit --no-fund
+          npx electron-builder --win nsis --publish never
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Guiones-Todo-en-Uno-Windows
+          path: apps-desktop/guiones/dist/*.exe
+      - name: Dejar el instalador con link directo
+        if: github.ref == 'refs/heads/main'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release view guiones-windows >/dev/null 2>&1 || gh release create guiones-windows --title "Guiones Todo en Uno para Windows" --notes "El instalador de Guiones para la PC." --target "${{ github.sha }}" --latest=false
+          gh release upload guiones-windows apps-desktop/guiones/dist/Guiones-Todo-en-Uno-Instalador.exe --clobber
+          gh release edit guiones-windows --notes "Versión 1.${{ github.run_number }}. Toca Guiones-Todo-en-Uno-Instalador.exe para bajarlo e instalarlo."
