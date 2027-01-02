@@ -1,5 +1,5 @@
 // Arma la carpeta www de cada app de Android a partir de lo que se publica en la web.
-// Uso: node apps-android/preparar.mjs cuaderno | cuaderno-lite | agenda | editor | letras | dibujo | campos | calcar
+// Uso: node apps-android/preparar.mjs cuaderno | cuaderno-lite | agenda | editor | letras | dibujo | campos | calcar | guiones
 import { cpSync, rmSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -8,10 +8,10 @@ const app = process.argv[2];
 const here = dirname(fileURLToPath(import.meta.url));
 const repo = join(here, "..");
 const www = join(here, app, "www");
-if (!["cuaderno", "cuaderno-lite", "agenda", "editor", "letras", "dibujo", "campos", "calcar"].includes(app)) { console.error("Uso: node preparar.mjs cuaderno|agenda|editor|letras|dibujo|campos|calcar"); process.exit(1); }
+if (!["cuaderno", "cuaderno-lite", "agenda", "editor", "letras", "dibujo", "campos", "calcar", "guiones"].includes(app)) { console.error("Uso: node preparar.mjs cuaderno|agenda|editor|letras|dibujo|campos|calcar|guiones"); process.exit(1); }
 
-// El editor de video, Letras, Dibujo, Campos y Calcar ya saben cuándo corren como app, así que se copian tal cual.
-if (app === "editor" || app === "letras" || app === "dibujo" || app === "campos" || app === "calcar") {
+// El editor de video, Letras, Dibujo, Campos, Calcar y Guiones ya saben cuándo corren como app, así que se copian tal cual.
+if (app === "editor" || app === "letras" || app === "dibujo" || app === "campos" || app === "calcar" || app === "guiones") {
   rmSync(www, { recursive: true, force: true });
   cpSync(join(repo, app), www, { recursive: true });
   const run = process.env.GITHUB_RUN_NUMBER || "local";
