@@ -93,11 +93,28 @@ async function copiar(texto, listo = "Copiado") {
     avisar(ok ? listo : "No se pudo copiar");
   }
 }
-function bajarArchivo(texto, nombre, tipo = "text/plain") {
+// En la app del celu (Capacitor) los archivos se guardan o se mandan con "Compartir".
+const NATIVO = !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
+const plug = (n) => window.Capacitor?.Plugins?.[n];
+async function bajarArchivo(texto, nombre, tipo = "text/plain") {
+  if (NATIVO && plug("Filesystem") && plug("Share")) {
+    try {
+      await plug("Filesystem").writeFile({ path: nombre, data: texto, directory: "CACHE", encoding: "utf8" });
+      const { uri } = await plug("Filesystem").getUri({ path: nombre, directory: "CACHE" });
+      await plug("Share").share({ title: nombre, files: [uri], dialogTitle: "Guardar o enviar" });
+      return true;
+    } catch (e) { if (/cancel/i.test(String(e?.message))) return false; avisar("No se pudo guardar"); return false; }
+  }
   const a = document.createElement("a");
   a.href = URL.createObjectURL(new Blob([texto], { type: tipo + ";charset=utf-8" }));
   a.download = nombre; document.body.append(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+  return true;
+}
+const puedeCompartir = () => (NATIVO && plug("Share")) || navigator.share;
+function compartir(titulo, texto) {
+  if (NATIVO && plug("Share")) return plug("Share").share({ title: titulo, text: texto, dialogTitle: "Compartir" }).catch(() => {});
+  return navigator.share({ title: titulo, text: texto }).catch(() => {});
 }
 const nombreArchivo = (t) => (t || "guion").replace(/[\\/:*?"<>|]+/g, "").trim().slice(0, 60) || "guion";
 
@@ -219,10 +236,9 @@ function elegirVelocidad() {
   const op = (ppm, texto, sub) => ({ texto, extra: datos.ajustes.ppm === ppm ? "✓" : sub, hacer: () => { datos.ajustes.ppm = ppm; guardarYa(); redibujar(); } });
   menu("Velocidad de lectura", [op(130, "Lenta", "130 palabras por min"), op(160, "Normal", "160 palabras por min"), op(190, "Rápida", "190 palabras por min")]);
 }
-function bajarCopia() {
+async function bajarCopia() {
   const f = new Date().toISOString().slice(0, 10);
-  bajarArchivo(JSON.stringify({ app: "guiones-todo-en-uno", version: 1, ...datos }, null, 1), `guiones-${f}.json`, "application/json");
-  avisar("Copia guardada");
+  if (await bajarArchivo(JSON.stringify({ app: "guiones-todo-en-uno", version: 1, ...datos }, null, 1), `guiones-${f}.json`, "application/json") && !NATIVO) avisar("Copia guardada");
 }
 function abrirCopia() {
   const inp = html(`<input type="file" accept=".json,application/json" hidden>`);
@@ -302,8 +318,8 @@ function menuGuion(g) {
   menu(g.titulo || "Guion", [
     { icono: "copiar", texto: "Copiar el guion", hacer: () => g.texto.trim() ? copiar(g.texto.trim(), "Guion copiado") : avisar("El guion está vacío") },
     g.items.length ? { icono: "copiar", texto: "Copiar con la checklist", hacer: () => copiar(D.comoTexto(g, true)) } : null,
-    navigator.share ? { icono: "compartir", texto: "Compartir", hacer: () => navigator.share({ title: g.titulo || "Guion", text: D.comoTexto(g, false) }).catch(() => {}) } : null,
-    { icono: "bajar", texto: "Bajar como .txt", hacer: () => { bajarArchivo(D.comoTexto(g, true), nombreArchivo(g.titulo) + ".txt"); avisar("Listo"); } },
+    puedeCompartir() ? { icono: "compartir", texto: "Compartir", hacer: () => compartir(g.titulo || "Guion", D.comoTexto(g, false)) } : null,
+    { icono: "bajar", texto: "Bajar como .txt", hacer: async () => { if (await bajarArchivo(D.comoTexto(g, true), nombreArchivo(g.titulo) + ".txt") && !NATIVO) avisar("Listo"); } },
     { icono: "duplicar", texto: "Duplicar", hacer: () => {
       const c = { ...structuredClone(g), id: D.uid(), titulo: g.titulo ? g.titulo + " (copia)" : "", creado: Date.now(), editado: Date.now() };
       c.items = c.items.map((i) => ({ ...i, id: D.uid() }));
@@ -608,4 +624,4 @@ function pantallaPapelera() {
 /* ---------- arranque ---------- */
 history.replaceState({ n: 1 }, "");
 mostrar(pila[0]);
-if ("serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("sw.js").catch(() => {});
+if (!NATIVO && "serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("sw.js").catch(() => {});

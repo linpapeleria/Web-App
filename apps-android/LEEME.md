@@ -16,3 +16,5 @@ No hace falta tocar nada acá cuando cambia la web: cada vez que se sube un camb
 `preparar.mjs` copia la web a la carpeta `www` de cada app y le hace tres ajustes al Cuaderno para Android: guardar y compartir con el menú de Android, sin "Imprimir" y sin modo sin internet del navegador (la app ya trae todo adentro).
 
 Son versiones de prueba (debug): sirven para instalar a mano en el celular, no para subir a Play Store.
+
+Guiones Todo en Uno (`apps-android/guiones`, appId com.linpapeleria.guiones) queda con link directo: https://github.com/linpapeleria/Web-App/releases/download/guiones-apk/Guiones-Todo-en-Uno.apk

@@ -35,3 +35,9 @@ Se baja desde la última ejecución > Artifacts > `Dibujo-Todo-en-Uno-Windows`.
 La misma app de la web (`campos/`), en `apps-desktop/campos`. GitHub arma el instalador solo
 (Actions > "Armar el instalador de Windows de PDF Todo en Uno") cada vez que cambia la app.
 Se baja desde la última ejecución > Artifacts > `PDF-Todo-en-Uno-Windows`.
+
+# Guiones Todo en Uno para Windows
+
+La misma app de la web (`guiones/`), en `apps-desktop/guiones`. GitHub arma el instalador a pedido
+(Actions > "Armar el instalador de Windows de Guiones Todo en Uno") y lo deja con link directo:
+https://github.com/linpapeleria/Web-App/releases/download/guiones-windows/Guiones-Todo-en-Uno-Instalador.exe
