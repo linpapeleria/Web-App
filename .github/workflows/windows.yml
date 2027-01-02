@@ -4,6 +4,12 @@ name: Armar el instalador de Windows
 # se arma solo a pedido (Lin prueba primero la web y aprueba): Actions > Run workflow
 on:
   workflow_dispatch:
+    inputs:
+      app:
+        description: "Qué Cuaderno armar"
+        type: choice
+        default: cuaderno
+        options: [cuaderno, cuaderno-lite]
 permissions:
   contents: read
 jobs:
@@ -15,7 +21,7 @@ jobs:
         with:
           node-version: 22
       - name: Preparar la app
-        run: node apps-desktop/preparar.mjs
+        run: node apps-desktop/preparar.mjs ${{ inputs.app == 'cuaderno-lite' && 'lite' || '' }}
       - name: Poner el secreto de Google Drive
         shell: bash
         run: |
@@ -33,5 +39,5 @@ jobs:
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
       - uses: actions/upload-artifact@v4
         with:
-          name: Cuaderno-Todo-en-Uno-Windows
+          name: ${{ inputs.app == 'cuaderno-lite' && 'Cuaderno-Lite-Windows' || 'Cuaderno-Todo-en-Uno-Windows' }}
           path: apps-desktop/cuaderno/dist/*.exe
