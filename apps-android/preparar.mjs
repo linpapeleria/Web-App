@@ -1,5 +1,5 @@
 // Arma la carpeta www de cada app de Android a partir de lo que se publica en la web.
-// Uso: node apps-android/preparar.mjs cuaderno | agenda | editor | letras | dibujo | campos | calcar
+// Uso: node apps-android/preparar.mjs cuaderno | cuaderno-lite | agenda | editor | letras | dibujo | campos | calcar
 import { cpSync, rmSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -8,7 +8,7 @@ const app = process.argv[2];
 const here = dirname(fileURLToPath(import.meta.url));
 const repo = join(here, "..");
 const www = join(here, app, "www");
-if (!["cuaderno", "agenda", "editor", "letras", "dibujo", "campos", "calcar"].includes(app)) { console.error("Uso: node preparar.mjs cuaderno|agenda|editor|letras|dibujo|campos|calcar"); process.exit(1); }
+if (!["cuaderno", "cuaderno-lite", "agenda", "editor", "letras", "dibujo", "campos", "calcar"].includes(app)) { console.error("Uso: node preparar.mjs cuaderno|agenda|editor|letras|dibujo|campos|calcar"); process.exit(1); }
 
 // El editor de video, Letras, Dibujo, Campos y Calcar ya saben cuándo corren como app, así que se copian tal cual.
 if (app === "editor" || app === "letras" || app === "dibujo" || app === "campos" || app === "calcar") {
@@ -21,10 +21,22 @@ if (app === "editor" || app === "letras" || app === "dibujo" || app === "campos"
   process.exit(0);
 }
 
+// El Cuaderno Lite es la misma app de Android que el Cuaderno, con otro nombre y otro paquete, así se instalan las dos.
+if (app === "cuaderno-lite") {
+  const base = join(here, "cuaderno"), dest = join(here, app);
+  rmSync(dest, { recursive: true, force: true });
+  const fuera = ["node_modules", "www", join("android", "build"), join("android", ".gradle"), join("android", "app", "build"), join("android", "app", "src", "main", "assets", "public")].map(x => join(base, x));
+  cpSync(base, dest, { recursive: true, filter: src => !fuera.some(x => src === x || src.startsWith(x + "/") || src.startsWith(x + "\\")) });
+  const cambiar = (file, pares) => { let t = readFileSync(file, "utf8"); for (const [a, b] of pares) { if (!t.includes(a)) { console.error("No encontré en " + file + ": " + a); process.exit(1); } t = t.split(a).join(b); } writeFileSync(file, t); };
+  cambiar(join(dest, "capacitor.config.json"), [['"com.linpapeleria.cuaderno"', '"com.linpapeleria.cuadernolite"'], ['"Cuaderno Todo en Uno"', '"Cuaderno Lite"']]);
+  cambiar(join(dest, "android", "app", "build.gradle"), [['applicationId "com.linpapeleria.cuaderno"', 'applicationId "com.linpapeleria.cuadernolite"']]);
+  cambiar(join(dest, "android", "app", "src", "main", "res", "values", "strings.xml"), [[">Cuaderno Todo en Uno<", ">Cuaderno Lite<"], [">com.linpapeleria.cuaderno<", ">com.linpapeleria.cuadernolite<"]]);
+}
+
 rmSync(www, { recursive: true, force: true });
 mkdirSync(www, { recursive: true });
 let lector;
-if (app === "cuaderno") {
+if (app === "cuaderno" || app === "cuaderno-lite") {
   cpSync(join(repo, "lector"), www, { recursive: true });
   lector = www;
 } else {
@@ -58,7 +70,8 @@ for (const idx of [join(www, "index.html"), join(lector, "index.html")]) {
   try {
     let h = readFileSync(idx, "utf8");
     const tag = `<script>window.APP_BUILD = ${JSON.stringify("1." + run + " · " + fecha)};</script>`;
-    if (!h.includes("APP_BUILD")) h = h.includes("<head>") ? h.replace("<head>", "<head>" + tag) : h.replace('<meta charset="utf-8">', '<meta charset="utf-8">' + tag);
+    const marca = tag + (app === "cuaderno-lite" ? "<script>window.CUADERNO_LITE = true;</script>" : "");
+    if (!h.includes("APP_BUILD")) h = h.includes("<head>") ? h.replace("<head>", "<head>" + marca) : h.replace('<meta charset="utf-8">', '<meta charset="utf-8">' + marca);
     writeFileSync(idx, h);
   } catch {}
 }

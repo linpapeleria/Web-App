@@ -1,6 +1,6 @@
 # Arma los .apk de prueba (Cuaderno Todo en Uno, App web Todo en Uno, Editor Todo en Uno, Letras Todo en Uno, Dibujo Todo en Uno, PDF Todo en Uno y Calcar Todo en Uno) cada vez
 # que cambian las apps. Se bajan desde la pestaña Actions > la última ejecución > Artifacts.
-# El del Cuaderno también queda como .apk suelto, con link directo:
+# El del Cuaderno (y el del Cuaderno Lite, en cuaderno-lite-apk/Cuaderno-Lite.apk) también queda como .apk suelto, con link directo:
 # https://github.com/linpapeleria/Web-App/releases/download/cuaderno-apk/Cuaderno-Todo-en-Uno.apk
 # Y el de Calcar:
 # https://github.com/linpapeleria/Web-App/releases/download/calcar-apk/Calcar-Todo-en-Uno.apk
@@ -13,7 +13,7 @@ on:
         description: "Qué app armar"
         type: choice
         default: todas
-        options: [todas, cuaderno, agenda, editor, letras, dibujo, campos, calcar]
+        options: [todas, cuaderno, cuaderno-lite, agenda, editor, letras, dibujo, campos, calcar]
 permissions:
   contents: write
 jobs:
@@ -26,7 +26,7 @@ jobs:
         env:
           APP: ${{ inputs.app }}
         run: |
-          todas='[{"app":"cuaderno","nombre":"Cuaderno-Todo-en-Uno"},{"app":"agenda","nombre":"App-web-Todo-en-Uno"},{"app":"editor","nombre":"Editor-Todo-en-Uno"},{"app":"letras","nombre":"Letras-Todo-en-Uno"},{"app":"dibujo","nombre":"Dibujo-Todo-en-Uno"},{"app":"campos","nombre":"PDF-Todo-en-Uno"},{"app":"calcar","nombre":"Calcar-Todo-en-Uno"}]'
+          todas='[{"app":"cuaderno","nombre":"Cuaderno-Todo-en-Uno"},{"app":"cuaderno-lite","nombre":"Cuaderno-Lite"},{"app":"agenda","nombre":"App-web-Todo-en-Uno"},{"app":"editor","nombre":"Editor-Todo-en-Uno"},{"app":"letras","nombre":"Letras-Todo-en-Uno"},{"app":"dibujo","nombre":"Dibujo-Todo-en-Uno"},{"app":"campos","nombre":"PDF-Todo-en-Uno"},{"app":"calcar","nombre":"Calcar-Todo-en-Uno"}]'
           if [ -z "$APP" ] || [ "$APP" = "todas" ]; then lista="$todas"; else lista=$(echo "$todas" | jq -c --arg a "$APP" '[.[] | select(.app == $a)]'); fi
           echo "lista=$lista" >> "$GITHUB_OUTPUT"
   apk:
@@ -68,6 +68,15 @@ jobs:
           gh release view cuaderno-apk >/dev/null 2>&1 || gh release create cuaderno-apk --title "Cuaderno Todo en Uno para Android" --notes "El Cuaderno para instalar en el celu." --target "${{ github.sha }}" --latest=false
           gh release upload cuaderno-apk "${{ matrix.nombre }}.apk" --clobber
           gh release edit cuaderno-apk --notes "Versión 1.${{ github.run_number }}. Toca Cuaderno-Todo-en-Uno.apk para bajarla e instalarla."
+      - name: Dejar el .apk del Cuaderno Lite con link directo
+        if: matrix.app == 'cuaderno-lite' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release view cuaderno-lite-apk >/dev/null 2>&1 || gh release create cuaderno-lite-apk --title "Cuaderno Lite para Android" --notes "El Cuaderno Lite para instalar en el celu." --target "${{ github.sha }}" --latest=false
+          gh release upload cuaderno-lite-apk "${{ matrix.nombre }}.apk" --clobber
+          gh release edit cuaderno-lite-apk --notes "Versión 1.${{ github.run_number }}. Toca Cuaderno-Lite.apk para bajarla e instalarla."
       - name: Dejar el .apk de Calcar con link directo
         if: matrix.app == 'calcar' && github.ref == 'refs/heads/main'
         env:

@@ -6,10 +6,10 @@
 <title>Cuaderno Todo en Uno</title>
 <meta name="description" content="Lector y editor de PDF de Lin · Papelería Digital: tu agenda como cuaderno digital.">
 <meta name="theme-color" content="#6B4D84">
-<link rel="manifest" href="manifest-lite.webmanifest">
+<link rel="manifest" href="manifest.webmanifest">
 <script>
 // versión lite: en la web publicada es la que se abre siempre
-{
+if (window.CUADERNO_LITE || new URLSearchParams(location.search).has("lite") || /(^|\.)github\.io$/.test(location.hostname)) {
   document.querySelector('link[rel="manifest"]').href = "manifest-lite.webmanifest";
   document.documentElement.classList.add("lite");
   document.title = "Cuaderno Lite";
