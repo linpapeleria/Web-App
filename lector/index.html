@@ -9,7 +9,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <script>
 // versión lite: en la web publicada es la que se abre siempre
-if (new URLSearchParams(location.search).has("lite") || /(^|\.)github\.io$/.test(location.hostname)) {
+if (window.CUADERNO_LITE || new URLSearchParams(location.search).has("lite") || /(^|\.)github\.io$/.test(location.hostname)) {
   document.querySelector('link[rel="manifest"]').href = "manifest-lite.webmanifest";
   document.documentElement.classList.add("lite");
   document.title = "Cuaderno Lite";
