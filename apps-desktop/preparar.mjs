@@ -29,6 +29,7 @@ if (lite) {
   pk.build.win.artifactName = "Cuaderno-Lite-Instalador.${ext}";
   pk.build.nsis.shortcutName = "Cuaderno Lite";
   writeFileSync(pj, JSON.stringify(pk, null, 2) + "\n");
+  for (const f of ["icon.ico", "icon.png"]) cpSync(join(here, "cuaderno-lite-icono", f), join(here, "cuaderno", "build", f)); // su propio ícono
   const mj = join(here, "cuaderno", "main.js");
   writeFileSync(mj, readFileSync(mj, "utf8").split('title: "Cuaderno Todo en Uno"').join('title: "Cuaderno Lite"'));
 }
