@@ -30,6 +30,7 @@ if (app === "cuaderno-lite") {
   const cambiar = (file, pares) => { let t = readFileSync(file, "utf8"); for (const [a, b] of pares) { if (!t.includes(a)) { console.error("No encontré en " + file + ": " + a); process.exit(1); } t = t.split(a).join(b); } writeFileSync(file, t); };
   cambiar(join(dest, "capacitor.config.json"), [['"com.linpapeleria.cuaderno"', '"com.linpapeleria.cuadernolite"'], ['"Cuaderno Todo en Uno"', '"Cuaderno Lite"']]);
   cambiar(join(dest, "android", "app", "build.gradle"), [['applicationId "com.linpapeleria.cuaderno"', 'applicationId "com.linpapeleria.cuadernolite"']]);
+  cpSync(join(here, "cuaderno-lite-icono"), join(dest, "android", "app", "src", "main", "res"), { recursive: true }); // su propio ícono
   cambiar(join(dest, "android", "app", "src", "main", "res", "values", "strings.xml"), [[">Cuaderno Todo en Uno<", ">Cuaderno Lite<"], [">com.linpapeleria.cuaderno<", ">com.linpapeleria.cuadernolite<"]]);
 }
 
